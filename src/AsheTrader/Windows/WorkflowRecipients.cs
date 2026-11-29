@@ -59,7 +59,7 @@ public sealed partial class WorkflowPanel
 
     private void DrawRecipientChoices(SavedTransferJob job, bool compact)
     {
-        ImGui.TextColored(TraderStyle.Gold, "CHOOSE A RECIPIENT");
+        ImGui.TextColored(TraderStyle.Text, "CHOOSE A RECIPIENT");
         var assigned = RecipientAssignments.Characters(job).ToArray();
         var roster = Service.AllCharacters().ToArray();
         var candidates = assigned.Concat(roster.Select(entry => entry.Character.ContentId)).Distinct().ToArray();

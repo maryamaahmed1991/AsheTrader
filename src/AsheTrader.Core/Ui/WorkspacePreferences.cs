@@ -1,0 +1,56 @@
+namespace AsheTrader.Core.Ui;
+
+/// <summary>Local presentation state only. Never contains credentials or starts game work.</summary>
+public sealed class WorkspacePreferences
+{
+    public int Page { get; set; } = 1;
+    public int TransferPage { get; set; } = 1;
+    public int ConnectionPage { get; set; }
+    public int FuelPage { get; set; }
+    public int StorePage { get; set; } = -1;
+    public int Accent { get; set; }
+    public bool HighContrast { get; set; }
+
+    public void Normalize()
+    {
+        if (!WorkspaceNavigation.IsPage(Page)) Page = 1;
+        if (!WorkspaceNavigation.IsTransfer(TransferPage)) TransferPage = 1;
+        if (ConnectionPage is not (0 or 12)) ConnectionPage = 0;
+        FuelPage = Math.Clamp(FuelPage, 0, 2);
+        StorePage = Math.Clamp(StorePage, -1, 3);
+        Accent = Math.Clamp(Accent, 0, 4);
+    }
+}
+
+public sealed record WorkspaceRoute(int Id, string Area, string Title, string Detail, string Keywords);
+
+public static class WorkspaceNavigation
+{
+    public static readonly WorkspaceRoute[] Routes =
+    [
+        new(1, "Transfers", "Jobs", "Choose items, providers and recipients", "plan create trade items providers"),
+        new(2, "Transfers", "Review & run", "Review and start a saved job", "start launch preview"),
+        new(3, "Transfers", "Activity", "Current progress and recovery", "resume pause diagnostics logs"),
+        new(9, "Transfers", "Schedules", "Automatic one-time and recurring runs", "time daily weekly automation"),
+        new(10, "Transfers", "History", "Past trades and detailed receipts", "past trades completed results"),
+        new(11, "Transfers", "Manual trade", "Send or receive a saved item list", "advanced manual target arm receive"),
+        new(6, "Inventory", "Item search", "Find stock across your characters", "search saved lists retainers saddlebags"),
+        new(7, "Stores", "Stores", "Shop, supply and share with friends", "friends stock catalogue publish invitations requests"),
+        new(4, "Fuel", "Fuel", "Buyers, destinations and fuel runs", "credits houses caretaker workshop history"),
+        new(8, "Utilities", "Utilities", "Character tasks and unlock queues", "saddlebag quest questionable"),
+        new(0, "Connections", "PCs & plugins", "Pair PCs and check integrations", "connection pairing trusted devices dependencies"),
+        new(12, "Connections", "Characters", "Import and manage your roster", "profiles autoretainer account"),
+        new(5, "Settings", "Settings", "Appearance and local preferences", "theme accent contrast illustrations log advanced"),
+    ];
+    public static readonly string[] TransferTabs = ["Jobs", "Review & run", "Activity", "Schedules", "History", "Manual"];
+    public static readonly int[] TransferPages = [1, 2, 3, 9, 10, 11];
+    public static bool IsTransfer(int page) => page is 1 or 2 or 3 or 9 or 10 or 11;
+    public static bool IsPage(int page) => page is >= 0 and <= 12;
+    public static WorkspaceRoute Get(int page) => Array.Find(Routes, r => r.Id == page) ?? Routes[0];
+    public static bool Matches(WorkspaceRoute route, string query)
+    {
+        var term = query.Trim();
+        return term.Length == 0 || route.Title.Contains(term, StringComparison.OrdinalIgnoreCase)
+            || route.Area.Contains(term, StringComparison.OrdinalIgnoreCase) || route.Keywords.Contains(term, StringComparison.OrdinalIgnoreCase);
+    }
+}

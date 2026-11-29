@@ -17,11 +17,11 @@ public sealed partial class WorkflowPanel
                     ImGuiTableFlags.SizingStretchSame))
             {
                 ImGui.TableNextColumn();
-                ImGui.TextColored(TraderStyle.Gold, PeerName(visit.SenderPeerId));
+                ImGui.TextColored(TraderStyle.Text, PeerName(visit.SenderPeerId));
                 ImGui.TextWrapped(CharacterName(visit.SenderId));
                 UiTone.Wrapped(UiTone.Info, VisitStage(visit.Sender.Stage));
                 ImGui.TableNextColumn();
-                ImGui.TextColored(TraderStyle.Gold, PeerName(visit.ReceiverPeerId));
+                ImGui.TextColored(TraderStyle.Text, PeerName(visit.ReceiverPeerId));
                 ImGui.TextWrapped(CharacterName(visit.ReceiverId));
                 UiTone.Wrapped(UiTone.Info, VisitStage(visit.Receiver.Stage));
                 ImGui.EndTable();
@@ -38,7 +38,7 @@ public sealed partial class WorkflowPanel
         foreach (var item in run.VisitItems.Values.OrderBy(item => item.ItemIndex))
         {
             ImGui.PushID($"visitProgress{item.ItemIndex}");
-            ImGui.TextColored(TraderStyle.Gold, ItemLabel(item.Definition));
+            ImGui.TextColored(TraderStyle.Text, ItemLabel(item.Definition));
             DrawSkipNotices(item.SkippedCharacters, item.ItemSkipReason);
             if (item.Journal != null)
             {

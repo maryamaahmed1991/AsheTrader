@@ -11,13 +11,36 @@ internal sealed class FuelPanel(Plugin plugin)
 {
     private string filter = "";
     private bool selectedOnly;
-    private int page;
+    private int page = plugin.Config.Ui.FuelPage;
+    private static readonly string[] FuelTabs = ["Buyers", "Destinations", "Activity"];
+    private IReadOnlyList<FuelQueueEntry> previewRows = [];
+    private long previewAfter;
+    private IReadOnlyList<FuelQueueEntry> CachedPreview()
+    {
+        if (Environment.TickCount64 >= previewAfter) { previewRows = plugin.FuelQueue.Preview(); previewAfter = Environment.TickCount64 + 500; }
+        return previewRows;
+    }
     private string selectedCompany = "";
+    private IGrouping<string, CharacterProfile>[] companyGroups = [];
+    private string companyQuery = "";
+    private bool companySelectedOnly;
+    private long companyRefreshAfter;
+    private int fuelQueuePage;
+    private readonly Dictionary<ulong, FuelQueueEntry> characterPreviews = [];
+    private long characterPreviewAfter;
+    private FuelQueueEntry PreviewCharacter(CharacterProfile character)
+    {
+        if (Environment.TickCount64 >= characterPreviewAfter) { characterPreviews.Clear(); characterPreviewAfter = Environment.TickCount64 + 500; }
+        if (!characterPreviews.TryGetValue(character.ContentId, out var entry)) characterPreviews[character.ContentId] = entry = plugin.FuelQueue.PreviewCharacter(character);
+        return entry;
+    }
     private bool wasRunning;
     private bool requestedRefresh;
     private long refreshAfter;
     private ulong selectedCharacter;
     private string houseName = "";
+    private string houseFilter = "";
+    private int housePage;
     private string houseWorldSearch = "";
     private int houseWorld;
     private int houseCity = 8;
@@ -42,20 +65,10 @@ internal sealed class FuelPanel(Plugin plugin)
         if (!SettingsLocked && (!requestedRefresh || Environment.TickCount64 >= refreshAfter)) Refresh();
         if (plugin.FuelQueue.Active && !wasRunning) { page = 2; showHistory = false; }
         wasRunning = plugin.FuelQueue.Active;
-        ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(TraderStyle.Px(10), TraderStyle.Px(6)));
+        ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(TraderStyle.Px(8), TraderStyle.Px(8)));
         DrawRunControls();
-        if (ImGui.BeginTable("FuelViews", 3, ImGuiTableFlags.SizingStretchSame))
-        {
-            string[] titles = ["Buyers", "Destinations", "Run overview"];
-            string[] subtitles = ["Worlds & companies", "Your workshop library", "Queue & results"];
-            for (var i = 0; i < titles.Length; i++)
-            {
-                ImGui.TableNextColumn();
-                if (TraderStyle.NavButton($"FuelView{i}", titles[i], subtitles[i], page == i)) page = i;
-            }
-            ImGui.EndTable();
-        }
-        ImGui.Spacing();
+        if (TraderStyle.Tabs("FuelViews", FuelTabs, ref page)) { plugin.Config.Ui.FuelPage = page; plugin.Save(); }
+        ImGui.PushID(page);
         if (ImGui.BeginChild("FuelViewContent", new Vector2(0, 0)))
         {
             if (page == 2) DrawRunOverview();
@@ -76,7 +89,7 @@ internal sealed class FuelPanel(Plugin plugin)
                 UiTone.Wrapped(TraderStyle.Muted, "Imports this PC's AutoRetainer roster and Lifestream houses. Access is learned on normal logins; refreshing never switches characters.");
             }
         }
-        ImGui.EndChild();
+        ImGui.EndChild(); ImGui.PopID();
         ImGui.PopStyleVar();
     }
 
@@ -91,42 +104,37 @@ internal sealed class FuelPanel(Plugin plugin)
     {
         var queue = plugin.FuelQueue;
         var run = queue.Run;
-        var preview = queue.Preview();
+        var preview = CachedPreview();
         var selected = preview.Count;
         var configured = preview.Count(entry => entry.Status != FuelQueueEntryStatus.Skipped);
-        var compact = ImGui.GetContentRegionAvail().Y < TraderStyle.Px(650);
         if (TraderStyle.BeginCard("FuelRunControls"))
         {
-            TraderStyle.Badge(queue.Active ? "FUEL RUN ACTIVE" : queue.HasUnfinishedRun ? "RUN PAUSED" : "FUEL OPERATIONS",
-                queue.Active ? TraderStyle.Accent : queue.HasUnfinishedRun ? TraderStyle.Gold : TraderStyle.Accent);
-            ImGui.SameLine(); ImGui.TextDisabled("Independent queue · this PC");
-            if (ImGui.BeginTable("FuelMetrics", 3, ImGuiTableFlags.SizingStretchSame))
+            if (run != null && queue.HasUnfinishedRun)
             {
-                var complete = run?.Entries.Count(e => e.Status is FuelQueueEntryStatus.Completed or FuelQueueEntryStatus.Skipped or FuelQueueEntryStatus.StorageFull) ?? 0;
-                Metric(queue.HasUnfinishedRun ? "Processed" : "Selected", queue.HasUnfinishedRun ? $"{complete} / {run!.Entries.Count}" : $"{selected}", TraderStyle.Text, compact);
-                Metric(run == null ? "Companies" : "Purchased", run == null ? preview.Select(e => e.CompanyKey).Distinct().Count().ToString() : $"{run.TotalPurchased:N0}", TraderStyle.Accent, compact);
-                Metric(run == null ? "Workshops" : "Stored", run == null ? plugin.Config.Houses.Count.ToString() : $"{run.TotalDeposited:N0}", TraderStyle.Gold, compact);
-                ImGui.EndTable();
-            }
-            if (run != null && run.Entries.Count > 0)
-            {
+                TraderStyle.Badge(queue.Active ? "Running" : "Paused", queue.Active ? TraderStyle.Success : TraderStyle.Gold);
+                ImGui.SameLine(); ImGui.TextUnformatted($"{run.TotalPurchased:N0} purchased · {run.TotalDeposited:N0} stored");
                 var complete = run.Entries.Count(e => e.Status is FuelQueueEntryStatus.Completed or FuelQueueEntryStatus.Skipped or FuelQueueEntryStatus.StorageFull);
-                UiTone.Progress((float)complete / run.Entries.Count, new(-1, TraderStyle.Px(4)), run.Paused);
+                UiTone.Progress(run.Entries.Count == 0 ? 0 : (float)complete / run.Entries.Count, new(-1, TraderStyle.Px(4)), run.Paused);
             }
             if (queue.HasUnfinishedRun || run is { Finished: true }) UiTone.Status(queue.Status);
             else UiTone.Wrapped(TraderStyle.Muted, selected == 0 ? "Choose buyers, set their destination, then start your fuel run."
                 : $"{configured} of {selected} buyers configured · routes are verified before travel.");
 
-            var enableAr = queue.HasUnfinishedRun ? queue.Run!.EnableAutoRetainerAfterCompletion : plugin.Config.FuelSettings.EnableAutoRetainerAfterCompletion;
-            if (CompletionOption.Draw(ref enableAr, queue.HasUnfinishedRun, false)) { plugin.Config.FuelSettings.EnableAutoRetainerAfterCompletion = enableAr; plugin.Save(); }
-            CompletionOption.Status(plugin);
+            if (ImGui.SmallButton("Run options")) ImGui.OpenPopup("FuelRunOptions");
+            if (ImGui.BeginPopup("FuelRunOptions"))
+            {
+                var enableAr = queue.HasUnfinishedRun ? queue.Run!.EnableAutoRetainerAfterCompletion : plugin.Config.FuelSettings.EnableAutoRetainerAfterCompletion;
+                if (CompletionOption.Draw(ref enableAr, queue.HasUnfinishedRun, false)) { plugin.Config.FuelSettings.EnableAutoRetainerAfterCompletion = enableAr; plugin.Save(); }
+                CompletionOption.Status(plugin);
+                ImGui.EndPopup();
+            }
             if (queue.HasUnfinishedRun)
             {
                 ImGui.BeginDisabled(TransferLocked || plugin.Trader.IsRunning);
                 if (TraderStyle.PrimaryButton(queue.Active ? "Pause run" : "Resume run", new(140, 32)))
                     plugin.QueueAction(() => { if (queue.Active) queue.Pause(); else queue.Resume(); });
                 ImGui.EndDisabled(); ImGui.SameLine();
-                if (TraderStyle.DangerButton("End queue", new(110, 32))) plugin.QueueAction(queue.End);
+                if (TraderStyle.ConfirmButton("EndFuelQueue", "End queue…", "End this fuel queue?", "Completed purchases and deposits stay recorded. Remaining buyers will not run.", "End queue")) plugin.QueueAction(queue.End);
             }
             else
             {
@@ -154,30 +162,22 @@ internal sealed class FuelPanel(Plugin plugin)
         TraderStyle.EndCard();
     }
 
-    private static void Metric(string label, string value, Vector4 tone, bool compact)
-    {
-        ImGui.TableNextColumn();
-        if (compact) { ImGui.TextColored(tone, value); ImGui.SameLine(); ImGui.TextDisabled(label.ToLowerInvariant()); }
-        else
-        {
-            ImGui.TextColored(TraderStyle.Muted, label.ToUpperInvariant());
-            var size = ImGui.GetFontSize() * 1.65f;
-            ImGui.GetWindowDrawList().AddText(ImGui.GetFont(), size, ImGui.GetCursorScreenPos(), ImGui.GetColorU32(tone), value);
-            ImGui.Dummy(new Vector2(0, size));
-        }
-    }
-
     private void DrawCharacters()
     {
         ImGui.SetNextItemWidth(-1);
         ImGui.InputTextWithHint("##FuelRosterSearch", "Find a world, company or buyer...", ref filter, 200);
         ImGui.Checkbox("Companies with selected buyers", ref selectedOnly);
-        var groups = plugin.Config.Characters.GroupBy(FuelQueuePlanner.CompanyKey)
-            .Where(g => (!selectedOnly || g.Any(c => c.Fuel.Enabled)) && (string.IsNullOrWhiteSpace(filter)
-                || g.Any(c => c.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)
-                    || c.World.Contains(filter, StringComparison.OrdinalIgnoreCase)
-                    || CompanyName(c).Contains(filter, StringComparison.OrdinalIgnoreCase))))
-            .OrderBy(g => g.First().World, StringComparer.OrdinalIgnoreCase).ThenBy(g => CompanyName(g.First()), StringComparer.OrdinalIgnoreCase).ToArray();
+        if (companyQuery != filter || companySelectedOnly != selectedOnly || Environment.TickCount64 >= companyRefreshAfter)
+        {
+            companyQuery = filter; companySelectedOnly = selectedOnly; companyRefreshAfter = Environment.TickCount64 + 1000;
+            companyGroups = plugin.Config.Characters.GroupBy(FuelQueuePlanner.CompanyKey)
+                .Where(g => (!selectedOnly || g.Any(c => c.Fuel.Enabled)) && (string.IsNullOrWhiteSpace(filter)
+                    || g.Any(c => c.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)
+                        || c.World.Contains(filter, StringComparison.OrdinalIgnoreCase)
+                        || CompanyName(c).Contains(filter, StringComparison.OrdinalIgnoreCase))))
+                .OrderBy(g => g.First().World, StringComparer.OrdinalIgnoreCase).ThenBy(g => CompanyName(g.First()), StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+        var groups = companyGroups;
         if (groups.Length == 0)
         {
             TraderStyle.Section("No buyers to show", plugin.Config.Characters.Count == 0
@@ -202,7 +202,7 @@ internal sealed class FuelPanel(Plugin plugin)
             {
                 foreach (var world in groups.GroupBy(g => g.First().World))
                 {
-                    ImGui.TextColored(TraderStyle.Gold, world.Key);
+                    ImGui.TextColored(TraderStyle.Muted, world.Key);
                     foreach (var group in world)
                         if (ImGui.Selectable($"{CompanyName(group.First())} · {group.Count(c => c.Fuel.Enabled)}/{group.Count()} selected##{group.Key}", selectedCompany == group.Key))
                             selectedCompany = group.Key;
@@ -217,7 +217,7 @@ internal sealed class FuelPanel(Plugin plugin)
     {
         foreach (var world in groups.GroupBy(g => g.First().World))
         {
-            ImGui.TextColored(TraderStyle.Gold, world.Key.ToUpperInvariant());
+            ImGui.TextColored(TraderStyle.Text, world.Key.ToUpperInvariant());
             foreach (var group in world)
             {
                 var title = CompanyName(group.First());
@@ -248,12 +248,12 @@ internal sealed class FuelPanel(Plugin plugin)
             var snapshot = characters.Where(c => c.FreeCompanyCredits.HasValue).OrderByDescending(c => c.FreeCompanyCreditsObservedAt).FirstOrDefault();
             if (snapshot != null)
             {
-                TraderStyle.Badge($"{snapshot.FreeCompanyCredits:N0} credits · cached", TraderStyle.Gold);
+                TraderStyle.Badge($"{snapshot.FreeCompanyCredits:N0} credits · cached", TraderStyle.Muted);
                 if (ImGui.IsItemHovered()) ImGui.SetTooltip($"Cached balance · {snapshot.FreeCompanyCreditsObservedAt?.ToLocalTime():g}. Live credits and spending permission are checked at the supplier.");
             }
             if (first.FreeCompanyId == 0) UiTone.Wrapped(UiTone.Warning, "No FC membership. These buyers will be skipped.");
             else if (!first.FreeCompanyId.HasValue) UiTone.Wrapped(UiTone.Warning, "FC membership will be checked on login.");
-            ImGui.Spacing(); ImGui.TextColored(TraderStyle.Accent, "01  DESTINATION & BUDGET");
+            ImGui.Spacing(); ImGui.TextUnformatted("Destination & budget");
             ImGui.BeginDisabled(SettingsLocked);
             DrawCompanyDestination(companyKey, first.World, rule);
             var reserve = rule.CreditReserve;
@@ -262,7 +262,7 @@ internal sealed class FuelPanel(Plugin plugin)
             if (ImGui.IsItemHovered()) ImGui.SetTooltip("Shared by every buyer in this FC. Set zero to spend all affordable credits.");
             ImGui.EndDisabled();
             ImGui.Spacing(); ImGui.Separator(); ImGui.Spacing();
-            ImGui.TextColored(TraderStyle.Accent, "02  BUYERS & PRIORITY");
+            ImGui.TextUnformatted("Buyers & priority");
             UiTone.Wrapped(TraderStyle.Muted, "Buyers run from top to bottom. Select a name to edit its purchase and storage settings.");
             ImGui.BeginDisabled(SettingsLocked);
             if (ImGui.SmallButton("Select all in FC")) { foreach (var c in characters) Enable(c, true); plugin.Save(); }
@@ -298,7 +298,7 @@ internal sealed class FuelPanel(Plugin plugin)
             ImGui.TableNextColumn();
             if (ImGui.Selectable($"{character.Name}##Details", selectedCharacter == character.ContentId))
                 selectedCharacter = selectedCharacter == character.ContentId ? 0 : character.ContentId;
-            var preview = plugin.FuelQueue.PreviewCharacter(character);
+            var preview = PreviewCharacter(character);
             var assignedId = character.Fuel.HouseId ?? rule.HouseId;
             var assigned = plugin.Config.Houses.FirstOrDefault(house => house.Id == assignedId);
             var caretaker = !character.Fuel.HouseId.HasValue && rule.UseCaretaker;
@@ -309,7 +309,8 @@ internal sealed class FuelPanel(Plugin plugin)
                     : assigned == null ? "Choose a fuel destination" : valid ? assigned.Name : "Assigned house is on another world");
             DrawAccess(character, detailed: false, preview);
             ImGui.TableNextColumn();
-            var index = siblings.ToList().FindIndex(profile => profile.ContentId == character.ContentId);
+            var index = -1;
+            for (var i = 0; i < siblings.Count; i++) if (siblings[i].ContentId == character.ContentId) { index = i; break; }
             ImGui.BeginDisabled(SettingsLocked || index <= 0);
             if (ImGui.SmallButton("Up")) MoveCharacter(siblings, index, -1);
             ImGui.EndDisabled();
@@ -352,7 +353,7 @@ internal sealed class FuelPanel(Plugin plugin)
         if (ImGui.TreeNode("Route details & access requirements"))
         { DrawAccess(character, detailed: true); ImGui.TreePop(); }
         ImGui.Spacing();
-        ImGui.TextColored(TraderStyle.Gold, "PURCHASE PLAN");
+        ImGui.TextUnformatted("Purchase plan");
         var exhaust = fuel.ExhaustCredits;
         var changed = false;
         if (ImGui.RadioButton("Use FC budget", exhaust)) { exhaust = true; changed = true; }
@@ -375,7 +376,7 @@ internal sealed class FuelPanel(Plugin plugin)
             if (EditUInt("Restock to", ref target)) { fuel.TargetQuantity = target; plugin.Save(); }
         }
         ImGui.Spacing();
-        ImGui.TextColored(TraderStyle.Gold, "STORAGE");
+        ImGui.TextUnformatted("Storage");
         var deposit = fuel.DepositToRetainers;
         if (ImGui.Checkbox("Store fuel in retainers and continue buying", ref deposit)) { fuel.DepositToRetainers = deposit; plugin.Save(); }
         if (deposit)
@@ -461,7 +462,7 @@ internal sealed class FuelPanel(Plugin plugin)
             UiTone.Wrapped(TraderStyle.Accent, $"{receipt.Purchased:N0} tanks purchased · {receipt.Deposited:N0} stored");
             UiTone.Wrapped(TraderStyle.Muted, receipt.CreditsSpent is { } credits ? $"{credits:N0} FC credits spent on confirmed purchases" : "Credit spending was not recorded for this older run.");
             if (receipt.StartedAtUtc is { } started)
-                UiTone.Wrapped(TraderStyle.Muted, $"Elapsed: {(receipt.FinishedAtUtc - started):g} (includes pauses). Started {started.ToLocalTime():g}");
+                UiTone.Wrapped(TraderStyle.Muted, $"Elapsed: {Math.Floor((receipt.FinishedAtUtc - started).TotalHours):00}:{(receipt.FinishedAtUtc - started).Minutes:00}:{(receipt.FinishedAtUtc - started).Seconds:00} (includes pauses). Started {started.ToLocalTime():g}");
             if (receipt.FinishTimeEstimated)
                 UiTone.Wrapped(TraderStyle.Muted, "Imported older saved run: the date shown is its import date; original finish time was not recorded.");
             if (TraderStyle.SecondaryButton("Copy receipt", new(140, 32))) ImGui.SetClipboardText(FuelRunHistory.Format(receipt));
@@ -493,7 +494,7 @@ internal sealed class FuelPanel(Plugin plugin)
         var run = plugin.FuelQueue.Run;
         if (run is { Finished: true }) ImGui.Checkbox("Show last run instead of preview", ref showLastRun);
         var showingRun = run is { Finished: false } || run != null && showLastRun;
-        var entries = showingRun ? run!.Entries : plugin.FuelQueue.Preview().ToList();
+        IReadOnlyList<FuelQueueEntry> entries = showingRun ? run!.Entries : CachedPreview();
         if (entries.Count == 0)
         {
             TraderStyle.Section("Your next fuel run", "Select buyers and destinations to build a queue. Each PC runs independently.");
@@ -504,13 +505,14 @@ internal sealed class FuelPanel(Plugin plugin)
         {
             TraderStyle.Section(run is { Finished: false } ? "Live itinerary" : showingRun ? "Last run results" : "Your next run",
                 "Grouped by world and company. When storage fills, the next buyer in that FC takes over.");
+            TraderStyle.Pagination("FuelQueuePages", entries.Count, 50, ref fuelQueuePage);
             if (ImGui.BeginTable("FuelQueueRows", 3, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
             {
                 ImGui.TableSetupColumn("Character", ImGuiTableColumnFlags.WidthStretch);
                 ImGui.TableSetupColumn("Result", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(105));
                 ImGui.TableSetupColumn(showingRun ? "Tanks" : "Purchase plan", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(145));
                 ImGui.TableHeadersRow();
-                foreach (var entry in entries)
+                foreach (var entry in entries.Skip(fuelQueuePage * 50).Take(50))
                 {
                     ImGui.TableNextRow(); ImGui.TableNextColumn();
                     ImGui.TextUnformatted(entry.CharacterName);
@@ -551,7 +553,10 @@ internal sealed class FuelPanel(Plugin plugin)
             if (addingHouse) DrawHouseForm();
         }
         TraderStyle.EndCard();
-        foreach (var world in plugin.Config.Houses.GroupBy(HouseWorldName).OrderBy(group => group.Key, StringComparer.OrdinalIgnoreCase))
+        if (TraderStyle.SearchField("##HouseSearch", "Find a destination by house, world or address…", ref houseFilter)) housePage = 0;
+        var houses = plugin.Config.Houses.Where(h => houseFilter.Length == 0 || h.Name.Contains(houseFilter, StringComparison.OrdinalIgnoreCase) || HouseWorldName(h).Contains(houseFilter, StringComparison.OrdinalIgnoreCase) || AddressLabel(h).Contains(houseFilter, StringComparison.OrdinalIgnoreCase)).OrderBy(HouseWorldName).ThenBy(h => h.Name).ToArray();
+        TraderStyle.Pagination("HousePages", houses.Length, 25, ref housePage);
+        foreach (var world in houses.Skip(housePage * 25).Take(25).GroupBy(HouseWorldName))
         {
             ImGui.PushID(world.Key);
             if (TraderStyle.BeginCard("FuelWorldHouses"))

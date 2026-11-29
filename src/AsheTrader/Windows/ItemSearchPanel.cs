@@ -28,6 +28,11 @@ internal sealed class ItemSearchPanel(Plugin plugin)
     private string displayedQuery = "";
     private IReadOnlyList<ItemSearchRow>? displayedRows;
     private IReadOnlyList<ItemSearchRow> sortedRows = [];
+    private ItemSearchRow? locationSource;
+    private LocationRow[] locationRows = [];
+    private int locationPage;
+    private sealed record LocationKey(Guid PeerId, string PeerName, ulong OwnerId, string OwnerName, string CharacterName, string World, string Storage, uint ItemFlags);
+    private sealed record LocationRow(LocationKey Key, ulong Quantity);
 
     internal void Draw()
     {
@@ -234,6 +239,7 @@ internal sealed class ItemSearchPanel(Plugin plugin)
                 var row = sortedRows[index];
                 ImGui.PushID((int)row.ItemId);
                 ImGui.TableNextRow(); ImGui.TableNextColumn();
+                ItemIcons.Draw(row.ItemId);
                 if (ImGui.Selectable($"{row.Name}##item", selectedItem == row.ItemId, ImGuiSelectableFlags.SpanAllColumns))
                     selectedItem = selectedItem == row.ItemId ? 0 : row.ItemId;
                 if (ImGui.IsItemHovered())
@@ -269,23 +275,27 @@ internal sealed class ItemSearchPanel(Plugin plugin)
             if (ImGui.SmallButton("Close locations")) selectedItem = 0;
             TraderStyle.Section(row.Name, QualitySummary(row));
             // AT's per-container rows become a single readable storage line per owner/quality/PC.
-            var locations = row.Holdings.GroupBy(holding => new
-                {
-                    holding.PeerId, holding.PeerName, holding.Location.OwnerId, holding.Location.OwnerName,
-                    holding.Location.CharacterName, holding.Location.World, holding.Location.Storage, holding.Location.ItemFlags,
-                })
-                .Select(group => new { group.Key, Quantity = group.Aggregate(0UL, (sum, holding) => sum + holding.Location.Quantity) })
-                .OrderBy(location => location.Key.CharacterName, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(location => location.Key.OwnerName, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(location => location.Key.Storage, StringComparer.OrdinalIgnoreCase)
-                .ToArray();
+            if (!ReferenceEquals(locationSource, row))
+            {
+                if (locationSource?.ItemId != row.ItemId) locationPage = 0;
+                locationSource = row;
+                locationRows = row.Holdings.GroupBy(holding => new LocationKey(
+                        holding.PeerId, holding.PeerName, holding.Location.OwnerId, holding.Location.OwnerName,
+                        holding.Location.CharacterName, holding.Location.World, holding.Location.Storage, holding.Location.ItemFlags))
+                    .Select(group => new LocationRow(group.Key, group.Aggregate(0UL, (sum, holding) => sum + holding.Location.Quantity)))
+                    .OrderBy(location => location.Key.CharacterName, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(location => location.Key.OwnerName, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(location => location.Key.Storage, StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+            }
+            TraderStyle.Pagination("LocationPages", locationRows.Length, 50, ref locationPage);
             if (ImGui.BeginTable("StorageLocations", 2, ImGuiTableFlags.ScrollY | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH,
                     new Vector2(0, Math.Max(TraderStyle.Px(70), ImGui.GetContentRegionAvail().Y))))
             {
                 ImGui.TableSetupColumn("Character / storage", ImGuiTableColumnFlags.WidthStretch);
                 ImGui.TableSetupColumn("Count", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(85));
                 ImGui.TableSetupScrollFreeze(0, 1); ImGui.TableHeadersRow();
-                foreach (var location in locations)
+                foreach (var location in locationRows.Skip(locationPage * 50).Take(50))
                 {
                     var key = location.Key;
                     var character = string.IsNullOrWhiteSpace(key.CharacterName) ? key.OwnerName : key.CharacterName;

@@ -60,7 +60,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
             }
             TraderStyle.EndCard();
         }
-        if (ImGui.BeginChild("WorkflowPage", new Vector2(0, 0)))
+        if (ImGui.BeginChild(page switch { 0 => "ConnectionPage", 1 => "JobPage", 2 => "ReviewPage", _ => "ActivityPage" }, new Vector2(0, 0)))
         {
             if (notice.Length > 0)
             {
@@ -77,21 +77,21 @@ public sealed partial class WorkflowPanel(Plugin plugin)
                 if (TraderStyle.PrimaryButton("View this PC's activity")) page = 3;
             }
             else
-            switch (page)
-            {
-                case 0: DrawPairing(); break;
-                case 1: DrawJobs(); break;
-                case 2: DrawReview(); break;
-                default:
-                    TraderStyle.Section("Activity", "Live progress, completed deliveries and recovery details.");
-                    DrawDiagnosticsControls();
-                    DrawTradeRecovery(); DrawStorageRecovery();
-                    if (TraderStyle.BeginCard("RunProgress")) DrawProgress();
-                    TraderStyle.EndCard();
-                    if (TraderStyle.BeginCard("RecentActivity")) DrawActivityLog();
-                    TraderStyle.EndCard();
-                    break;
-            }
+                switch (page)
+                {
+                    case 0: DrawPairing(); break;
+                    case 1: DrawJobs(); break;
+                    case 2: DrawReview(); break;
+                    default:
+                        TraderStyle.Section("Activity", "Live progress, completed deliveries and recovery details.");
+                        DrawDiagnosticsControls();
+                        DrawTradeRecovery(); DrawStorageRecovery();
+                        if (TraderStyle.BeginCard("RunProgress")) DrawProgress();
+                        TraderStyle.EndCard();
+                        if (TraderStyle.BeginCard("RecentActivity")) DrawActivityLog();
+                        TraderStyle.EndCard();
+                        break;
+                }
         }
         ImGui.EndChild();
         ImGui.PopID();
@@ -120,7 +120,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
             ImGui.EndDisabled();
             ImGui.SameLine();
             ImGui.BeginDisabled(LocalActionRunning || needsRecovery);
-            if (TraderStyle.SecondaryButton("End paused job")) plugin.QueueAction(Service.EndPausedJob);
+            if (TraderStyle.ConfirmButton("EndTransfer", "End paused job", "End this transfer?", "Completed movements and history are kept. Remaining deliveries will be cancelled after reconciliation.", "End job")) plugin.QueueAction(Service.EndPausedJob);
             ImGui.EndDisabled();
             ImGui.TextDisabled("Resume reconciles current inventory and continues the remaining work.");
         }
@@ -138,11 +138,11 @@ public sealed partial class WorkflowPanel(Plugin plugin)
             if (ImGui.BeginTable("PeerOverview", 2, ImGuiTableFlags.SizingStretchSame))
             {
                 ImGui.TableNextRow(); ImGui.TableNextColumn();
-                ImGui.TextColored(TraderStyle.Gold, "THIS PC");
+                ImGui.TextColored(TraderStyle.Text, "THIS PC");
                 ImGui.TextWrapped(Settings.PeerName);
                 ImGui.TextWrapped($"{plugin.Config.Characters.Count} characters · {(coordinator ? "Coordinator" : "Worker")}");
                 ImGui.TableNextColumn();
-                ImGui.TextColored(TraderStyle.Gold, "PAIRED PC");
+                ImGui.TextColored(TraderStyle.Text, "PAIRED PC");
                 ImGui.TextWrapped(Service.RemoteRoster?.Name ?? "Waiting for connection");
                 if (!Service.Connected && Service.RemoteRoster != null) ImGui.TextDisabled("Saved roster · PC offline");
                 ImGui.TextWrapped(Service.RemoteRoster is { } remote ? $"{remote.Characters.Count} characters · Control {(remote.ControlEnabled ? "enabled" : "disabled")}" : "Connect with the same pairing key");
@@ -178,74 +178,74 @@ public sealed partial class WorkflowPanel(Plugin plugin)
         TraderStyle.EndCard();
         if (!Service.HasHostedDeviceLink && ImGui.CollapsingHeader("Manual LAN pairing (advanced)"))
         {
-        if (TraderStyle.BeginCard("PairingSettings"))
-        {
-            if (ImGui.CollapsingHeader(ReadyConnection ? "Pairing & connection settings" : "Connect this PC", ReadyConnection ? ImGuiTreeNodeFlags.None : ImGuiTreeNodeFlags.DefaultOpen))
+            if (TraderStyle.BeginCard("PairingSettings"))
             {
-                ImGui.BeginDisabled(Service.PairingEnabled || EditingLocked);
-                if (ImGui.RadioButton("Coordinator · I create jobs here", coordinator)) coordinatorRole = true;
-                if (ImGui.RadioButton("Worker · follow my other PC", !coordinator)) coordinatorRole = false;
-                ImGui.EndDisabled();
-                coordinator = CoordinatorRole;
-                if (HasUnfinishedJob) UiTone.Wrapped(UiTone.Warning, "A saved coordinator job is unfinished. Reconnect as coordinator to resume it.");
-                ImGui.Separator();
-                var changed = false;
-                ImGui.BeginDisabled(Service.PairingEnabled || LocalActionRunning);
-                var name = Settings.PeerName;
-                ImGui.SetNextItemWidth(-1);
-                if (ImGui.InputTextWithHint("##PeerName", "Name this PC", ref name, 80)) { Settings.PeerName = name; changed = true; }
-                ImGui.BeginDisabled(HasUnfinishedJob);
-                var key = Settings.PairingKey;
-                ImGui.TextUnformatted(coordinator ? "Shared pairing key" : "Pairing key from the coordinator");
-                ImGui.SetNextItemWidth(-1);
-                if (ImGui.InputText("##PairingKey", ref key, 128, revealKey ? ImGuiInputTextFlags.None : ImGuiInputTextFlags.Password))
-                { Settings.PairingKey = key.Trim(); changed = true; }
-                if (coordinator && TraderStyle.SecondaryButton(Settings.PairingKey.Length == 0 ? "Create pairing key" : "Replace pairing key"))
-                { Settings.PairingKey = WorkflowService.NewPairingKey(); changed = true; }
-                ImGui.EndDisabled(); ImGui.EndDisabled();
-                if (coordinator)
+                if (ImGui.CollapsingHeader(ReadyConnection ? "Pairing & connection settings" : "Connect this PC", ReadyConnection ? ImGuiTreeNodeFlags.None : ImGuiTreeNodeFlags.DefaultOpen))
                 {
-                    ImGui.BeginDisabled(Settings.PairingKey.Length == 0);
-                    if (TraderStyle.SecondaryButton("Copy key for the other PC"))
-                    { ImGui.SetClipboardText(Settings.PairingKey); notice = "Pairing key copied. Enter it once on your other PC; both PCs remember it."; }
+                    ImGui.BeginDisabled(Service.PairingEnabled || EditingLocked);
+                    if (ImGui.RadioButton("Coordinator · I create jobs here", coordinator)) coordinatorRole = true;
+                    if (ImGui.RadioButton("Worker · follow my other PC", !coordinator)) coordinatorRole = false;
                     ImGui.EndDisabled();
-                }
-                ImGui.Checkbox("Show pairing key", ref revealKey);
-                if (changed) plugin.Save();
-                if (!Service.PairingEnabled && coordinator)
-                {
-                    ImGui.BeginDisabled(LocalActionRunning);
-                    if (TraderStyle.PrimaryButton("Host for my other PC", new Vector2(-1, 0))) plugin.QueueAction(Service.Host);
-                    ImGui.EndDisabled();
-                    ImGui.TextWrapped("Hosting creates a key if needed. Copy it to your other PC, then use Find my coordinator there.");
-                }
-                if (!Service.PairingEnabled && !coordinator)
-                {
-                    ImGui.BeginDisabled(LocalActionRunning || HasUnfinishedJob || Service.Discovering);
-                    if (TraderStyle.PrimaryButton("Find my coordinator", new Vector2(-1, 0))) plugin.QueueAction(Service.StartDiscovery);
-                    ImGui.EndDisabled();
-                    if (Service.Discovering && TraderStyle.SecondaryButton("Stop search")) plugin.QueueAction(Service.StopDiscovery);
-                    UiTone.Status(Service.DiscoveryStatus);
-                    foreach (var candidate in Service.NearbyPeers)
+                    coordinator = CoordinatorRole;
+                    if (HasUnfinishedJob) UiTone.Wrapped(UiTone.Warning, "A saved coordinator job is unfinished. Reconnect as coordinator to resume it.");
+                    ImGui.Separator();
+                    var changed = false;
+                    ImGui.BeginDisabled(Service.PairingEnabled || LocalActionRunning);
+                    var name = Settings.PeerName;
+                    ImGui.SetNextItemWidth(-1);
+                    if (ImGui.InputTextWithHint("##PeerName", "Name this PC", ref name, 80)) { Settings.PeerName = name; changed = true; }
+                    ImGui.BeginDisabled(HasUnfinishedJob);
+                    var key = Settings.PairingKey;
+                    ImGui.TextUnformatted(coordinator ? "Shared pairing key" : "Pairing key from the coordinator");
+                    ImGui.SetNextItemWidth(-1);
+                    if (ImGui.InputText("##PairingKey", ref key, 128, revealKey ? ImGuiInputTextFlags.None : ImGuiInputTextFlags.Password))
+                    { Settings.PairingKey = key.Trim(); changed = true; }
+                    if (coordinator && TraderStyle.SecondaryButton(Settings.PairingKey.Length == 0 ? "Create pairing key" : "Replace pairing key"))
+                    { Settings.PairingKey = WorkflowService.NewPairingKey(); changed = true; }
+                    ImGui.EndDisabled(); ImGui.EndDisabled();
+                    if (coordinator)
                     {
-                        ImGui.PushID($"{candidate.PeerId}/{candidate.Address}:{candidate.Port}");
-                        var remembered = Settings.ExpectedRemotePeerId == candidate.PeerId;
-                        var otherIdentity = Settings.ExpectedRemotePeerId.HasValue && !remembered;
-                        ImGui.TextWrapped(candidate.Name + (remembered ? " · remembered PC" : otherIdentity ? " · different PC" : " · pairing key required"));
-                        ImGui.BeginDisabled(LocalActionRunning || HasUnfinishedJob || Settings.PairingKey.Length == 0 || otherIdentity);
-                        if (TraderStyle.SecondaryButton("Connect to this PC"))
-                        {
-                            var selected = candidate;
-                            plugin.QueueAction(() => Service.ConnectDiscovered(selected));
-                        }
-                        ImGui.EndDisabled(); ImGui.PopID();
+                        ImGui.BeginDisabled(Settings.PairingKey.Length == 0);
+                        if (TraderStyle.SecondaryButton("Copy key for the other PC"))
+                        { ImGui.SetClipboardText(Settings.PairingKey); notice = "Pairing key copied. Enter it once on your other PC; both PCs remember it."; }
+                        ImGui.EndDisabled();
                     }
+                    ImGui.Checkbox("Show pairing key", ref revealKey);
+                    if (changed) plugin.Save();
+                    if (!Service.PairingEnabled && coordinator)
+                    {
+                        ImGui.BeginDisabled(LocalActionRunning);
+                        if (TraderStyle.PrimaryButton("Host for my other PC", new Vector2(-1, 0))) plugin.QueueAction(Service.Host);
+                        ImGui.EndDisabled();
+                        ImGui.TextWrapped("Hosting creates a key if needed. Copy it to your other PC, then use Find my coordinator there.");
+                    }
+                    if (!Service.PairingEnabled && !coordinator)
+                    {
+                        ImGui.BeginDisabled(LocalActionRunning || HasUnfinishedJob || Service.Discovering);
+                        if (TraderStyle.PrimaryButton("Find my coordinator", new Vector2(-1, 0))) plugin.QueueAction(Service.StartDiscovery);
+                        ImGui.EndDisabled();
+                        if (Service.Discovering && TraderStyle.SecondaryButton("Stop search")) plugin.QueueAction(Service.StopDiscovery);
+                        UiTone.Status(Service.DiscoveryStatus);
+                        foreach (var candidate in Service.NearbyPeers)
+                        {
+                            ImGui.PushID($"{candidate.PeerId}/{candidate.Address}:{candidate.Port}");
+                            var remembered = Settings.ExpectedRemotePeerId == candidate.PeerId;
+                            var otherIdentity = Settings.ExpectedRemotePeerId.HasValue && !remembered;
+                            ImGui.TextWrapped(candidate.Name + (remembered ? " · remembered PC" : otherIdentity ? " · different PC" : " · pairing key required"));
+                            ImGui.BeginDisabled(LocalActionRunning || HasUnfinishedJob || Settings.PairingKey.Length == 0 || otherIdentity);
+                            if (TraderStyle.SecondaryButton("Connect to this PC"))
+                            {
+                                var selected = candidate;
+                                plugin.QueueAction(() => Service.ConnectDiscovered(selected));
+                            }
+                            ImGui.EndDisabled(); ImGui.PopID();
+                        }
+                    }
+                    if (Service.PairingEnabled && TraderStyle.SecondaryButton("Disconnect PCs")) plugin.QueueAction(Service.Disconnect);
+                    ImGui.TextWrapped("Automatic discovery works on the same local network. Keep the coordinator hosting while the other PC connects.");
                 }
-                if (Service.PairingEnabled && TraderStyle.SecondaryButton("Disconnect PCs")) plugin.QueueAction(Service.Disconnect);
-                ImGui.TextWrapped("Automatic discovery works on the same local network. Keep the coordinator hosting while the other PC connects.");
             }
-        }
-        TraderStyle.EndCard();
+            TraderStyle.EndCard();
         }
         if (TraderStyle.BeginCard("Readiness"))
         {
@@ -314,6 +314,9 @@ public sealed partial class WorkflowPanel(Plugin plugin)
         UiTone.Status(dependencies);
         ImGui.TextWrapped("This check covers this PC only. Check plugins on the other PC as well.");
     }
+    private int jobSetupStep;
+    private static readonly string[] JobSetupSteps = ["1. Recipients & items", "2. Providers", "3. Meeting & options"];
+
     private void DrawJobs()
     {
         TraderStyle.Section("Build your delivery plan", "Choose a recipient, then assign only the items that character should receive.");
@@ -335,7 +338,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
         if (TraderStyle.SecondaryButton("+ New job", new Vector2(130, 0)))
         {
             job = new SavedTransferJob { Definition = new TransferJobDefinition { Name = $"Transfer job {Settings.Jobs.Count + 1}", QuantityMode = JobQuantityMode.DeliverAmount } };
-            Settings.Jobs.Add(job); selectedJob = job.Definition.Id; selectedItemIndex = 0;
+            Settings.Jobs.Add(job); selectedJob = job.Definition.Id; selectedItemIndex = 0; jobSetupStep = 0;
             itemSearch = ""; confirmDeleteJob = false; plugin.Save();
         }
         ImGui.EndDisabled();
@@ -346,103 +349,113 @@ public sealed partial class WorkflowPanel(Plugin plugin)
             ImGui.TextWrapped("No saved jobs. Choose + New job above to get started.");
             return;
         }
+        if (TraderStyle.PrimaryButton("Review & run")) page = 2;
+        TraderStyle.Tabs("JobSetupSteps", JobSetupSteps, ref jobSetupStep);
         ImGui.BeginDisabled(EditingLocked);
-        DrawRecipientSetup(job);
+        if (jobSetupStep == 0) DrawRecipientSetup(job);
         var changed = false;
-        if (TraderStyle.BeginCard("SourcesAndOrder"))
+        if (jobSetupStep == 1)
         {
-            TraderStyle.Section("Providers & item priority", "Characters collect their assigned items together. Each item can use a different set of providers.");
-            var lines = job.ItemDefinitions.ToArray();
-            selectedItemIndex = Math.Clamp(selectedItemIndex, 0, lines.Length - 1);
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.BeginCombo("##ProviderItem", $"{selectedItemIndex + 1}. {ItemLabel(lines[selectedItemIndex])}"))
+            if (TraderStyle.BeginCard("SourcesAndOrder"))
             {
-                for (var index = 0; index < lines.Length; index++)
-                    if (ImGui.Selectable($"{index + 1}. {ItemLabel(lines[index])}##{lines[index].Id}", index == selectedItemIndex))
-                        selectedItemIndex = index;
-                ImGui.EndCombo();
-            }
-            var definition = lines[selectedItemIndex];
-            ImGui.PushID(definition.Id.ToString());
-            ImGui.TextWrapped($"{definition.Sources.Count} providers selected for {ItemLabel(definition)}");
-            if (ImGui.CollapsingHeader("Choose providers", definition.Sources.Count == 0 ? ImGuiTreeNodeFlags.DefaultOpen : ImGuiTreeNodeFlags.None))
-                DrawProviderSelection(definition, ref changed);
-            if (ImGui.CollapsingHeader("Item priority when space is limited"))
-            {
-                for (var index = 0; index < lines.Length; index++)
+                TraderStyle.Section("Providers & item priority", "Characters collect their assigned items together. Each item can use a different set of providers.");
+                var lines = job.ItemDefinitions.ToArray();
+                selectedItemIndex = Math.Clamp(selectedItemIndex, 0, lines.Length - 1);
+                ImGui.SetNextItemWidth(-1);
+                if (ImGui.BeginCombo("##ProviderItem", $"{selectedItemIndex + 1}. {ItemLabel(lines[selectedItemIndex])}"))
                 {
-                    ImGui.PushID($"order{lines[index].Id}");
-                    ImGui.BeginDisabled(index == 0);
-                    var moveUp = ImGui.SmallButton("Earlier");
-                    ImGui.EndDisabled();
-                    ImGui.SameLine();
-                    ImGui.BeginDisabled(index == lines.Length - 1);
-                    var moveDown = ImGui.SmallButton("Later");
-                    ImGui.EndDisabled();
-                    ImGui.SameLine();
-                    ImGui.TextWrapped($"{index + 1}. {ItemLabel(lines[index])}");
-                    ImGui.PopID();
-                    if (!moveUp && !moveDown) continue;
-                    RecipientAssignments.MoveItem(job, lines[index].Id, moveUp ? -1 : 1);
-                    selectedJob = job.Definition.Id;
-                    selectedItemIndex = Array.IndexOf(job.ItemDefinitions.ToArray(), definition);
-                    changed = true;
-                    break;
-                }
-            }
-            ImGui.PopID();
-        }
-        TraderStyle.EndCard();
-        if (TraderStyle.BeginCard("MeetingPoint"))
-        {
-            TraderStyle.Section("Meeting point", "One outdoor location. The best world is chosen automatically for each delivery.");
-            if (job.Meeting.TerritoryId != 0) DrawLocation(job.Meeting, worldIndependent: true);
-            else UiTone.Wrapped(UiTone.Warning, "Record a meeting point before starting your first transfer.");
-            if (TraderStyle.SecondaryButton(job.Meeting.TerritoryId == 0 ? "Record my current location" : "Replace with my current location"))
-            {
-                var jobId = job.Definition.Id;
-                plugin.QueueAction(() => CaptureMeeting(jobId));
-            }
-            if (job.Meeting.TerritoryId != 0 && ImGui.CollapsingHeader("Arrival aetheryte"))
-            {
-                var choices = Plugin.DataManager.GetExcelSheet<Aetheryte>().Where(x => x.IsAetheryte && x.Territory.RowId == job.Meeting.TerritoryId).ToArray();
-                if (ImGui.BeginCombo("##ArrivalAetheryte", AetheryteName(job.Meeting.AetheryteId)))
-                {
-                    foreach (var aetheryte in choices)
-                        if (ImGui.Selectable(AetheryteName(aetheryte.RowId), job.Meeting.AetheryteId == aetheryte.RowId))
-                        { job.Meeting.AetheryteId = aetheryte.RowId; changed = true; }
+                    for (var index = 0; index < lines.Length; index++)
+                        if (ImGui.Selectable($"{index + 1}. {ItemLabel(lines[index])}##{lines[index].Id}", index == selectedItemIndex))
+                            selectedItemIndex = index;
                     ImGui.EndCombo();
                 }
-                if (choices.Length == 0) UiTone.Wrapped(UiTone.Warning, "Choose an outdoor territory with a main aetheryte.");
-            }
-        }
-        TraderStyle.EndCard();
-        if (ImGui.CollapsingHeader("Job settings"))
-        {
-            var name = job.Definition.Name;
-            if (ImGui.InputText("Job name", ref name, 100)) { job.Definition.Name = name; changed = true; }
-            if (!confirmDeleteJob)
-            {
-                if (TraderStyle.DangerButton("Delete this saved setup")) confirmDeleteJob = true;
-            }
-            else
-            {
-                UiTone.Wrapped(UiTone.Warning, "Delete this setup? Completed transfer history is kept separately.");
-                if (TraderStyle.DangerButton("Delete setup"))
+                var definition = lines[selectedItemIndex];
+                ImGui.PushID(definition.Id.ToString());
+                ImGui.TextWrapped($"{definition.Sources.Count} providers selected for {ItemLabel(definition)}");
+                if (ImGui.CollapsingHeader("Choose providers", definition.Sources.Count == 0 ? ImGuiTreeNodeFlags.DefaultOpen : ImGuiTreeNodeFlags.None))
+                    DrawProviderSelection(definition, ref changed);
+                if (ImGui.CollapsingHeader("Item priority when space is limited"))
                 {
-                    Settings.Jobs.Remove(job); selectedJob = Guid.Empty; selectedItemIndex = 0;
-                    confirmDeleteJob = false; plugin.Save();
+                    for (var index = 0; index < lines.Length; index++)
+                    {
+                        ImGui.PushID($"order{lines[index].Id}");
+                        ImGui.BeginDisabled(index == 0);
+                        var moveUp = ImGui.SmallButton("Earlier");
+                        ImGui.EndDisabled();
+                        ImGui.SameLine();
+                        ImGui.BeginDisabled(index == lines.Length - 1);
+                        var moveDown = ImGui.SmallButton("Later");
+                        ImGui.EndDisabled();
+                        ImGui.SameLine();
+                        ImGui.TextWrapped($"{index + 1}. {ItemLabel(lines[index])}");
+                        ImGui.PopID();
+                        if (!moveUp && !moveDown) continue;
+                        RecipientAssignments.MoveItem(job, lines[index].Id, moveUp ? -1 : 1);
+                        selectedJob = job.Definition.Id;
+                        selectedItemIndex = Array.IndexOf(job.ItemDefinitions.ToArray(), definition);
+                        changed = true;
+                        break;
+                    }
                 }
-                ImGui.SameLine();
-                if (TraderStyle.SecondaryButton("Keep setup")) confirmDeleteJob = false;
+                ImGui.PopID();
+            }
+            TraderStyle.EndCard();
+        }
+        if (jobSetupStep == 2)
+        {
+            if (TraderStyle.BeginCard("MeetingPoint"))
+            {
+                TraderStyle.Section("Meeting point", "One outdoor location. The best world is chosen automatically for each delivery.");
+                if (job.Meeting.TerritoryId != 0) DrawLocation(job.Meeting, worldIndependent: true);
+                else UiTone.Wrapped(UiTone.Warning, "Record a meeting point before starting your first transfer.");
+                if (TraderStyle.SecondaryButton(job.Meeting.TerritoryId == 0 ? "Record my current location" : "Replace with my current location"))
+                {
+                    var jobId = job.Definition.Id;
+                    plugin.QueueAction(() => CaptureMeeting(jobId));
+                }
+                if (job.Meeting.TerritoryId != 0 && ImGui.CollapsingHeader("Arrival aetheryte"))
+                {
+                    var choices = Plugin.DataManager.GetExcelSheet<Aetheryte>().Where(x => x.IsAetheryte && x.Territory.RowId == job.Meeting.TerritoryId).ToArray();
+                    if (ImGui.BeginCombo("##ArrivalAetheryte", AetheryteName(job.Meeting.AetheryteId)))
+                    {
+                        foreach (var aetheryte in choices)
+                            if (ImGui.Selectable(AetheryteName(aetheryte.RowId), job.Meeting.AetheryteId == aetheryte.RowId))
+                            { job.Meeting.AetheryteId = aetheryte.RowId; changed = true; }
+                        ImGui.EndCombo();
+                    }
+                    if (choices.Length == 0) UiTone.Wrapped(UiTone.Warning, "Choose an outdoor territory with a main aetheryte.");
+                }
+            }
+            TraderStyle.EndCard();
+            if (ImGui.CollapsingHeader("Job settings"))
+            {
+                var name = job.Definition.Name;
+                if (ImGui.InputText("Job name", ref name, 100)) { job.Definition.Name = name; changed = true; }
+                if (!confirmDeleteJob)
+                {
+                    if (TraderStyle.DangerButton("Delete this saved setup")) confirmDeleteJob = true;
+                }
+                else
+                {
+                    UiTone.Wrapped(UiTone.Warning, "Delete this setup? Completed transfer history is kept separately.");
+                    if (TraderStyle.DangerButton("Delete setup"))
+                    {
+                        Settings.Jobs.Remove(job); selectedJob = Guid.Empty; selectedItemIndex = 0;
+                        confirmDeleteJob = false; plugin.Save();
+                    }
+                    ImGui.SameLine();
+                    if (TraderStyle.SecondaryButton("Keep setup")) confirmDeleteJob = false;
+                }
             }
         }
         ImGui.EndDisabled();
         if (changed) plugin.Save();
-        if (ImGui.CollapsingHeader("Retainer destinations on this PC")) DrawStorage();
-        if (ImGui.CollapsingHeader("How automatic relays work")) DrawAutomaticRelayInfo();
+        if (jobSetupStep == 2 && ImGui.CollapsingHeader("Retainer destinations on this PC")) DrawStorage();
+        if (jobSetupStep == 1 && ImGui.CollapsingHeader("How automatic relays work")) DrawAutomaticRelayInfo();
         ImGui.Spacing();
-        if (TraderStyle.PrimaryButton("Review delivery plan", new Vector2(-1, 42))) page = 2;
+        if (jobSetupStep > 0 && TraderStyle.SecondaryButton("Back")) jobSetupStep--;
+        if (jobSetupStep > 0) ImGui.SameLine();
+        if (jobSetupStep < 2 && TraderStyle.SecondaryButton(jobSetupStep == 0 ? "Next: providers" : "Next: meeting & options")) jobSetupStep++;
     }
 
     private void DrawProviderSelection(TransferJobDefinition definition, ref bool changed)
@@ -458,7 +471,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
         {
             foreach (var group in roster.GroupBy(x => x.PeerId))
             {
-                ImGui.TextColored(TraderStyle.Gold, PeerName(group.Key));
+                ImGui.TextColored(TraderStyle.Text, PeerName(group.Key));
                 foreach (var entry in group)
                 {
                     var label = CharacterName(entry.Character);
@@ -521,7 +534,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
             TraderStyle.Section(job.Definition.Name,
                 $"{definitions.SelectMany(x => x.Recipients).Select(x => x.CharacterId).Distinct().Count()} recipients  /  {definitions.Length} items  /  {definitions.SelectMany(x => x.Sources).Distinct().Count()} providers");
             DrawAssignmentSummary(definitions);
-            if (TraderStyle.SecondaryButton("Edit recipients & items")) page = 1;
+            if (TraderStyle.SecondaryButton("Edit recipients & items")) { page = 1; jobSetupStep = 0; }
         }
         TraderStyle.EndCard();
 
@@ -573,7 +586,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
                 {
                     var definition = definitions[itemIndex];
                     ImGui.PushID(definition.Id.ToString());
-                    ImGui.TextColored(TraderStyle.Gold, $"{itemIndex + 1}. {ItemLabel(definition)} · {ModeName(definition.QuantityMode)}");
+                    ImGui.TextColored(TraderStyle.Text, $"{itemIndex + 1}. {ItemLabel(definition)} · {ModeName(definition.QuantityMode)}");
                     foreach (var recipient in definition.Recipients.Select((value, index) => (value, index)))
                         ImGui.TextWrapped($"{recipient.index + 1}. {CharacterName(recipient.value.CharacterId)} · {AssignmentAmount(definition, recipient.value)}");
                     if (ImGui.CollapsingHeader($"{definition.Sources.Count} providers"))
@@ -677,8 +690,12 @@ public sealed partial class WorkflowPanel(Plugin plugin)
                     // New runs select their relays automatically. Legacy template nominations are not requirements.
                     JobPlanner.ValidateDefinition(new TransferJobDefinition
                     {
-                        Id = definition.Id, ItemId = definition.ItemId, HighQuality = definition.HighQuality,
-                        QuantityMode = definition.QuantityMode, Sources = definition.Sources, Recipients = definition.Recipients
+                        Id = definition.Id,
+                        ItemId = definition.ItemId,
+                        HighQuality = definition.HighQuality,
+                        QuantityMode = definition.QuantityMode,
+                        Sources = definition.Sources,
+                        Recipients = definition.Recipients
                     });
                 }
                 catch (ArgumentException exception) { reasons.Add($"{label}: {exception.Message.Split('\n')[0]}"); }
@@ -873,7 +890,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
                 foreach (var participant in new[] { preparation.Sender, preparation.Receiver })
                 {
                     ImGui.TableNextColumn();
-                    ImGui.TextColored(TraderStyle.Gold, PeerName(participant.PeerId));
+                    ImGui.TextColored(TraderStyle.Text, PeerName(participant.PeerId));
                     ImGui.TextWrapped(CharacterName(participant.CharacterId));
                     UiTone.Wrapped(participant.Stage == ParticipantPreparationStage.Ready ? UiTone.Good : UiTone.Info,
                         WorkflowService.PreparationStageLabel(participant.Stage));

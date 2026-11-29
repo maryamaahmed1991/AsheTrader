@@ -4,11 +4,17 @@ Dalamud API 15 / .NET 10 plugin for two-account item transfers across two PCs an
 
 This is a development build with automated coverage for planning, journals, LAN transport and coordinator behavior. The new fuel queue still needs in-game validation of supplier travel, purchases and repeated deposits. The development agent has not performed live game actions.
 
+## Version 0.8.0.0 — workspace redesign
+
+Transfers now contains Jobs, Review & run, Activity, Schedules, History and Manual trades. Inventory holds Item Search; Connections holds PC setup and character profiles. Fuel, Stores and Utilities keep their own workspaces. Settings contains appearance and local preferences. Existing jobs, credentials, stock selections and execution behavior are preserved.
+
+Job editing follows recipients/items → providers → meeting/options. Schedules open on saved runs with an on-demand editor. Tables and long lists use filtering, sorting and bounded pages; repeated inventory grouping and receipt parsing are cached. Destructive queue-ending and pairing actions ask for confirmation; emergency Stop all remains immediate. Navigation and major subpages are restored after reload, without starting a job. See [the UI design audit](docs/ui-design.md) for the feature map, components and validation scope.
+
 ## Features
 
-- [Friend deliveries](docs/friend-deliveries.md): explicitly grant a store reader permission to reserve offered stock and request a multi-item delivery to their selected character. Separate hosted delivery sessions work across networks and retain your trusted-PC pairing. Available quantities exclude reservations; receipts appear in Past Trades. Stores now has four flat pages: Shop, My stock, People & PCs, and Activity. Use 0.7.2.0 on both participants and catalogue migration 0003.
+- [Friend deliveries](docs/friend-deliveries.md): explicitly grant a store reader permission to reserve offered stock and request a multi-item delivery to their selected character. Separate hosted delivery sessions work across networks and retain your trusted-PC pairing. Available quantities exclude reservations; receipts appear in Past Trades. Stores now has four flat pages: Shop, My stock, People & PCs, and Activity. Use 0.8.0.0 on both participants and catalogue migration 0003.
 
-- Use a redesigned dark workspace with sidebar navigation, teal actions, gold headings, readable cards, searchable characters, responsive recipient editing and persistent stop controls. The coordinator configures transfer jobs; each PC configures its own fuel queue.
+- Use a neutral dark workspace with workflow navigation, five configurable accents, higher-contrast borders, contextual help and a persistent Stop all action. Ctrl+K opens quick navigation while the window is focused. The coordinator configures transfer jobs; each PC configures its own fuel queue.
 - Pair one coordinator PC and one worker PC using an authenticated, encrypted LAN connection.
 - Find nearby coordinators by PC label without copying IP addresses. Hosting chooses a local network adapter automatically; manual connection remains available.
 - Import each PC's AutoRetainer roster and plan from Allagan Tools' cached character and retainer inventories.

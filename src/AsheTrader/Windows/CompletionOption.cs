@@ -7,7 +7,7 @@ internal static class CompletionOption
     public static bool Draw(ref bool enabled, bool locked, bool paired)
     {
         ImGui.BeginDisabled(locked);
-        var changed = ImGui.Checkbox("Enable AR Multi Mode after completed job", ref enabled);
+        var changed = TraderStyle.Toggle("Enable AR Multi after completion", ref enabled);
         ImGui.EndDisabled();
         if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
             ImGui.SetTooltip((paired ? "Applies to both paired PCs. " : "Applies to this PC. ")

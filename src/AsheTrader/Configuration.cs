@@ -13,6 +13,7 @@ public sealed class Configuration : IPluginConfiguration
     public List<HouseProfile> Houses { get; set; } = [];
     public bool OpenOnLoad { get; set; }
     public bool ShowMascotIllustrations { get; set; } = true;
+    public Core.Ui.WorkspacePreferences Ui { get; set; } = new();
     public Core.Search.ItemSearchPreferences ItemSearch { get; set; } = new();
     public WorkflowSettings Workflow { get; set; } = new();
     public FuelQueueSettings FuelSettings { get; set; } = new();
@@ -26,6 +27,8 @@ public sealed class Configuration : IPluginConfiguration
         TradeLists ??= [];
         Characters ??= [];
         Houses ??= [];
+        Ui ??= new();
+        Ui.Normalize();
         ItemSearch ??= new();
         ItemSearch.Normalize();
         Workflow ??= new();

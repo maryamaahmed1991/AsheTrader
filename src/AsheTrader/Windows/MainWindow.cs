@@ -1,5 +1,6 @@
 using System.Numerics;
 using AsheTrader.Core;
+using AsheTrader.Core.Ui;
 using AsheTrader.Fuel;
 using AsheTrader.Integrations;
 using Dalamud.Bindings.ImGui;
@@ -26,23 +27,17 @@ public sealed class MainWindow : Window
     private string error = string.Empty;
     private List<(uint Id, string Name)>? catalog;
     private int selectedPage;
-    private IDisposable? theme;
+    private TraderStyle.ThemeScope? theme;
+    private readonly WorkspaceShell shell = new();
+    private string characterFilter = "";
+    private int characterPage;
+    private int characterSort;
+    private string cachedCharacterFilter = "";
+    private int cachedCharacterSort;
+    private long charactersAfter;
+    private CharacterProfile[] characterRows = [];
+    private static readonly string[] CharacterSorts = ["World, then name", "Name", "Account label"];
     private static readonly string Version = typeof(Plugin).Assembly.GetName().Version?.ToString() ?? "";
-    private static readonly string[] PageTitles = ["Connection", "Transfer jobs", "Review & run", "Activity", "Fuel & houses", "Advanced tools", "Item Search", "Private stores", "Utilities", "Schedules", "Past Trades"];
-    private static readonly string[] PageDescriptions =
-    [
-        "Connect your PCs and get your characters ready.",
-        "Choose your items, providers and destination characters.",
-        "Check the route and start when both PCs are ready.",
-        "Follow the current run and inspect saved progress.",
-        "Convert FC credits with world-by-world character queues.",
-        "Manual trades, character profiles and local preferences.",
-        "Find your items across characters and connected PCs.",
-        "Browse, supply and share with friends.",
-        "Small character tasks, managed in one local queue.",
-        "Run saved transfers once, daily or weekly.",
-        "Confirmed deliveries, storage totals and run receipts.",
-    ];
     private static readonly string[] PageHelp =
     [
         "Add your other PC with a one-time invitation, or paste a code into Trusted-PC invitation. Once paired, your PCs can reconnect automatically. Live transfers need a reachable local network; friend store access is separate.",
@@ -50,7 +45,7 @@ public sealed class MainWindow : Window
         "Review the recipient assignments and route before starting. Both PCs must be ready for live transfers. You can queue a job to wait for a trusted PC; saved jobs need you to resume them after a plugin reload.",
         "Follow the current step and confirmed deliveries here. Resume tallies inventories before continuing. If something stops unexpectedly, use Copy diagnostics on the affected PC and include the other PC's report if it was involved.",
         "Select buyers, choose a same-world destination, then start the fuel queue. Automatic selects an eligible registered supplier for each character. Your selected credit reserve is preserved, and purchased tanks can be deposited into retainers. Each PC runs its own queue.",
-        "Manual trades, character profiles and local preferences live here. Automatic jobs lock conflicting controls while unfinished. You can hide the illustrations inside these help popups under Preferences & local log.",
+        "Customize appearance and local preferences here. Manual trades are under Transfers; character profiles are under Connections. Automatic jobs lock conflicting controls while unfinished.",
         "Search comma-separated names such as coke, ceruleum, sap; partial names work too. Your last search and sort order are remembered on this PC. Save list creates a named shortcut; choose one from Saved searches to run it again, or use Edit list to rename, update or delete it. Select a result to see its characters and retainers. Counts use Allagan Tools caches, including the paired PC when available; shared FC and housing storage are excluded.",
         "Shop combines browsing and requesting items. My stock guides you through providers, items and publishing; your optional view-only catalogue is kept below. People & PCs combines invitations and delivery permissions. Activity shows incoming deliveries and your requests. Draft changes do not affect published stock until you publish again. Both games need to be running for deliveries.",
         "Choose characters and start the saddlebag unlock queue. AutoRetainer logs in each character; Questionable runs only My Feisty Little Chocobo. Completed and ineligible characters are skipped with a reason. Your existing Questionable priorities are preserved. Saved queues wait for Resume after reload.",
@@ -61,6 +56,7 @@ public sealed class MainWindow : Window
     public MainWindow(Plugin plugin) : base("Ashe's Trader###AsheTraderMain")
     {
         this.plugin = plugin;
+        selectedPage = plugin.Config.Ui.Page;
         workflowPanel = new WorkflowPanel(plugin);
         itemSearchPanel = new ItemSearchPanel(plugin);
         fuelPanel = new FuelPanel(plugin);
@@ -72,7 +68,7 @@ public sealed class MainWindow : Window
         Flags |= ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse;
     }
 
-    public override void PreDraw() => theme = TraderStyle.Theme();
+    public override void PreDraw() => theme = TraderStyle.Theme(plugin.Config.Ui.Accent, plugin.Config.Ui.HighContrast);
 
     public override void PostDraw()
     {
@@ -82,23 +78,36 @@ public sealed class MainWindow : Window
 
     public override void Draw()
     {
+        var oldPage = selectedPage;
         ImGui.PushStyleColor(ImGuiCol.ChildBg, TraderStyle.Sidebar);
-        if (ImGui.BeginChild("Navigation", new Vector2(TraderStyle.Px(202), 0), false,
-                ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse | ImGuiWindowFlags.AlwaysUseWindowPadding)) DrawNavigation();
-        ImGui.EndChild();
-        ImGui.PopStyleColor();
-        ImGui.SameLine(0, TraderStyle.Px(20));
-        if (ImGui.BeginChild("Workspace", new Vector2(0, 0), false,
-                ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
+        if (ImGui.BeginChild("Navigation", new Vector2(TraderStyle.Px(176), 0), false,
+            ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.AlwaysUseWindowPadding))
+        {
+            var active = plugin.Workflow.Busy || plugin.Trader.IsRunning || plugin.Fuel.Active || plugin.FuelQueue.Active || plugin.Utilities.Active;
+            var paused = plugin.Workflow.Run is { Paused: true, Step: not Workflow.CoordinatorStep.Finished }
+                || plugin.FuelQueue.HasUnfinishedRun && !plugin.FuelQueue.Active || plugin.Utilities.HasUnfinishedRun && !plugin.Utilities.Active;
+            plugin.Config.Ui.Page = selectedPage;
+            selectedPage = shell.Navigation(plugin.Config.Ui, plugin.Workflow.Connected, active ? "Running" : paused ? "Paused" : "Idle", Version);
+        }
+        ImGui.EndChild(); ImGui.PopStyleColor();
+        ImGui.SameLine(0, TraderStyle.Px(16));
+        if (ImGui.BeginChild("Workspace", new Vector2(0, 0), false, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
         {
             DrawPageHeader();
             if (plugin.Trader.IsRunning) UiTone.Status(plugin.Trader.Status);
             if (plugin.Fuel.Active) UiTone.Status(plugin.Fuel.Status);
             if (!string.IsNullOrEmpty(plugin.SettingsError)) UiTone.Wrapped(UiTone.Error, plugin.SettingsError);
             if (!string.IsNullOrEmpty(error))
+            { UiTone.Wrapped(UiTone.Error, error); if (ImGui.SmallButton("Dismiss message")) error = string.Empty; }
+            if (WorkspaceNavigation.IsTransfer(selectedPage))
             {
-                UiTone.Wrapped(UiTone.Error, error);
-                if (ImGui.SmallButton("Dismiss message")) error = string.Empty;
+                var tab = Array.IndexOf(WorkspaceNavigation.TransferPages, selectedPage);
+                if (TraderStyle.Tabs("TransferViews", WorkspaceNavigation.TransferTabs, ref tab)) selectedPage = WorkspaceNavigation.TransferPages[tab];
+            }
+            else if (selectedPage is 0 or 12)
+            {
+                var tab = selectedPage == 12 ? 1 : 0;
+                if (TraderStyle.Tabs("ConnectionViews", ConnectionTabs, ref tab)) selectedPage = tab == 1 ? 12 : 0;
             }
             if (selectedPage <= 3) selectedPage = workflowPanel.Draw(selectedPage);
             else if (selectedPage == 6) itemSearchPanel.Draw();
@@ -106,108 +115,72 @@ public sealed class MainWindow : Window
             else if (selectedPage == 8) utilitiesPanel.Draw();
             else if (selectedPage == 9) workflowPanel.DrawSchedules();
             else if (selectedPage == 10) workflowPanel.DrawPastTrades();
-            else if (selectedPage == 4)
-            {
-                if (ImGui.BeginChild("FuelPage", new Vector2(0, 0))) fuelPanel.Draw();
-                ImGui.EndChild();
-            }
+            else if (selectedPage == 4) fuelPanel.Draw();
             else
             {
-                if (ImGui.BeginChild("ToolPage", new Vector2(0, 0)))
+                ImGui.PushID(selectedPage);
+                if (ImGui.BeginChild("ToolsContent", new Vector2(0, 0)))
                 {
-                    var workflowLocked = plugin.Workflow.Busy || plugin.Workflow.Run is { Step: not Workflow.CoordinatorStep.Finished } || (plugin.FuelQueue.HasUnfinishedRun || plugin.Utilities.HasUnfinishedRun);
-                    if (workflowLocked)
-                        UiTone.Wrapped(UiTone.Warning, "These settings stay locked while a transfer or fuel queue is unfinished. Finish or end the run before making changes.");
-                    DrawAdvanced(workflowLocked);
+                    var locked = plugin.Workflow.Busy || plugin.Workflow.Run is { Step: not Workflow.CoordinatorStep.Finished }
+                        || plugin.FuelQueue.HasUnfinishedRun || plugin.Utilities.HasUnfinishedRun;
+                    if (selectedPage == 5) DrawPreferences();
+                    else
+                    {
+                        if (locked) UiTone.Wrapped(UiTone.Warning, "Finish or end the current run to edit these settings.");
+                        ImGui.BeginDisabled(locked);
+                        if (selectedPage == 12) DrawCharacters(); else DrawTradeLists();
+                        ImGui.EndDisabled();
+                    }
                 }
-                ImGui.EndChild();
+                ImGui.EndChild(); ImGui.PopID();
             }
         }
         ImGui.EndChild();
-    }
-
-    private void DrawNavigation()
-    {
-        ImGui.Spacing();
-        ImGui.BeginGroup();
-        UiTone.Wrapped(TraderStyle.Gold, "A S H E ' S");
-        var titlePosition = ImGui.GetCursorScreenPos();
-        var titleSize = ImGui.GetFontSize() * 1.7f;
-        ImGui.GetWindowDrawList().AddText(ImGui.GetFont(), titleSize, titlePosition, ImGui.GetColorU32(TraderStyle.Text), "Trader");
-        ImGui.Dummy(new Vector2(0, titleSize + TraderStyle.Px(10)));
-        ImGui.EndGroup();
-        ImGui.Spacing();
-        string[] labels = ["Connection", "Jobs", "Review & run", "Activity", "Fuel & houses", "Advanced", "Item Search", "Stores", "Utilities", "Schedules", "Past Trades"];
-        string[] details = ["PCs & integrations", "Items & characters", "Ready to transfer", "Progress & diagnostics", "FC fuel queues", "Manual controls", "Across your inventories", "Your private catalogue", "Character tasks", "Automatic transfer runs", "Delivery receipts"];
-        int[] order = [0, 1, 2, 9, 3, 10, 6, 7, 4, 8, 5];
-        // The page list can scroll at small window sizes; run status stays reachable below it.
-        if (ImGui.BeginChild("NavigationPages", new Vector2(0, Math.Max(TraderStyle.Px(130), ImGui.GetContentRegionAvail().Y - TraderStyle.Px(82)))))
+        selectedPage = shell.Palette(selectedPage);
+        if (oldPage != selectedPage)
         {
-            foreach (var index in order)
-            {
-                if (TraderStyle.NavButton($"page{index}", labels[index], details[index], selectedPage == index, new Vector2(0, 52)))
-                    selectedPage = index;
-            }
+            plugin.Config.Ui.Page = selectedPage;
+            if (WorkspaceNavigation.IsTransfer(selectedPage)) plugin.Config.Ui.TransferPage = selectedPage;
+            if (selectedPage is 0 or 12) plugin.Config.Ui.ConnectionPage = selectedPage;
+            plugin.Save();
         }
-        ImGui.EndChild();
-        var footerY = ImGui.GetWindowHeight() - TraderStyle.Px(82);
-        if (ImGui.GetCursorPosY() < footerY) ImGui.SetCursorPosY(footerY);
-        ImGui.Separator();
-        var active = plugin.Workflow.Busy || plugin.Trader.IsRunning || plugin.Fuel.Active || plugin.FuelQueue.Active || plugin.Utilities.Active;
-        var paused = plugin.Workflow.Run is { Paused: true, Step: not Workflow.CoordinatorStep.Finished }
-            || plugin.FuelQueue.HasUnfinishedRun && !plugin.FuelQueue.Active || plugin.Utilities.HasUnfinishedRun && !plugin.Utilities.Active;
-        TraderStyle.Badge(active ? "RUNNING" : paused ? "PAUSED" : "IDLE", active ? TraderStyle.Accent : paused ? TraderStyle.Gold : TraderStyle.Muted);
-        ImGui.TextDisabled($"Version {Version}");
     }
-
+    private static readonly string[] ConnectionTabs = ["PCs & plugins", "Characters"];
     private void DrawPageHeader()
     {
+        var route = WorkspaceNavigation.Get(selectedPage);
         if (ImGui.BeginTable("PageHeader", 3, ImGuiTableFlags.SizingStretchProp))
         {
             ImGui.TableSetupColumn("Title", ImGuiTableColumnFlags.WidthStretch);
             ImGui.TableSetupColumn("Help", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(32));
-            ImGui.TableSetupColumn("Controls", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(125));
-            ImGui.TableNextRow(); ImGui.TableNextColumn();
-            TraderStyle.Section(PageTitles[selectedPage], PageDescriptions[selectedPage]);
+            ImGui.TableSetupColumn("Stop", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(88));
             ImGui.TableNextColumn();
+            TraderStyle.Section(route.Area, route.Detail);
+            ImGui.TableNextColumn();
+            var helpIndex = selectedPage is 11 or 12 ? 5 : selectedPage;
             var pose = selectedPage switch { 0 => MascotPose.Welcome, 1 or 2 => MascotPose.Parcel, 4 => MascotPose.Fuel, 7 => MascotPose.Coin, _ => MascotPose.Cozy };
-            MascotGuide.HelpButton($"PageHelp{selectedPage}", () => plugin.Mascot.Get(pose), PageTitles[selectedPage], PageHelp[selectedPage], plugin.Config.ShowMascotIllustrations);
+            MascotGuide.HelpButton("PageHelp", () => plugin.Mascot.Get(pose), route.Title, PageHelp[helpIndex], plugin.Config.ShowMascotIllustrations);
             ImGui.TableNextColumn();
             ImGui.BeginDisabled(!plugin.Trader.IsRunning && !plugin.Fuel.Active && !plugin.Workflow.Busy && !plugin.FuelQueue.Active && !plugin.Utilities.Active);
-            if (TraderStyle.DangerButton("STOP ALL", new Vector2(-1, 34))) plugin.QueueAction(plugin.StopAll);
+            if (TraderStyle.DangerButton("Stop all", new(-1, 32))) plugin.QueueAction(plugin.StopAll);
             ImGui.EndDisabled();
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip("Stop all actions on this PC and pause the paired workflow.");
-            TraderStyle.Badge(plugin.Workflow.Connected ? "PCs connected" : "Not connected", plugin.Workflow.Connected ? TraderStyle.Accent : TraderStyle.Muted);
+            TraderStyle.Tooltip("Immediately stop actions on this PC and pause the paired workflow. Saved progress is retained.");
             ImGui.EndTable();
         }
-        ImGui.Separator();
-        ImGui.Spacing();
+        ImGui.Separator(); ImGui.Dummy(new(0, TraderStyle.Px(8)));
     }
-
-    private void DrawAdvanced(bool workflowLocked)
+    private void DrawPreferences()
     {
-        if (TraderStyle.BeginCard("ManualTools"))
-        {
-            TraderStyle.Section("Manual trading", "Direct a single pair of characters using a saved item list.");
-            ImGui.BeginDisabled(workflowLocked);
-            if (ImGui.CollapsingHeader("Open manual trade lists")) DrawTradeLists();
-            ImGui.EndDisabled();
-        }
-        TraderStyle.EndCard();
-        if (TraderStyle.BeginCard("CharacterProfiles"))
-        {
-            TraderStyle.Section("Character profiles", "Import your roster and manage account labels.");
-            ImGui.BeginDisabled(workflowLocked);
-            if (ImGui.CollapsingHeader("Manage character profiles")) DrawCharacters();
-            ImGui.EndDisabled();
-        }
-        TraderStyle.EndCard();
-        if (TraderStyle.BeginCard("LocalPreferences"))
-        {
-            TraderStyle.Section("Preferences & local log");
-            if (ImGui.CollapsingHeader("Open preferences and recent messages")) DrawActivity();
-        }
-        TraderStyle.EndCard();
+        TraderStyle.Section("Appearance", "Neutral surfaces with a single accent. Uses your Dalamud UI scale.");
+        var accent = plugin.Config.Ui.Accent;
+        ImGui.SetNextItemWidth(TraderStyle.Px(200));
+        if (ImGui.Combo("Accent", ref accent, TraderStyle.AccentNames, TraderStyle.AccentNames.Length))
+        { plugin.Config.Ui.Accent = accent; plugin.Save(); }
+        var contrast = plugin.Config.Ui.HighContrast;
+        if (TraderStyle.Toggle("Higher contrast borders & secondary text", ref contrast))
+        { plugin.Config.Ui.HighContrast = contrast; plugin.Save(); }
+        ImGui.Spacing(); ImGui.Separator(); ImGui.Spacing();
+        DrawActivity();
     }
 
     private void DrawTradeLists()
@@ -281,7 +254,7 @@ public sealed class MainWindow : Window
             ImGui.EndDisabled();
             ImGui.Spacing();
             ImGui.BeginDisabled(target == null || list.Items.Count == 0);
-            if (ImGui.Button("Start sending this list", new Vector2(220, 32)) && target != null)
+            if (TraderStyle.PrimaryButton("Start sending this list", new Vector2(220, 32)) && target != null)
             {
                 var lines = list.Items.Select(x => new TradeLine { ItemId = x.ItemId, HighQuality = x.HighQuality, Quantity = x.Quantity }).ToArray();
                 var partner = target;
@@ -308,9 +281,22 @@ public sealed class MainWindow : Window
         if (ImGui.Button("Add current character")) plugin.QueueAction(AddCurrentCharacter);
         UiTone.Status(importStatus);
         ImGui.TextWrapped("Account labels belong to Ashe's Trader. AutoRetainer's service-account number is retained as metadata, and is not treated as a unique login.");
-        if (!ImGui.BeginTable("Characters", 5, ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.Resizable)) return;
-        ImGui.TableSetupColumn("Character"); ImGui.TableSetupColumn("Home world"); ImGui.TableSetupColumn("Account label"); ImGui.TableSetupColumn("AR service account"); ImGui.TableSetupColumn("Switch"); ImGui.TableHeadersRow();
-        foreach (var character in plugin.Config.Characters)
+        TraderStyle.SearchField("##CharacterFilter", "Find a character, world or account…", ref characterFilter);
+        ImGui.SetNextItemWidth(TraderStyle.Px(200));
+        ImGui.Combo("Sort by", ref characterSort, CharacterSorts, CharacterSorts.Length);
+        if (cachedCharacterFilter != characterFilter || cachedCharacterSort != characterSort || Environment.TickCount64 >= charactersAfter)
+        {
+            if (cachedCharacterFilter != characterFilter || cachedCharacterSort != characterSort) characterPage = 0;
+            cachedCharacterFilter = characterFilter; cachedCharacterSort = characterSort; charactersAfter = Environment.TickCount64 + 1000;
+            var characters = plugin.Config.Characters.Where(c => c.Name.Contains(characterFilter, StringComparison.OrdinalIgnoreCase) || c.World.Contains(characterFilter, StringComparison.OrdinalIgnoreCase) || c.AccountLabel.Contains(characterFilter, StringComparison.OrdinalIgnoreCase));
+            characterRows = (characterSort == 1 ? characters.OrderBy(c => c.Name) : characterSort == 2 ? characters.OrderBy(c => c.AccountLabel).ThenBy(c => c.Name) : characters.OrderBy(c => c.World).ThenBy(c => c.Name)).ToArray();
+        }
+        var rows = characterRows;
+        TraderStyle.Pagination("CharacterPages", rows.Length, 50, ref characterPage);
+        if (rows.Length == 0) { TraderStyle.EmptyState("No characters to show", "Import your roster or try another search."); return; }
+        if (!ImGui.BeginTable("Characters", 5, TraderStyle.DataTable | ImGuiTableFlags.ScrollX, new Vector2(0, Math.Max(TraderStyle.Px(180), ImGui.GetContentRegionAvail().Y)), TraderStyle.Px(650))) return;
+        ImGui.TableSetupColumn("Character"); ImGui.TableSetupColumn("Home world"); ImGui.TableSetupColumn("Account label"); ImGui.TableSetupColumn("AR account"); ImGui.TableSetupColumn("Switch"); ImGui.TableHeadersRow();
+        foreach (var character in rows.Skip(characterPage * 50).Take(50))
         {
             ImGui.PushID(character.ContentId.ToString());
             ImGui.TableNextRow(); ImGui.TableNextColumn(); ImGui.TextUnformatted(character.Name);
@@ -352,14 +338,15 @@ public sealed class MainWindow : Window
     private void DrawActivity()
     {
         var showArt = plugin.Config.ShowMascotIllustrations;
-        if (ImGui.Checkbox("Show illustrations in help popups", ref showArt)) { plugin.Config.ShowMascotIllustrations = showArt; plugin.Save(); }
+        if (TraderStyle.Toggle("Show illustrations in help popups", ref showArt)) { plugin.Config.ShowMascotIllustrations = showArt; plugin.Save(); }
         ImGui.TextDisabled("Use the i button beside a page heading to open help.");
         var open = plugin.Config.OpenOnLoad;
-        if (ImGui.Checkbox("Open this window when the plugin loads", ref open)) { plugin.Config.OpenOnLoad = open; plugin.Save(); }
+        if (TraderStyle.Toggle("Open this window when the plugin loads", ref open)) { plugin.Config.OpenOnLoad = open; plugin.Save(); }
         ImGui.TextWrapped("No run resumes automatically after reload. /ashetrader stop stops the current operation.");
         if (ImGui.Button("Reload shared settings")) plugin.ReloadSettings();
         ImGui.Separator();
-        foreach (var entry in plugin.Activity.Reverse()) UiTone.Status(entry);
+        if (ImGui.CollapsingHeader("Recent local messages"))
+            foreach (var entry in plugin.Activity.Reverse().Take(100)) UiTone.Status(entry);
     }
 
     private static string ItemName(uint id) => Plugin.DataManager.GetExcelSheet<Item>().TryGetRow(id, out var item) ? item.Name.ToString() : $"Item {id}";

@@ -6,7 +6,6 @@ namespace AsheTrader.Windows;
 public sealed partial class WorkflowPanel
 {
     private string deviceCode = "";
-    private bool confirmForgetDevice;
     private void DrawTrustedDevices()
     {
         if (TraderStyle.BeginCard("TrustedDevices"))
@@ -15,10 +14,10 @@ public sealed partial class WorkflowPanel
             if (Service.HasTrustedPeer || Service.HasHostedDeviceLink)
             {
                 var automatic = Settings.AutoConnect;
-                if (ImGui.Checkbox("Connect automatically when the plugin loads", ref automatic))
+                if (TraderStyle.Toggle("Connect automatically when the plugin loads", ref automatic))
                 { Settings.AutoConnect = automatic; plugin.Save(); if (automatic) plugin.QueueAction(Service.ReconnectTrustedPc); else plugin.QueueAction(Service.Disconnect); }
                 var resume = Settings.ResumeAfterReconnect;
-                if (ImGui.Checkbox("Recover a running transfer after a brief disconnect", ref resume))
+                if (TraderStyle.Toggle("Recover a running transfer after a brief disconnect", ref resume))
                 { Settings.ResumeAfterReconnect = resume; plugin.Save(); }
                 ImGui.TextDisabled("Reloading the plugin always leaves saved jobs paused.");
                 if (!Service.Connected && TraderStyle.SecondaryButton("Reconnect now")) plugin.QueueAction(Service.ReconnectTrustedPc);
@@ -29,13 +28,7 @@ public sealed partial class WorkflowPanel
                 if (TraderStyle.SecondaryButton("Refresh private inventory")) plugin.QueueAction(Service.RefreshPrivateInventory);
                 ImGui.EndDisabled();
                 ImGui.BeginDisabled(LocalActionRunning || HasUnfinishedJob || Service.HasQueuedTransfer || Service.DeviceSetupBusy);
-                if (TraderStyle.SecondaryButton("Forget this device link")) confirmForgetDevice = true;
-                if (confirmForgetDevice)
-                {
-                    ImGui.TextWrapped("Remove this pairing and its saved private inventory? Hosted links will be revoked for both PCs. Friend store access is separate.");
-                    if (ImGui.Button("Forget device")) { confirmForgetDevice = false; plugin.QueueAction(Service.ForgetTrustedPc); }
-                    ImGui.SameLine(); if (ImGui.Button("Keep device")) confirmForgetDevice = false;
-                }
+                if (TraderStyle.ConfirmButton("ForgetTrustedPc", "Forget this device link…", "Forget this PC?", "Remove pairing and saved private inventory. Hosted links are revoked for both PCs. Friend store access is separate.", "Forget PC")) plugin.QueueAction(Service.ForgetTrustedPc);
                 ImGui.EndDisabled();
             }
             else
