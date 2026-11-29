@@ -20,7 +20,7 @@ internal sealed partial class MannequinListingService
         text.AppendLine("This PC only. Includes character/retainer identifiers and mannequin UI; excludes credentials and chat.");
         text.AppendLine($"PC={plugin.Config.Workflow.PeerId}; loggedIn={Plugin.ClientState.IsLoggedIn}; character={Plugin.PlayerState.ContentId}; player={Plugin.ObjectTable.LocalPlayer?.Name.TextValue}");
         text.AppendLine($"Mannequin service: {Status}");
-        text.AppendLine($"stage={stage}; stageElapsedMs={(stage == Stage.Idle ? 0 : Environment.TickCount64 - stageStarted)}; paused={journal.Paused}; healthy={healthy}; pending={pending?.Status}; available={Available}; publisherConnected={plugin.Store.Publisher != null}; submissionIssued={journal.SubmissionIssued}");
+        text.AppendLine($"stage={stage}; stageElapsedMs={(stage == Stage.Idle ? 0 : Environment.TickCount64 - stageStarted)}; paused={journal.Paused}; healthy={healthy}; pending={pending?.Status}; available={Available}; publisherConnected={plugin.Store.Publisher != null}; submissionIssued={journal.SubmissionIssued}; applyIssued={journal.ApplyIssued}; paymentCountBefore={before}");
         if (journal.Task is { } task)
         {
             var p = task.Profile;

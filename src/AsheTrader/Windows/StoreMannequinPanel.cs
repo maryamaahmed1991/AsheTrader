@@ -34,7 +34,7 @@ internal sealed partial class StorePanel
             ImGui.PushTextWrapPos(ImGui.GetFontSize() * 30);
             ImGui.TextUnformatted("Log into the character who owns the mannequin's assigned retainer. Stand beside the mannequin in its FC house, select it, and register. We'll open the sale settings briefly to identify the retainer and verify this seller's access. No equipment is listed during registration.");
             ImGui.Spacing();
-            ImGui.TextUnformatted("The seller, house and PC are saved with the profile. You can choose that profile from either trusted PC. Keep a tradable copy of the payment item in the seller's regular inventory for each listing.");
+            ImGui.TextUnformatted("The seller, house and PC are saved with the profile. You can choose that profile from either trusted PC. Keep a tradable copy of the payment item in the seller's inventory or Armoury Chest for each listing.");
             ImGui.PopTextWrapPos(); ImGui.EndPopup();
         }
         if (addingMannequin) DrawMannequinRegistration();
