@@ -19,7 +19,9 @@ internal sealed class BillingService(Plugin plugin) : IDisposable
     public StoreInvoice[] Invoices { get; private set; } = [];
     public ListingProfile[] Profiles { get; private set; } = [];
     public InvoiceListing[] Listings { get; private set; } = [];
-    public StoreAccess? Access => plugin.Store.Owner ?? plugin.Store.Publisher;
+    public StoreAccess? Access => plugin.Store.Publisher is { } publisher
+        ? plugin.Store.Owner is { } owner && owner.Url == publisher.Url ? owner : publisher
+        : plugin.Store.Owner;
     public bool CanEditPrices => Access?.Role == "owner";
     public bool Current => loadedAccess == Access;
 
