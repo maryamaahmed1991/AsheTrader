@@ -148,19 +148,26 @@ internal sealed partial class StorePanel
         ImGui.TableHeadersRow();
         foreach (var p in matches.Skip(mannequinPage * 12).Take(12))
         {
+            ImGui.PushID(p.Id.ToString());
             ImGui.TableNextRow(); ImGui.TableNextColumn();
             ImGui.PushStyleColor(ImGuiCol.Text, TraderStyle.Accent);
             ImGui.TextWrapped(p.CharacterName + "@" + p.World);
             ImGui.PopStyleColor();
             ImGui.TextWrapped(p.Label);
             ImGui.TextDisabled(p.PeerId == plugin.Config.Workflow.PeerId ? "Runs on this PC" : "Runs on another publisher PC");
+            var pendingListing = plugin.Billing.Listings.Any(l => l.ProfileId == p.Id && l.State is "queued" or "active" or "attention");
+            ImGui.BeginDisabled(plugin.Billing.Busy || !plugin.Billing.Current || pendingListing);
+            if (TraderStyle.ConfirmButton("RemoveRegistration", "Remove registration", "Remove mannequin registration?",
+                $"{p.Label}\nSeller: {p.CharacterName}@{p.World}\nRetainer: {p.RetainerName}\n\nRemove this saved registration from the store and connected PCs? Invoice history and existing in-game listings will be kept. You can register the mannequin again later.", "Remove registration"))
+                plugin.Billing.RemoveProfile(p);
+            ImGui.EndDisabled();
+            if (pendingListing) ImGui.TextWrapped("Finish or cancel its pending listing task before removing.");
             if (wide) ImGui.TableNextColumn();
             ImGui.TextWrapped(wide ? p.RetainerName : "Retainer: " + p.RetainerName);
             if (wide) ImGui.TableNextColumn();
             var name = p.PaymentPatterns is { } patterns ? "Matches: " + patterns : Plugin.DataManager.GetExcelSheet<Item>().GetRowOrDefault(p.ItemId)?.Name.ToString() ?? p.ItemId.ToString();
             if (p.ItemId != 0) ItemIcons.Draw(p.ItemId, p.HighQuality);
             ImGui.TextWrapped(name + (p.HighQuality ? " · HQ" : " · NQ"));
-            ImGui.PushID(p.Id.ToString());
             if (p.PeerId == plugin.Config.Workflow.PeerId)
             {
                 if (ImGui.SmallButton("Edit payment rules")) { editPaymentPatterns = p.PaymentPatterns ?? name; editPaymentHq = p.HighQuality; ImGui.OpenPopup("PaymentRules"); }

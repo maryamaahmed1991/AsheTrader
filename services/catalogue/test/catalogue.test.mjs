@@ -378,6 +378,71 @@ test('high UUIDs are not omitted from billing pagination',async()=>{
  assert.equal((await f.call('/v1/billing/invoices',f.owner)).body.items[0].id,f.invoice.id);
 });
 
+async function removableMannequinFixture() {
+ const f=await deliveredFixture();
+ const profile={id:crypto.randomUUID(),peerId:f.host,label:'Removable mannequin',characterId:'18014498570037335',characterName:'Seller',world:'Faerie',houseAddress:'ls-house:54:9:9:33',retainerName:'Retainer',itemId:5001,highQuality:false,position:[1,0,2],dataId:123,territoryId:1249};
+ await f.call('/v1/billing/profiles',f.p.token,'PUT',profile);
+ await f.call('/v1/billing/invoices',f.owner,'POST',f.invoice);
+ return {...f,profile,removePath:`/v1/billing/profiles/${profile.id}`,intent:{id:crypto.randomUUID(),invoiceId:f.invoice.id,profileId:profile.id}};
+}
+
+test('registration removal enforces ownership and preserves invoices and completed listing snapshots',async()=>{
+ const f=await removableMannequinFixture(),outsider=await f.key('publisher');
+ assert.equal((await f.call(f.removePath,f.r.token,'DELETE')).status,403);
+ assert.equal((await f.call(f.removePath,outsider.token,'DELETE')).status,403);
+ await f.call('/v1/billing/listings',f.owner,'POST',f.intent);
+ const task=`/v1/billing/listings/${f.intent.id}`,claimId=crypto.randomUUID();
+ for(const state of ['queued','active','attention']) {
+  if(state!=='queued')assert.equal((await f.call(task,f.p.token,'PUT',{state,detail:'Testing',claimId})).status,200);
+  assert.equal((await f.call(f.removePath,f.owner,'DELETE')).status,409);
+ }
+ await f.call(task,f.p.token,'PUT',{state:'created',detail:'Verified',claimId});
+ const before=(await f.call('/v1/billing/listings',f.owner)).body;
+ assert.equal((await f.call(f.removePath,f.p.token,'DELETE')).status,200);
+ assert.equal((await f.call('/v1/billing/profiles',f.owner)).body.length,0);
+ assert.deepEqual((await f.call('/v1/billing/listings',f.owner)).body,before);
+ assert.equal((await f.call('/v1/billing/invoices',f.owner)).body.items[0].id,f.invoice.id);
+ assert.equal((await f.call('/v1/billing/listings',f.owner,'POST',{...f.intent,id:crypto.randomUUID()})).status,403);
+});
+
+test('owner can remove unused registrations and cancelled tasks do not block removal',async()=>{
+ const f=await removableMannequinFixture();
+ await f.call('/v1/billing/listings',f.owner,'POST',f.intent);
+ await f.call(`/v1/billing/listings/${f.intent.id}/cancel`,f.owner,'POST',{});
+ assert.equal((await f.call(f.removePath,f.owner,'DELETE')).status,200);
+ assert.equal((await f.call('/v1/billing/listings',f.owner)).body[0].state,'cancelled');
+ const g=await removableMannequinFixture();
+ assert.equal((await g.call(g.removePath,g.owner,'DELETE')).status,200);
+});
+
+test('concurrent queue and registration removal cannot create an orphaned pending task',async()=>{
+ const f=await removableMannequinFixture(),prepare=f.env.DB.prepare;
+ f.env.DB.prepare=sql=>{
+  const statement=prepare(sql),run=statement.run;
+  if(sql.startsWith('INSERT INTO invoice_listings'))statement.run=async()=>{
+   f.db.prepare('DELETE FROM listing_profiles WHERE id=?').run(f.profile.id);
+   return run();
+  };
+  return statement;
+ };
+ assert.equal((await f.call('/v1/billing/listings',f.owner,'POST',f.intent)).status,409);
+ assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM invoice_listings').get().n,0);
+ const g=await removableMannequinFixture();
+ await g.call('/v1/billing/listings',g.owner,'POST',g.intent);
+ await g.call(`/v1/billing/listings/${g.intent.id}/cancel`,g.owner,'POST',{});
+ const original=g.env.DB.prepare;
+ g.env.DB.prepare=sql=>{
+  const statement=original(sql),run=statement.run;
+  if(sql.startsWith('DELETE FROM listing_profiles'))statement.run=async()=>{
+   g.db.prepare("UPDATE invoice_listings SET state='queued' WHERE id=?").run(g.intent.id);
+   return run();
+  };
+  return statement;
+ };
+ assert.equal((await g.call(g.removePath,g.owner,'DELETE')).status,409);
+ assert.equal(g.db.prepare('SELECT COUNT(*) AS n FROM listing_profiles').get().n,1);
+});
+
 test('trusted publisher PCs share receipts, invoices and profiles without sharing execution rights',async()=>{
  const f=await deliveredFixture(),second=await f.key('publisher'),outsider=await f.key('publisher'),peer=crypto.randomUUID();
  const link=(await f.call('/v1/device-links',f.owner,'POST',{peerId:f.host,name:'Main'})).body;
@@ -407,11 +472,18 @@ test('trusted publisher PCs share receipts, invoices and profiles without sharin
  assert.equal((await f.call('/v1/billing/listings',second.token)).body[0].id,intent.id);
  assert.equal((await f.call(`/v1/billing/listings/${intent.id}`,f.p.token,'PUT',{state:'active',detail:'',claimId:crypto.randomUUID()})).status,403);
  assert.equal((await f.call(`/v1/billing/listings/${intent.id}/cancel`,f.p.token,'POST',{})).status,200);
+ // Either trusted publisher can remove the other PC's registration, keeping its task history.
+ assert.equal((await f.call(`/v1/billing/profiles/${profile.id}`,outsider.token,'DELETE')).status,403);
+ assert.equal((await f.call(`/v1/billing/profiles/${profile.id}`,f.p.token,'DELETE')).status,200);
+ assert.equal((await f.call('/v1/billing/profiles',second.token)).body.length,0);
+ assert.equal((await f.call('/v1/billing/listings',second.token)).body[0].state,'cancelled');
+ await f.call('/v1/billing/profiles',second.token,'PUT',profile);
  // Revoking trust immediately removes cross-PC visibility and mutation authority.
  await f.call('/v1/device-link',link.token,'DELETE');
  assert.equal((await f.call('/v1/billing/requests',second.token)).body.items.length,0);
  assert.equal((await f.call('/v1/billing/invoices',second.token)).body.items.length,0);
  assert.equal((await f.call('/v1/billing/profiles',f.p.token)).body.length,0);
+ assert.equal((await f.call(`/v1/billing/profiles/${profile.id}`,f.p.token,'DELETE')).status,403);
  assert.equal((await f.call(`/v1/billing/invoices/${f.invoice.id}/payment`,second.token,'PUT',{paid:true,note:'',revision:1})).status,403);
  assert.equal((await f.call('/v1/billing/invoices',f.p.token)).body.items.length,1);
 });

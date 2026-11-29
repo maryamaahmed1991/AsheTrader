@@ -120,6 +120,14 @@ export async function billing(request,env,path,credential,h) {
    const r=await db.prepare(`INSERT INTO listing_profiles VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET peer_id=excluded.peer_id,character_id=excluded.character_id,label=excluded.label,profile=excluded.profile,updated_at=excluded.updated_at WHERE listing_profiles.source_id=excluded.source_id`).bind(id,credential.source_id,peer,x.characterId,name,JSON.stringify(profile),now).run();if(!r.meta.changes)fail(403,'Profile belongs to another PC.');return reply({ok:true});
   }
  }
+ const removeProfile=path.match(/^\/v1\/billing\/profiles\/([a-f0-9-]{36})$/);
+ if(removeProfile&&request.method==='DELETE') {
+  admin();const id=uuid(removeProfile[1]),profile=await db.prepare('SELECT * FROM listing_profiles WHERE id=?').bind(id).first();
+  if(!profile||!canManageSource(profile.source_id))fail(403,'Mannequin registration access denied.');
+  const removed=await db.prepare(`DELETE FROM listing_profiles WHERE id=? AND source_id=? AND NOT EXISTS(SELECT 1 FROM invoice_listings WHERE profile_id=? AND state IN ('queued','active','attention'))`).bind(id,profile.source_id,id).run();
+  if(!removed.meta.changes)fail(409,'Finish or cancel this mannequin\'s pending listing tasks before removing its registration. Refresh to see the latest status.');
+  return reply({ok:true});
+ }
  if(path==='/v1/billing/listings') {
   if(request.method==='GET') {
    const listingScope=new URL(request.url).searchParams.get('shared')==='true'?scope:JSON.stringify([credential.source_id||'']);
@@ -131,7 +139,9 @@ export async function billing(request,env,path,credential,h) {
    if(invoice.paid||invoice.total<1||invoice.total>maximumGil)fail(400,'A mannequin listing requires an unpaid invoice between 1 and 999,999,999 gil.');
    const existing=await db.prepare("SELECT * FROM invoice_listings WHERE invoice_id=? AND state!='cancelled'").bind(invoice.id).first();
    if(existing){if(existing.id!==id||existing.profile_id!==p.id)fail(409,'This invoice already has a listing task.');return reply(listingView(existing));}
-   try{await db.prepare(`INSERT INTO invoice_listings(id,invoice_id,profile_id,source_id,profile,amount,state,created_at,updated_at,detail) VALUES(?,?,?,?,?,?,'queued',?,?,'')`).bind(id,invoice.id,p.id,p.source_id,p.profile,invoice.total,now,now).run();}catch{fail(409,'This invoice already has a listing task.');}
+   let inserted;
+   try{inserted=await db.prepare(`INSERT INTO invoice_listings(id,invoice_id,profile_id,source_id,profile,amount,state,created_at,updated_at,detail) SELECT ?,?,id,source_id,profile,?,'queued',?,? ,'' FROM listing_profiles WHERE id=? AND source_id=?`).bind(id,invoice.id,invoice.total,now,now,p.id,p.source_id).run();}catch{fail(409,'This invoice already has a listing task.');}
+   if(!inserted.meta.changes)fail(409,'This mannequin registration was removed. Refresh and choose another mannequin.');
    return reply(listingView(await db.prepare('SELECT * FROM invoice_listings WHERE id=?').bind(id).first()),201);
   }
  }

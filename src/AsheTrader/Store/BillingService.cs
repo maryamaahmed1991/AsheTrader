@@ -94,6 +94,20 @@ internal sealed class BillingService(Plugin plugin) : IDisposable
         Start(async () => { await api.Send<JsonElement>(access, HttpMethod.Put, $"v1/billing/invoices/{invoice.Id:D}/payment", new { paid, note = invoice.Note, revision = invoice.Revision }, lifetime.Token); return Refresh; }, "Saving manual payment status…");
     }
     private readonly Dictionary<Guid, Guid> listingIntents = [];
+    public void RemoveProfile(ListingProfile profile)
+    {
+        if (!Current || Access is not { } access) return;
+        Start(async () =>
+        {
+            await api.Send<JsonElement>(access, HttpMethod.Delete, $"v1/billing/profiles/{profile.Id:D}", null, lifetime.Token);
+            return () =>
+            {
+                if (Access != access) return;
+                Profiles = Profiles.Where(p => p.Id != profile.Id).ToArray();
+                Status = "Mannequin registration removed. Invoice history and in-game listings are unchanged.";
+            };
+        }, "Removing mannequin registration…");
+    }
     public void SavePaymentPatterns(ListingProfile profile, string patterns, bool highQuality)
     {
         if (!Current || profile.PeerId != plugin.Config.Workflow.PeerId || plugin.Store.Publisher is not { } publisher) return;
