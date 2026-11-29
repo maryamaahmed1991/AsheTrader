@@ -11,6 +11,7 @@ internal sealed partial class StorePanel
     private bool storePageInitialized;
     private StoreAccess? shopAccess;
     private string shopLoadedIdentity = "";
+    private long nextShopRefresh;
     private bool shopCatalogue;
     private int supplyStep;
     private bool incomingHistory;
@@ -51,7 +52,7 @@ internal sealed partial class StorePanel
         if (page == StorePage.People) RefreshPeople();
         if (page == StorePage.Activity && !plugin.Friends.Busy)
         {
-            if (incomingHistory && plugin.Store.Publisher != null) plugin.QueueAction(plugin.Friends.RefreshIncoming);
+            if (incomingHistory && plugin.Store.Publisher != null) plugin.Billing.Refresh();
             else if (plugin.Store.Readers.Count > 0) plugin.QueueAction(() => plugin.Friends.Refresh(shopAccess?.Role == "reader" ? shopAccess : null));
         }
     }
@@ -83,10 +84,10 @@ internal sealed partial class StorePanel
         if (ImGui.Button("Refresh stock")) RefreshShop();
         ImGui.SameLine(); StoreHelp("ShopStockHelp", "Catalogue and delivery stock", "Available to request shows only items the owner has offered for delivery from a particular PC, after reservations. The catalogue is a separate, view-only selection and can include other items. Both are published cache snapshots. Delivery needs both games running; viewing the catalogue does not.");
         ImGui.EndDisabled();
-        // Fetch once on first visit or after changing stores; never read/write inventory as a UI side effect.
+        // Fetch hosted snapshots while visible; keep review quotes stable until submitted or backed out.
         var identity = shopAccess.Url + "/" + shopAccess.Role;
-        if (shopLoadedIdentity != identity && !plugin.Store.Busy && !plugin.Friends.Busy) RefreshShop();
-        if (plugin.Store.Busy || plugin.Friends.Busy) { ImGui.TextColored(TraderStyle.Gold, "Refreshing store…"); return; }
+        if ((shopLoadedIdentity != identity || Environment.TickCount64 >= nextShopRefresh) && !plugin.Store.Busy && !plugin.Friends.Busy && plugin.Friends.Active == null && !plugin.Friends.HasPendingRequest) RefreshShop();
+        ImGui.TextDisabled(plugin.Store.Busy || plugin.Friends.Busy ? "Refreshing stock…" : "Stock refreshes automatically every 30 seconds.");
         if (shopAccess.Role != "reader") shopCatalogue = true;
         ImGui.BeginDisabled(shopAccess.Role != "reader");
         if (ImGui.RadioButton("Available to request", !shopCatalogue)) shopCatalogue = false;
@@ -104,6 +105,7 @@ internal sealed partial class StorePanel
     {
         if (shopAccess == null) return;
         var selected = shopAccess;
+        nextShopRefresh = Environment.TickCount64 + 30000;
         shopLoadedIdentity = selected.Url + "/" + selected.Role;
         plugin.QueueAction(() => plugin.Store.Browse(selected));
         if (selected.Role == "reader") plugin.QueueAction(() => plugin.Friends.Refresh(selected));

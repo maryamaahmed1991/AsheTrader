@@ -30,9 +30,9 @@ internal sealed partial class StorePanel
             if (TraderStyle.SecondaryButton("Browse the catalogue instead")) shopCatalogue = true;
             return;
         }
-        if (service.Offers.Length == 1 && friendSource != service.Offers[0].SourceId) { friendSource = service.Offers[0].SourceId; friendCart.Clear(); }
+        if (service.Offers.Length == 1 && string.IsNullOrEmpty(friendSource)) friendSource = service.Offers[0].SourceId;
         ImGui.BeginDisabled(service.Active != null || service.HasPendingRequest || service.Busy);
-        if (service.Offers.Length > 1)
+        if (service.Offers.Length > 1 || !service.Offers.Any(o => o.SourceId == friendSource))
         {
             ImGui.SetNextItemWidth(-1);
             if (ImGui.BeginCombo("##RequestSupplier", service.Offers.FirstOrDefault(o => o.SourceId == friendSource)?.Label ?? "Choose a supplying PC"))
@@ -176,8 +176,8 @@ internal sealed partial class StorePanel
         var service = plugin.Friends;
         TraderStyle.Section("Delivery activity", "Queued requests and completed receipts.");
         ImGui.BeginDisabled(service.Busy);
-        if (plugin.Store.Publisher != null && ImGui.RadioButton("Supplying from this PC", incomingHistory))
-        { incomingHistory = true; plugin.QueueAction(service.RefreshIncoming); }
+        if (plugin.Store.Publisher != null && ImGui.RadioButton("Store deliveries · trusted PCs", incomingHistory))
+        { incomingHistory = true; plugin.Billing.Refresh(); }
         if (plugin.Store.Publisher != null && plugin.Store.Readers.Count > 0) ImGui.SameLine();
         if (plugin.Store.Readers.Count > 0 && ImGui.RadioButton("My requests", !incomingHistory))
         { incomingHistory = false; plugin.QueueAction(() => service.Refresh(shopAccess?.Role == "reader" ? shopAccess : null)); }
@@ -187,9 +187,10 @@ internal sealed partial class StorePanel
             ImGui.EndCombo();
         }
         if (ImGui.Button("Refresh activity"))
-        { if (incomingHistory && plugin.Store.Publisher != null) plugin.QueueAction(service.RefreshIncoming); else plugin.QueueAction(() => service.Refresh()); }
+        { if (incomingHistory && plugin.Store.Publisher != null) plugin.Billing.Refresh(); else plugin.QueueAction(() => service.Refresh()); }
         ImGui.EndDisabled();
-        var orders = incomingHistory ? service.IncomingOrders : service.RequestedOrders;
+        if (incomingHistory) { plugin.Billing.EnsureLoaded(); ImGui.TextDisabled(plugin.Billing.SharingStatus); }
+        var orders = incomingHistory ? plugin.Billing.Current ? plugin.Billing.Activity : [] : service.RequestedOrders;
         if (orders.Length == 0) ImGui.TextDisabled(service.Busy ? "Loading requests…" : "No requests loaded. Refresh to check for recent deliveries.");
         if (!ReferenceEquals(orderSource, orders))
         { orderSource = orders; orderRows = orders.OrderByDescending(o => o.State is "queued" or "active").ThenByDescending(o => o.CreatedAt).ToArray(); }
@@ -199,7 +200,8 @@ internal sealed partial class StorePanel
             if (!ImGui.CollapsingHeader($"{order.Recipient.Name} · {order.State} · {order.CreatedAt.ToLocalTime():g}###{order.Id}")) continue;
             foreach (var item in order.Items) ImGui.TextWrapped($"{item.Name}{(item.HighQuality ? " HQ" : "")} × {item.Quantity:N0} requested");
             ImGui.BeginDisabled(service.Busy);
-            if (order.State == "queued" && TraderStyle.ConfirmButton(order.Id.ToString(), "Cancel request", "Cancel this request?", "Its reserved stock will be released.", "Cancel request")) plugin.QueueAction(() => service.Cancel(order));
+            if (incomingHistory && order.HostPeer != plugin.Config.Workflow.PeerId) ImGui.TextDisabled("Delivery runs on the other supplying PC. Invoice it from Stores → Invoices once completed.");
+            if (order.State == "queued" && (!incomingHistory || order.HostPeer == plugin.Config.Workflow.PeerId) && TraderStyle.ConfirmButton(order.Id.ToString(), "Cancel request", "Cancel this request?", "Its reserved stock will be released.", "Cancel request")) plugin.QueueAction(() => service.Cancel(order));
             ImGui.EndDisabled();
             if (order.Receipt is not { } json) continue;
             try

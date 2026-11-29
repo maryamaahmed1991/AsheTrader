@@ -14,6 +14,7 @@ async function fixture(){
   db.exec(readFileSync(new URL('../migrations/0002_devices.sql',import.meta.url),'utf8'));
   db.exec(readFileSync(new URL('../migrations/0003_friend_orders.sql',import.meta.url),'utf8'));
   db.exec(readFileSync(new URL('../migrations/0004_invoices.sql',import.meta.url),'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0005_shared_billing.sql',import.meta.url),'utf8'));
   const owner=token();db.prepare('INSERT INTO store VALUES(1,?,?)').run("Ashe's store",token());
   db.prepare('INSERT INTO credentials VALUES(?,?,?,?,?,?)').run('owner',await digest(owner),'owner','Owner',null,new Date().toISOString());
   const env={DB:d1(db)};
@@ -357,4 +358,42 @@ test('mannequin attention requires inspection and cancellation before a new task
 test('high UUIDs are not omitted from billing pagination',async()=>{
  const f=await deliveredFixture();f.invoice.id='ffffffff-ffff-4fff-afff-ffffffffffff';await f.call('/v1/billing/invoices',f.owner,'POST',f.invoice);
  assert.equal((await f.call('/v1/billing/invoices',f.owner)).body.items[0].id,f.invoice.id);
+});
+
+test('trusted publisher PCs share receipts, invoices and profiles without sharing execution rights',async()=>{
+ const f=await deliveredFixture(),second=await f.key('publisher'),outsider=await f.key('publisher'),peer=crypto.randomUUID();
+ const link=(await f.call('/v1/device-links',f.owner,'POST',{peerId:f.host,name:'Main'})).body;
+ const joined=(await f.call('/v1/device-links/redeem',link.invite,'POST',{peerId:peer,name:'Second'})).body;
+ assert.equal((await f.call('/v1/billing/device',f.r.token,'POST',{deviceToken:joined.token})).status,403);
+ assert.equal((await f.call('/v1/billing/device',second.token,'POST',{deviceToken:token(),peerId:f.host})).status,403);
+ assert.equal((await f.call('/v1/billing/device',f.p.token,'POST',{deviceToken:link.token})).status,200);
+ assert.equal((await f.call('/v1/billing/device',second.token,'POST',{deviceToken:joined.token})).status,200);
+ assert.equal((await f.call('/v1/billing/device',second.token,'POST',{deviceToken:joined.token})).status,200);
+ assert.equal((await f.call('/v1/billing/device',outsider.token,'POST',{deviceToken:joined.token})).status,409);
+ assert.equal((await f.call('/v1/billing/activity',second.token)).body.items[0].id,f.request.id);
+ assert.equal((await f.call('/v1/billing/requests',second.token)).body.items[0].id,f.request.id);
+ assert.equal((await f.call('/v1/billing/activity',outsider.token)).body.items.length,0);
+ assert.equal((await f.call('/v1/billing/activity',f.r.token)).status,403);
+ assert.equal((await f.call('/v1/billing/invoices',second.token,'POST',f.invoice)).status,201);
+ assert.equal((await f.call('/v1/billing/invoices',f.p.token)).body.items[0].id,f.invoice.id);
+ assert.equal((await f.call('/v1/billing/invoices',outsider.token)).body.items.length,0);
+ assert.equal((await f.call('/v1/billing/invoices',f.p.token,'POST',{...f.invoice,id:crypto.randomUUID()})).status,409);
+ const profile={id:crypto.randomUUID(),peerId:peer,label:'Second PC mannequin',characterId:'18014498570037335',characterName:'Seller',world:'Faerie',houseAddress:'ls-house:54:9:9:33',retainerName:'Retainer',itemId:5001,highQuality:false,position:[1,0,2],dataId:123,territoryId:1249};
+ assert.equal((await f.call('/v1/billing/profiles',second.token,'PUT',profile)).status,200);
+ assert.equal((await f.call('/v1/billing/profiles',f.p.token)).body[0].id,profile.id);
+ assert.equal((await f.call('/v1/billing/profiles',f.p.token,'PUT',profile)).status,403);
+ const intent={id:crypto.randomUUID(),invoiceId:f.invoice.id,profileId:profile.id};
+ assert.equal((await f.call('/v1/billing/listings',f.p.token,'POST',intent)).status,201);
+ assert.equal((await f.call('/v1/billing/listings',f.p.token)).body.length,0);
+ assert.equal((await f.call('/v1/billing/listings?shared=true',f.p.token)).body[0].id,intent.id);
+ assert.equal((await f.call('/v1/billing/listings',second.token)).body[0].id,intent.id);
+ assert.equal((await f.call(`/v1/billing/listings/${intent.id}`,f.p.token,'PUT',{state:'active',detail:'',claimId:crypto.randomUUID()})).status,403);
+ assert.equal((await f.call(`/v1/billing/listings/${intent.id}/cancel`,f.p.token,'POST',{})).status,200);
+ // Revoking trust immediately removes cross-PC visibility and mutation authority.
+ await f.call('/v1/device-link',link.token,'DELETE');
+ assert.equal((await f.call('/v1/billing/requests',second.token)).body.items.length,0);
+ assert.equal((await f.call('/v1/billing/invoices',second.token)).body.items.length,0);
+ assert.equal((await f.call('/v1/billing/profiles',f.p.token)).body.length,0);
+ assert.equal((await f.call(`/v1/billing/invoices/${f.invoice.id}/payment`,second.token,'PUT',{paid:true,note:'',revision:1})).status,403);
+ assert.equal((await f.call('/v1/billing/invoices',f.p.token)).body.items.length,1);
 });

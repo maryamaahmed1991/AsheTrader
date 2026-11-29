@@ -55,6 +55,7 @@ internal sealed partial class StorePanel
         if (ImGui.Button("Refresh deliveries & invoices")) billing.Refresh();
         ImGui.EndDisabled();
         ImGui.TextWrapped(billing.Status);
+        ImGui.TextDisabled(billing.SharingStatus);
         if (!billing.Current) return;
         DrawMannequinSetup();
         TraderStyle.SearchField("##invoiceFilter", "Find a friend or invoice…", ref invoiceFilter);

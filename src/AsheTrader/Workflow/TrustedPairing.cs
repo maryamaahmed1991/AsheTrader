@@ -34,6 +34,7 @@ public sealed partial class WorkflowService
     public bool DeviceSetupBusy => deviceTask != null;
     public bool HasTrustedPeer => Settings.ExpectedRemotePeerId.HasValue;
     public bool HasHostedDeviceLink => deviceSecret?.Access != null;
+    internal DeviceCredential? StoreDeviceLink(string url) => deviceSecret?.Access is { } access && access.Url.TrimEnd('/') == url.TrimEnd('/') ? access : null;
     public bool AutomaticConnectionActive => Settings.AutoConnect && !autoConnectionSuppressed;
     public bool WaitingForPeer => trustedRun.Armed;
     public bool HasQueuedTransfer => waitingTransfer != null;

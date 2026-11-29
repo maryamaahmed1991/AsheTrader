@@ -10,12 +10,16 @@ internal sealed class BillingService(Plugin plugin) : IDisposable
     private Task<Action>? pending;
     private StoreAccess? loadedAccess;
     private long nextLoadAttempt;
+    private long nextDeviceRegistration;
+    private Task? deviceRegistration;
+    public string SharingStatus { get; private set; } = "";
     public bool Busy => pending != null;
     public string Status { get; private set; } = "";
     public PriceBook? Prices { get; private set; }
     public Dictionary<(uint, bool), int> PriceDraft { get; } = [];
     public bool PricesDirty { get; private set; }
     public BillableRequest[] Requests { get; private set; } = [];
+    public FriendOrder[] Activity { get; private set; } = [];
     public StoreInvoice[] Invoices { get; private set; } = [];
     public ListingProfile[] Profiles { get; private set; } = [];
     public InvoiceListing[] Listings { get; private set; } = [];
@@ -25,7 +29,7 @@ internal sealed class BillingService(Plugin plugin) : IDisposable
     public bool CanEditPrices => Access?.Role == "owner";
     public bool Current => loadedAccess == Access;
 
-    public void EnsureLoaded() { if (!Busy && !Current && Access != null && Environment.TickCount64 >= nextLoadAttempt) Refresh(); }
+    public void EnsureLoaded() { if (!Busy && Access != null && Environment.TickCount64 >= nextLoadAttempt) Refresh(); }
     public void SetPrice(uint id, bool hq, int? value)
     {
         if (!CanEditPrices || !Current) return;
@@ -41,14 +45,16 @@ internal sealed class BillingService(Plugin plugin) : IDisposable
         {
             var prices = await Get<PriceBook>(access, "prices");
             var requests = await Pages<BillableRequest>(access, "requests");
+            var activity = await Pages<FriendOrder>(access, "activity");
             var invoices = await Pages<StoreInvoice>(access, "invoices");
             var profiles = await Get<ListingProfile[]>(access, "profiles");
-            var listings = await Get<InvoiceListing[]>(access, "listings");
+            var listings = await Get<InvoiceListing[]>(access, "listings?shared=true");
             return () =>
             {
                 if (Access != access) return;
                 var different = loadedAccess != access;
-                loadedAccess = access; Requests = requests; Invoices = invoices; Profiles = profiles; Listings = listings;
+                loadedAccess = access; Requests = requests; Activity = activity; Invoices = invoices; Profiles = profiles; Listings = listings;
+                nextLoadAttempt = Environment.TickCount64 + 30000;
                 // An explicit save conflict must not destroy the user's pending edits.
                 if (!PricesDirty || different) ApplyPrices(prices);
                 Status = PricesDirty ? "Deliveries refreshed. Unsaved prices retained; discard edits to reload current prices." : "Billing is up to date.";
@@ -118,6 +124,19 @@ internal sealed class BillingService(Plugin plugin) : IDisposable
     }
     public void Update()
     {
+        if (deviceRegistration is { IsCompleted: true } registration)
+        {
+            deviceRegistration = null;
+            try { registration.GetAwaiter().GetResult(); SharingStatus = "Shared with trusted publisher PCs in this store."; nextLoadAttempt = 0; }
+            catch { SharingStatus = "Shared history is waiting for trusted PC registration. Local history remains available."; }
+        }
+        if (deviceRegistration == null && Environment.TickCount64 >= nextDeviceRegistration)
+        {
+            nextDeviceRegistration = Environment.TickCount64 + 60000;
+            if (plugin.Store.Publisher is { } publisher && plugin.Workflow.StoreDeviceLink(publisher.Url) is { } link)
+                deviceRegistration = api.Send<JsonElement>(publisher, HttpMethod.Post, "v1/billing/device", new { deviceToken = link.Token }, lifetime.Token);
+            else SharingStatus = "For shared history, connect each PC as a publisher to this store and pair them using a trusted PC invitation.";
+        }
         if (pending is not { IsCompleted: true } task) return;
         pending = null;
         try { task.GetAwaiter().GetResult()(); }

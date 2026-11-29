@@ -16,7 +16,7 @@ internal sealed partial class StorePanel
     {
         var service = plugin.Listings;
         if (!ImGui.CollapsingHeader("Mannequin profiles · setup###MannequinSetup")) return;
-        ImGui.TextWrapped("Register an existing assigned mannequin on its character's PC. Its profile becomes available to your store's owner PCs. The payment item must be carried by that character when the listing runs.");
+        ImGui.TextWrapped("Register an existing assigned mannequin on its character's PC. Its profile is shared with the store owner and your trusted publisher PCs. The payment item must be carried by that character when the listing runs.");
         ImGui.TextWrapped(service.Status);
         ImGui.BeginDisabled(service.Busy);
         var enableAr = service.EnableAutoRetainerAfter;
