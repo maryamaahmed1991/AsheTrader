@@ -17,7 +17,7 @@ internal sealed partial class MannequinListingService
     public bool Registering => registration != null;
     public bool CanRegister => healthy && !Busy && pending == null && journal.Task == null && Available && plugin.Store.Publisher != null;
 
-    public void Register(string label, uint item, bool hq, ulong expectedCharacter, ulong expectedTarget)
+    public void Register(string label, uint item, bool hq, ulong expectedCharacter, ulong expectedTarget, string? patterns = null)
     {
         try
         {
@@ -26,7 +26,7 @@ internal sealed partial class MannequinListingService
                 throw new InvalidOperationException("The character or selected mannequin changed. Select it again and retry.");
             if (NativeMannequin.RegistrationMenuBlocked)
                 throw new InvalidOperationException("Close the current game dialogue first. Select the mannequin without opening its menu, then register it.");
-            var profile = NativeMannequin.CaptureTarget(plugin, label, item, hq);
+            var profile = NativeMannequin.CaptureTarget(plugin, label, item, hq, patterns);
             var retainers = plugin.AutoRetainer.GetOwnedRetainerNames(expectedCharacter);
             var ar = plugin.AutoRetainer.GetStatus();
             if (ar.Busy != false || ar.MultiModeEnabled == null)

@@ -24,10 +24,10 @@ internal static unsafe class NativeMannequin
     {
         if (item.IsUntradable || item.EquipSlotCategory.RowId == 0) return false;
         var slot = item.EquipSlotCategory.Value;
-        return slot.Head > 0 || slot.Body > 0 || slot.Gloves > 0 || slot.Legs > 0 || slot.Feet > 0
+        return slot.MainHand > 0 || slot.OffHand > 0 || slot.Head > 0 || slot.Body > 0 || slot.Gloves > 0 || slot.Legs > 0 || slot.Feet > 0
             || slot.Ears > 0 || slot.Neck > 0 || slot.Wrists > 0 || slot.FingerL > 0 || slot.FingerR > 0;
     }
-    public static ListingProfile CaptureTarget(Plugin plugin, string label, uint itemId, bool hq)
+    public static ListingProfile CaptureTarget(Plugin plugin, string label, uint itemId, bool hq, string? patterns = null)
     {
         if (!Plugin.Framework.IsInFrameworkUpdateThread) throw new InvalidOperationException("Capture must run on the game thread.");
         if (string.IsNullOrWhiteSpace(label) || label.Length > 80) throw new InvalidOperationException("Enter a profile name of up to 80 characters.");
@@ -40,11 +40,12 @@ internal static unsafe class NativeMannequin
         var character = plugin.Config.Characters.FirstOrDefault(c => c.ContentId == Plugin.PlayerState.ContentId)
             ?? throw new InvalidOperationException("Import this character from AutoRetainer first.");
         var item = Plugin.DataManager.GetExcelSheet<Item>().GetRowOrDefault(itemId);
-        if (item == null || !SupportedPaymentItem(item.Value) || hq && !item.Value.CanBeHq) throw new InvalidOperationException("Choose tradable armor or an accessory as the payment item.");
+        if (patterns != null) { MannequinEquipmentSlots.ParsePatterns(patterns); itemId = 0; }
+        else if (item == null || !SupportedPaymentItem(item.Value) || hq && !item.Value.CanBeHq) throw new InvalidOperationException("Choose tradable equipment as the payment item.");
         var p = target.Position;
         return new(Guid.NewGuid(), plugin.Config.Workflow.PeerId, label, character.ContentId.ToString(), character.Name,
             character.World, $"ls-house:{address.World}:{address.City}:{address.Ward}:{address.Plot}", "", itemId, hq,
-            [p.X, p.Y, p.Z], target.BaseId, Plugin.ClientState.TerritoryType);
+            [p.X, p.Y, p.Z], target.BaseId, Plugin.ClientState.TerritoryType, PaymentPatterns: patterns);
     }
     public static IGameObject? Find(ListingProfile profile, bool requireTargetable = true) => Plugin.ObjectTable.Where(o => o.BaseId == profile.DataId && (!requireTargetable || o.IsTargetable)
         && Vector3.Distance(o.Position, new(profile.Position[0], profile.Position[1], profile.Position[2])) < 0.6f && IsMannequin(o)).SingleOrDefault();
@@ -56,13 +57,15 @@ internal static unsafe class NativeMannequin
     }
     public static bool HasRetainer(string name) => Values(NativeRetainers.Ready("MerchantSetting")).Any(x => string.Equals(x.Trim(), name.Trim(), StringComparison.Ordinal));
     public static bool SettingsOpen => NativeRetainers.Ready("MerchantSetting") != null;
+    public static bool EquipmentPickerOpen => NativeRetainers.Ready("MerchantEquipSelect") != null;
     public static bool RegistrationMenuBlocked => new[] { "SelectString", "SelectIconString", "SelectYesno", "Talk", "MerchantSetting", "MerchantEquipSelect", "RetainerSell", "RetainerList", "Trade" }.Any(n => NativeRetainers.Ready(n) != null);
     public static string? ReadAssignedRetainer(IEnumerable<string> names) => MannequinRegistration.AssignedRetainer(Values(NativeRetainers.Ready("MerchantSetting")), names);
     public static string ItemName(uint id) => Plugin.DataManager.GetExcelSheet<Item>().GetRow(id).Name.ToString();
     private static ItemInventory PaymentInventory(ListingProfile p)
     {
         var slot = Plugin.DataManager.GetExcelSheet<Item>().GetRow(p.ItemId).EquipSlotCategory.Value;
-        var armoury = slot.FingerL > 0 || slot.FingerR > 0 ? InventoryType.ArmoryRings
+        var armoury = slot.MainHand > 0 ? InventoryType.ArmoryMainHand : slot.OffHand > 0 ? InventoryType.ArmoryOffHand
+            : slot.FingerL > 0 || slot.FingerR > 0 ? InventoryType.ArmoryRings
             : slot.Head > 0 ? InventoryType.ArmoryHead : slot.Body > 0 ? InventoryType.ArmoryBody
             : slot.Gloves > 0 ? InventoryType.ArmoryHands : slot.Legs > 0 ? InventoryType.ArmoryLegs
             : slot.Feet > 0 ? InventoryType.ArmoryFeets : slot.Ears > 0 ? InventoryType.ArmoryEar
@@ -71,6 +74,53 @@ internal static unsafe class NativeMannequin
     }
     public static uint PaymentCount(ListingProfile p) => PaymentInventory(p).Quantity;
     public static bool HasPaymentGear(ListingProfile p) => PaymentInventory(p).Slots.Any(s => s.ItemId == p.ItemId && s.HighQuality == p.HighQuality && s.Movable && s.Quantity > 0);
+
+    public static ListingProfile[] PaymentCandidates(ListingProfile profile)
+    {
+        if (profile.PaymentPatterns == null) return HasPaymentGear(profile) ? [profile] : [];
+        var terms = MannequinEquipmentSlots.ParsePatterns(profile.PaymentPatterns);
+        var matches = Plugin.DataManager.GetExcelSheet<Item>().Where(i => SupportedPaymentItem(i)
+            && MannequinEquipmentSlots.NameMatches(i.Name.ToString(), terms)).Select(i => i.RowId).ToHashSet();
+        if (matches.Count == 0) return [];
+        // Read all carried and armoury slots once. Equipped gear, retainers and saddlebags are excluded.
+        var inventory = NativeRetainers.ReadContainers([InventoryType.Inventory1, InventoryType.Inventory2, InventoryType.Inventory3, InventoryType.Inventory4,
+            InventoryType.ArmoryMainHand, InventoryType.ArmoryOffHand, InventoryType.ArmoryHead, InventoryType.ArmoryBody,
+            InventoryType.ArmoryHands, InventoryType.ArmoryLegs, InventoryType.ArmoryFeets, InventoryType.ArmoryEar,
+            InventoryType.ArmoryNeck, InventoryType.ArmoryWrist, InventoryType.ArmoryRings], matches.First(), profile.HighQuality);
+        return inventory.Slots.Where(s => s.Movable && s.Quantity > 0 && s.HighQuality == profile.HighQuality && matches.Contains(s.ItemId))
+            .DistinctBy(s => s.ItemId).OrderBy(s => s.ItemId).Select(s => profile with { ItemId = s.ItemId }).ToArray();
+    }
+
+    public static bool FitsSlot(ListingProfile p, MannequinSlotBinding binding) => PaymentSlots(p).Contains(binding);
+    public static bool EmptySlot(MannequinSlotBinding binding)
+    {
+        var state = ReadSlot(NativeRetainers.Ready("MerchantSetting"), binding, out _);
+        if (!state.LayoutValid) throw new InvalidOperationException("The mannequin equipment control layout changed. Use Copy mannequin diagnostics.");
+        return MannequinEquipmentSlots.IsEmpty(state);
+    }
+    public static bool OpenSlot(ListingProfile p, MannequinSlotBinding binding)
+    {
+        var addon = NativeRetainers.Ready("MerchantSetting");
+        if (addon == null || !HasRetainer(p.RetainerName)) return false;
+        RequireIndividualSales(addon);
+        var state = ReadSlot(addon, binding, out var button);
+        return MannequinEquipmentSlots.IsEmpty(state) && Click(addon, button);
+    }
+
+    // Returns false only while the picker is not ready. A ready picker without a usable match
+    // is closed so the caller can try the next empty slot without changing any equipment.
+    public static bool ChoosePaymentGear(ListingProfile[] candidates, out ListingProfile? selected)
+    {
+        selected = null;
+        var addon = NativeRetainers.Ready("MerchantEquipSelect");
+        if (addon == null) return false;
+        var list = Components(addon).FirstOrDefault(c => ((AtkComponentBase*)c)->GetComponentType() == ComponentType.List);
+        if (list == 0) return false;
+        foreach (var candidate in candidates)
+            if (SelectGear(candidate)) { selected = candidate; return true; }
+        addon->Close(true);
+        return true;
+    }
     public static void Interact(IGameObject target)
     {
         Plugin.TargetManager.Target = target;
@@ -146,9 +196,13 @@ internal static unsafe class NativeMannequin
     private static bool Click(AtkUnitBase* addon, AtkComponentButton* button)
     {
         if (addon == null || button == null || !button->IsEnabled || button->OwnerNode == null) return false;
+        if (!button->OwnerNode->AtkResNode.IsVisible()) return false;
         var evt = button->OwnerNode->AtkResNode.AtkEventManager.Event;
         for (var i = 0; evt != null && i < 32; i++, evt = evt->NextEvent)
-            if (evt->State.EventType == AtkEventType.ButtonClick) { addon->ReceiveEvent(evt->State.EventType, (int)evt->Param, evt); return true; }
+        {
+            if (evt->State.EventType != AtkEventType.ButtonClick || evt->Listener != (AtkEventListener*)addon) continue;
+            return NativeMannequinEvents.DispatchButton((AtkEventListener*)addon, evt, text => Plugin.Log.Information("[Mannequin] " + text));
+        }
         return false;
     }
     public static bool SelectSlot(ListingProfile p)
@@ -169,7 +223,8 @@ internal static unsafe class NativeMannequin
     private static IReadOnlyList<MannequinSlotBinding> PaymentSlots(ListingProfile p)
     {
         var slot = Plugin.DataManager.GetExcelSheet<Item>().GetRow(p.ItemId).EquipSlotCategory.Value;
-        var kind = slot.FingerL > 0 || slot.FingerR > 0 ? MannequinEquipmentKind.Ring
+        var kind = slot.MainHand > 0 ? MannequinEquipmentKind.MainHand : slot.OffHand > 0 ? MannequinEquipmentKind.OffHand
+            : slot.FingerL > 0 || slot.FingerR > 0 ? MannequinEquipmentKind.Ring
             : slot.Head > 0 ? MannequinEquipmentKind.Head : slot.Body > 0 ? MannequinEquipmentKind.Body
             : slot.Gloves > 0 ? MannequinEquipmentKind.Hands : slot.Legs > 0 ? MannequinEquipmentKind.Legs
             : slot.Feet > 0 ? MannequinEquipmentKind.Feet : slot.Ears > 0 ? MannequinEquipmentKind.Ears
@@ -223,10 +278,10 @@ internal static unsafe class NativeMannequin
         var checkbox = (AtkComponentCheckBox*)Component(Node(&addon->UldManager, 57), ComponentType.CheckBox);
         if (checkbox == null || checkbox->IsChecked) throw new InvalidOperationException("Turn off Sell Only as Set before creating an individual payment listing.");
     }
-    public static bool ApplySettings(ListingProfile p, long amount)
+    public static bool ApplySettings(ListingProfile p, long amount, MannequinSlotBinding? binding = null)
     {
         var addon = NativeRetainers.Ready("MerchantSetting");
-        if (addon == null || !HasListing(p, amount)) return false;
+        if (addon == null || !HasListing(p, amount, binding)) return false;
         RequireIndividualSales(addon);
         var button = (AtkComponentButton*)Component(Node(&addon->UldManager, 58), ComponentType.Button);
         // Live report: Apply is node 58 with ButtonClick parameter 14. Addon row 6980
@@ -286,12 +341,12 @@ internal static unsafe class NativeMannequin
             { var value = new AtkValue { Type = AtkValueType.Int, Int = i }; menu->FireCallback(1, &value, true); return false; }
         return false;
     }
-    public static bool HasListing(ListingProfile p, long amount)
+    public static bool HasListing(ListingProfile p, long amount, MannequinSlotBinding? selected = null)
     {
         if (!HasRetainer(p.RetainerName)) return false;
         var addon = NativeRetainers.Ready("MerchantSetting");
         var name = ItemName(p.ItemId) + (p.HighQuality ? " " : "");
-        foreach (var binding in PaymentSlots(p))
+        foreach (var binding in selected is { } chosen ? new[] { chosen } : PaymentSlots(p))
             if (MannequinEquipmentSlots.Matches(ReadSlot(addon, binding, out _), name, amount)) return true;
         return false;
     }

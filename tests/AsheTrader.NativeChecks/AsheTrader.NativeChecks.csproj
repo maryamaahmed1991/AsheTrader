@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <DalamudSdk>$(APPDATA)/XIVLauncher/addon/Hooks/dev</DalamudSdk>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="FFXIVClientStructs"><HintPath>$(DalamudSdk)/FFXIVClientStructs.dll</HintPath></Reference>
+    <Reference Include="InteropGenerator.Runtime"><HintPath>$(DalamudSdk)/InteropGenerator.Runtime.dll</HintPath></Reference>
+    <Compile Include="../../src/AsheTrader/Store/NativeMannequinEvents.cs" Link="NativeMannequinEvents.cs" />
+  </ItemGroup>
+</Project>

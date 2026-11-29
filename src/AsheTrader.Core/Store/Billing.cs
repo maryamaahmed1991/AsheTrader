@@ -12,7 +12,7 @@ public sealed record StoreInvoice(Guid Id, string ReaderId, string FriendLabel, 
     InvoiceLine[] Lines, long Total, Guid[] RequestIds, bool Paid, DateTimeOffset? PaidAt, long Revision, string Note);
 public sealed record ListingProfile(Guid Id, Guid PeerId, string Label, string CharacterId, string CharacterName,
     string World, string HouseAddress, string RetainerName, uint ItemId, bool HighQuality, float[] Position,
-    uint DataId, uint TerritoryId, string? SourceId = null);
+    uint DataId, uint TerritoryId, string? SourceId = null, string? PaymentPatterns = null);
 public sealed record InvoiceListing(Guid Id, Guid InvoiceId, Guid ProfileId, string SourceId, ListingProfile Profile,
     long Amount, string State, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, string Detail);
 

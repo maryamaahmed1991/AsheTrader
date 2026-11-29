@@ -319,6 +319,24 @@ test('multi-request aggregation rejects mixed friends and makes one invoice for 
  f.db.prepare('UPDATE transfer_orders SET reader_id=? WHERE id=?').run(f.r.id,second);
  const response=await f.call('/v1/billing/invoices',f.owner,'POST',f.invoice);assert.equal(response.status,201);assert.equal(response.body.total,3000);assert.equal(response.body.requestIds.length,2);
 });
+test('automatic payment patterns are validated, shared and snapshotted into queued tasks',async()=>{
+ const f=await deliveredFixture(),id=crypto.randomUUID();
+ const profile={id,peerId:f.host,label:'Automatic mannequin',characterId:'18014498570037335',characterName:'Seller',world:'Faerie',houseAddress:'ls-house:54:9:9:33',retainerName:'Retainer',itemId:0,highQuality:false,position:[1,0,2],dataId:123,territoryId:1249,paymentPatterns:' copper, brass ring '};
+ for(const paymentPatterns of ['',', ,','a'.repeat(201),Array.from({length:17},(_,i)=>`item${i}`).join(','),42])
+  assert.equal((await f.call('/v1/billing/profiles',f.p.token,'PUT',{...profile,paymentPatterns})).status,400);
+ assert.equal((await f.call('/v1/billing/profiles',f.p.token,'PUT',{...profile,itemId:4422})).status,400);
+ assert.equal((await f.call('/v1/billing/profiles',f.p.token,'PUT',{...profile,paymentPatterns:null})).status,400);
+ assert.equal((await f.call('/v1/billing/profiles',f.p.token,'PUT',profile)).status,200);
+ assert.equal((await f.call('/v1/billing/profiles',f.owner)).body[0].paymentPatterns,'copper, brass ring');
+ await f.call('/v1/billing/invoices',f.owner,'POST',f.invoice);
+ const intent={id:crypto.randomUUID(),invoiceId:f.invoice.id,profileId:id};
+ const queued=await f.call('/v1/billing/listings',f.owner,'POST',intent);
+ assert.equal(queued.status,201); assert.equal(queued.body.profile.paymentPatterns,'copper, brass ring');
+ await f.call('/v1/billing/profiles',f.p.token,'PUT',{...profile,paymentPatterns:'bronze'});
+ assert.equal((await f.call('/v1/billing/listings',f.owner)).body[0].profile.paymentPatterns,'copper, brass ring');
+ assert.equal((await f.call('/v1/billing/invoices',f.owner)).body.items[0].paid,false);
+});
+
 test('mannequin tasks use assigned publisher profiles, exclusive claims and never mark payment',async()=>{
  const f=await deliveredFixture(),other=await f.key('publisher'),id=crypto.randomUUID();
  const profile={id,peerId:f.host,label:'FC mannequin',characterId:'18014498570037335',characterName:'Seller',world:'Faerie',houseAddress:'ls-house:54:9:9:33',retainerName:'Retainer',itemId:5001,highQuality:false,position:[1,0,2],dataId:123,territoryId:1249};

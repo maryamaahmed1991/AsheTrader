@@ -23,9 +23,10 @@ internal sealed partial class MannequinListingService
         text.AppendLine($"stage={stage}; stageElapsedMs={(stage == Stage.Idle ? 0 : Environment.TickCount64 - stageStarted)}; paused={journal.Paused}; healthy={healthy}; pending={pending?.Status}; available={Available}; publisherConnected={plugin.Store.Publisher != null}; submissionIssued={journal.SubmissionIssued}; applyIssued={journal.ApplyIssued}; paymentCountBefore={before}");
         if (journal.Task is { } task)
         {
-            var p = task.Profile;
+            var p = journal.SelectedPayment ?? task.Profile;
             text.AppendLine($"Listing={task.Id}; invoice={task.InvoiceId}; result={journal.Result}; detail={journal.Detail}");
             text.AppendLine($"Seller={p.CharacterName}@{p.World}; character={p.CharacterId}; assignedPC={p.PeerId}; retainer={p.RetainerName}; item={p.ItemId}; HQ={p.HighQuality}; amount={task.Amount}");
+            text.AppendLine($"Payment patterns={task.Profile.PaymentPatterns ?? "exact item"}; selectedSlot={journal.SelectedSlot}; searchSlotIndex={paymentSlotIndex}; candidateCount={paymentCandidates.Length}");
         }
         if (registration is { } r) text.AppendLine($"Registration: {r.Stage}; seller={r.Profile.CharacterName}@{r.Profile.World}; character={r.Profile.CharacterId}; target={r.Target}; retainer={r.Verified.RetainerName}");
         text.AppendLine("Cached shared queue (may be older than local state):");

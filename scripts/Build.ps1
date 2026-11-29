@@ -12,6 +12,8 @@ try {
     if (-not $SkipTests) {
         dotnet test (Join-Path $projectRoot 'tests/AsheTrader.Core.Tests/AsheTrader.Core.Tests.csproj') -c Release -p:UseSharedCompilation=false --nologo
         if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }
+        dotnet run --project (Join-Path $projectRoot 'tests/AsheTrader.NativeChecks/AsheTrader.NativeChecks.csproj') -c Release -p:UseSharedCompilation=false --no-launch-profile
+        if ($LASTEXITCODE -ne 0) { throw 'Native dispatch checks failed.' }
     }
     dotnet build (Join-Path $projectRoot 'src/AsheTrader/AsheTrader.csproj') -c Release -p:TargetPlatformMoniker=Windows%2cVersion=7.0 -p:UseSharedCompilation=false --nologo
     if ($LASTEXITCODE -ne 0) { throw 'Plugin build failed.' }

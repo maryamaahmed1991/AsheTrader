@@ -16,6 +16,8 @@ internal sealed class ListingJournal
     public Guid Claim { get; set; }
     public bool SubmissionIssued { get; set; }
     public bool ApplyIssued { get; set; }
+    public ListingProfile? SelectedPayment { get; set; }
+    public MannequinSlotBinding? SelectedSlot { get; set; }
     public bool EnableAutoRetainerAfter { get; set; }
     public string? Result { get; set; }
     public string Detail { get; set; } = "";
@@ -35,6 +37,8 @@ internal sealed partial class MannequinListingService : IDisposable
     private bool healthy = true, navigationOwned;
     private long nextPoll, actionAfter, stageStarted;
     private uint before;
+    private ListingProfile[] paymentCandidates = [];
+    private int paymentSlotIndex;
     private ulong target;
     private enum Stage { Idle, Claim, Settle, Login, Travel, Approach, Menu, Slot, Gear, Price, Submit, Verify, Apply, CloseForVerification, Reopen, VerifySaved, Closing }
     private Stage stage;
@@ -132,7 +136,9 @@ internal sealed partial class MannequinListingService : IDisposable
                     if (journal.Paused || !Available || plugin.Store.Publisher != access) return;
                     var selected = tasks.Where(t => t.State == "queued" && t.Profile.PeerId == plugin.Config.Workflow.PeerId).OrderBy(t => t.CreatedAt).FirstOrDefault();
                     if (selected == null) return;
-                    journal.Task = selected; journal.Url = access.Url; journal.Claim = Guid.NewGuid(); journal.SubmissionIssued = journal.ApplyIssued = false; journal.Result = null; journal.Detail = ""; Save(); Set(Stage.Claim, "Claiming mannequin listing…");
+                    journal.Task = selected; journal.Url = access.Url; journal.Claim = Guid.NewGuid(); journal.SubmissionIssued = journal.ApplyIssued = false; journal.Result = null; journal.Detail = "";
+                    journal.SelectedPayment = null; journal.SelectedSlot = null; paymentCandidates = []; paymentSlotIndex = 0;
+                    Save(); Set(Stage.Claim, "Claiming mannequin listing…");
                     pending = Work(async () => { await api.Send<JsonElement>(access, HttpMethod.Put, $"v1/billing/listings/{selected.Id:D}", new { state = "active", detail = "Assigned PC preparing listing.", claimId = journal.Claim }, lifetime.Token); return () => { if (journal.Paused) Finish("attention", "Stopped before travel."); else Set(Stage.Settle, "Waiting for AutoRetainer to finish its current action…"); }; });
                 };
             });
@@ -141,7 +147,7 @@ internal sealed partial class MannequinListingService : IDisposable
         if (now < actionAfter) return;
         actionAfter = now + 250;
         if (now - stageStarted > (stage is Stage.Travel or Stage.Login or Stage.Settle ? 600000 : 90000)) throw new TimeoutException($"Mannequin listing timed out during {stage}. Use Copy mannequin diagnostics.");
-        var p = journal.Task!.Profile;
+        var p = journal.SelectedPayment ?? journal.Task!.Profile;
         if (stage == Stage.Settle)
         {
             if (!plugin.AutoRetainer.TryDisableMultiMode(out var error)) { Status = error; return; }
@@ -154,7 +160,9 @@ internal sealed partial class MannequinListingService : IDisposable
         {
             login.Update(); if (!login.TryTakeResult(out var result)) { Status = login.Status; return; }
             if (!result.Success) throw new InvalidOperationException(result.Error);
-            if (!NativeMannequin.HasPaymentGear(p)) throw new InvalidOperationException("Put one tradable copy of the configured payment gear in this character's inventory or Armoury Chest before listing.");
+            paymentCandidates = NativeMannequin.PaymentCandidates(p);
+            TraceListing($"Payment search patterns={p.PaymentPatterns ?? "exact item"}; eligible carried items={paymentCandidates.Length}; HQ={p.HighQuality}");
+            if (paymentCandidates.Length == 0) throw new InvalidOperationException("No matching tradable payment equipment is available in this character's inventory or Armoury Chest.");
             if (!route.Start(new FuelQueueEntry { CharacterId = ulong.Parse(p.CharacterId), World = p.World, HouseAddress = p.HouseAddress, HouseName = p.Label }, out var error, plugin.Config.Characters, estateOnly: true)) throw new InvalidOperationException(error);
             Set(Stage.Travel, "Traveling to the mannequin's FC house…"); return;
         }
@@ -198,26 +206,47 @@ internal sealed partial class MannequinListingService : IDisposable
         else if (stage == Stage.Slot)
         {
             if (!NativeMannequin.HasRetainer(p.RetainerName)) throw new InvalidOperationException("Mannequin retainer assignment does not match its profile.");
-            if (NativeMannequin.HasListing(p, journal.Task.Amount)) throw new InvalidOperationException("A matching listing already exists. Review it before submitting another.");
-            if (NativeMannequin.SelectSlot(p)) { before = NativeMannequin.PaymentCount(p); Set(Stage.Gear, "Selecting the configured payment item…"); }
+            if (NativeMannequin.EquipmentPickerOpen) return;
+            while (paymentSlotIndex < MannequinEquipmentSlots.Ordered.Length)
+            {
+                var binding = MannequinEquipmentSlots.Ordered[paymentSlotIndex];
+                if (!paymentCandidates.Any(c => NativeMannequin.FitsSlot(c, binding)) || !NativeMannequin.EmptySlot(binding)) { paymentSlotIndex++; continue; }
+                if (NativeMannequin.OpenSlot(p, binding))
+                {
+                    journal.SelectedSlot = binding; Save();
+                    TraceListing($"Opened empty payment slot node={binding.Node}; click={binding.ClickParameter}");
+                    Set(Stage.Gear, "Checking usable payment equipment in this slot…"); actionAfter = now + 750;
+                }
+                return;
+            }
+            throw new InvalidOperationException("No empty mannequin slot has a usable matching payment item. Existing equipment was left untouched.");
         }
-        else if (stage == Stage.Gear) { if (NativeMannequin.SelectGear(p)) Set(Stage.Price, "Setting the invoice amount…"); }
-        else if (stage == Stage.Price) { if (NativeMannequin.PreparePrice(p, checked((int)journal.Task.Amount))) Set(Stage.Submit, "Verifying listing price…"); }
+        else if (stage == Stage.Gear)
+        {
+            var candidates = paymentCandidates.Where(c => NativeMannequin.FitsSlot(c, journal.SelectedSlot!.Value)).ToArray();
+            var counts = candidates.ToDictionary(c => c.ItemId, NativeMannequin.PaymentCount);
+            if (!NativeMannequin.ChoosePaymentGear(candidates, out var selected)) return;
+            if (selected == null) { paymentSlotIndex++; Set(Stage.Slot, "Checking the next open equipment slot…"); actionAfter = now + 500; return; }
+            journal.SelectedPayment = selected; before = counts[selected.ItemId]; Save();
+            TraceListing($"Selected payment item={selected.ItemId}; name={NativeMannequin.ItemName(selected.ItemId)}; HQ={selected.HighQuality}; slot={journal.SelectedSlot}; countBefore={before}");
+            Set(Stage.Price, "Setting the invoice amount…");
+        }
+        else if (stage == Stage.Price) { if (NativeMannequin.PreparePrice(p, checked((int)journal.Task!.Amount))) Set(Stage.Submit, "Verifying listing price…"); }
         else if (stage == Stage.Submit)
         {
             if (before == 0) throw new InvalidOperationException("The payment item is no longer carried.");
             journal.SubmissionIssued = true; Save(); // Persist before any command that can create a listing.
-            var submitted = NativeMannequin.ConfirmPrice(p, checked((int)journal.Task.Amount));
+            var submitted = NativeMannequin.ConfirmPrice(p, checked((int)journal.Task!.Amount));
             if (!submitted) throw new InvalidOperationException("Could not submit the verified price dialog. Inspect the mannequin before retrying.");
             Set(Stage.Verify, "Checking the staged payment item and price…");
         }
-        else if (stage == Stage.Verify && NativeMannequin.HasListing(p, journal.Task.Amount))
+        else if (stage == Stage.Verify && NativeMannequin.HasListing(p, journal.Task!.Amount, journal.SelectedSlot))
             Set(Stage.Apply, "Applying the mannequin sale settings…");
         else if (stage == Stage.Apply)
         {
             if (journal.ApplyIssued) throw new InvalidOperationException("Apply was already issued; inspect the mannequin before retrying.");
             journal.ApplyIssued = true; Save();
-            if (!NativeMannequin.ApplySettings(p, journal.Task.Amount)) throw new InvalidOperationException("Could not apply the verified mannequin settings. Inspect the mannequin before retrying.");
+            if (!NativeMannequin.ApplySettings(p, journal.Task!.Amount, journal.SelectedSlot)) throw new InvalidOperationException("Could not apply the verified mannequin settings. Inspect the mannequin before retrying.");
             Set(Stage.CloseForVerification, "Closing settings before checking the saved listing…"); actionAfter = now + 1500;
         }
         else if (stage == Stage.CloseForVerification && NativeMannequin.CloseCompletedListing(p))
@@ -226,8 +255,8 @@ internal sealed partial class MannequinListingService : IDisposable
         {
             if (!NativeMannequin.SettingsOpen) { if (NativeMannequin.OpenSettings()) actionAfter = now + 750; return; }
             if (!NativeMannequin.HasRetainer(p.RetainerName)) throw new InvalidOperationException("The retainer changed while verifying the listing.");
-            if (NativeMannequin.PaymentCount(p) + 1 != before || !NativeMannequin.HasListing(p, journal.Task.Amount)) return;
-            journal.Result = "created"; journal.Detail = $"Listing created for {journal.Task.Amount:N0} gil. Payment is not monitored."; Save();
+            if (NativeMannequin.PaymentCount(p) + 1 != before || !NativeMannequin.HasListing(p, journal.Task!.Amount, journal.SelectedSlot)) return;
+            journal.Result = "created"; journal.Detail = $"Listed {NativeMannequin.ItemName(p.ItemId)}{(p.HighQuality ? " HQ" : "")} for {journal.Task.Amount:N0} gil. Payment is not monitored."; Save();
             Set(Stage.Closing, "Listing verified; closing mannequin settings…");
         }
         else if (stage == Stage.Closing && NativeMannequin.CloseCompletedListing(p))

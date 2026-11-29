@@ -107,8 +107,16 @@ export async function billing(request,env,path,credential,h) {
   admin();if(request.method==='GET')return reply((await db.prepare(`SELECT id,source_id AS sourceId,profile FROM listing_profiles WHERE ?='owner' OR source_id IN (SELECT value FROM json_each(?))`).bind(credential.role,scope).all()).results.map(r=>({...JSON.parse(r.profile),sourceId:r.sourceId})));
   if(request.method==='PUT') {
    publisher();const x=await body(request),id=uuid(x.id),peer=uuid(x.peerId),name=label(x.label);
-   if(typeof x.characterId!=='string'||!/^[1-9][0-9]{0,19}$/.test(x.characterId)||typeof x.houseAddress!=='string'||!/^ls-house:[1-9][0-9]*:[1-9][0-9]*:[1-9][0-9]*:[1-9][0-9]*$/.test(x.houseAddress)||typeof x.retainerName!=='string'||!x.retainerName.trim()||x.retainerName.length>40||!Number.isInteger(x.itemId)||x.itemId<2||x.itemId>10000000||typeof x.highQuality!=='boolean'||!Array.isArray(x.position)||x.position.length!==3||x.position.some(p=>!Number.isFinite(p)||Math.abs(p)>10000)||!Number.isInteger(x.dataId)||x.dataId<1||!Number.isInteger(x.territoryId)||x.territoryId<1)fail(400,'Invalid mannequin profile.');
-   const profile={id,peerId:peer,label:name,characterId:x.characterId,characterName:label(x.characterName),world:label(x.world),houseAddress:x.houseAddress,retainerName:x.retainerName,itemId:x.itemId,highQuality:x.highQuality,position:x.position,dataId:x.dataId,territoryId:x.territoryId};
+   let paymentPatterns=null;
+   if(x.paymentPatterns!=null){
+    if(typeof x.paymentPatterns!=='string'||x.paymentPatterns.length>200)fail(400,'Payment names must be at most 200 characters.');
+    const terms=x.paymentPatterns.split(/[,\r\n]/).map(t=>t.trim()).filter(Boolean);
+    if(!terms.length||terms.length>16||x.itemId!==0)fail(400,'Use 1-16 payment names and itemId 0 for automatic selection.');
+    paymentPatterns=terms.join(', ');
+    if(paymentPatterns.length>200)fail(400,'Payment names must be at most 200 characters.');
+   }
+   if(typeof x.characterId!=='string'||!/^[1-9][0-9]{0,19}$/.test(x.characterId)||typeof x.houseAddress!=='string'||!/^ls-house:[1-9][0-9]*:[1-9][0-9]*:[1-9][0-9]*:[1-9][0-9]*$/.test(x.houseAddress)||typeof x.retainerName!=='string'||!x.retainerName.trim()||x.retainerName.length>40||!Number.isInteger(x.itemId)||(!paymentPatterns&&x.itemId<2)||x.itemId>10000000||typeof x.highQuality!=='boolean'||!Array.isArray(x.position)||x.position.length!==3||x.position.some(p=>!Number.isFinite(p)||Math.abs(p)>10000)||!Number.isInteger(x.dataId)||x.dataId<1||!Number.isInteger(x.territoryId)||x.territoryId<1)fail(400,'Invalid mannequin profile.');
+   const profile={id,peerId:peer,label:name,characterId:x.characterId,characterName:label(x.characterName),world:label(x.world),houseAddress:x.houseAddress,retainerName:x.retainerName,itemId:x.itemId,highQuality:x.highQuality,position:x.position,dataId:x.dataId,territoryId:x.territoryId,paymentPatterns};
    const r=await db.prepare(`INSERT INTO listing_profiles VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET peer_id=excluded.peer_id,character_id=excluded.character_id,label=excluded.label,profile=excluded.profile,updated_at=excluded.updated_at WHERE listing_profiles.source_id=excluded.source_id`).bind(id,credential.source_id,peer,x.characterId,name,JSON.stringify(profile),now).run();if(!r.meta.changes)fail(403,'Profile belongs to another PC.');return reply({ok:true});
   }
  }

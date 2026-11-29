@@ -10,6 +10,9 @@ internal sealed partial class StorePanel
     private string mannequinLabel = "Payment mannequin", mannequinItemSearch = "Copper Ring", mannequinFilter = "";
     private uint mannequinItem;
     private bool mannequinHq;
+    private bool mannequinAutomatic = true;
+    private string mannequinPatterns = "copper", editPaymentPatterns = "";
+    private bool editPaymentHq;
     private (uint Id, string Name)[]? paymentGear;
     private (uint Id, string Name)[] filteredPaymentGear = [];
     private string? lastPaymentSearch;
@@ -23,7 +26,6 @@ internal sealed partial class StorePanel
     private void DrawMannequinSetup()
     {
         var service = plugin.Listings;
-        if (!ImGui.CollapsingHeader("Payment mannequins###MannequinSetup", ImGuiTreeNodeFlags.DefaultOpen)) return;
         ImGui.PushID("PaymentMannequins");
         TraderStyle.Section("Choose who makes your payment listings");
         if (TraderStyle.SecondaryButton(addingMannequin ? "Hide registration" : "Add mannequin")) addingMannequin = !addingMannequin;
@@ -89,6 +91,14 @@ internal sealed partial class StorePanel
         paymentGear ??= Plugin.DataManager.GetExcelSheet<Item>().Where(i => i.RowId > 1 && NativeMannequin.SupportedPaymentItem(i) && !i.Name.IsEmpty).Select(i => (i.RowId, i.Name.ToString())).OrderBy(i => i.Item2).ToArray();
         var selected = paymentGear.FirstOrDefault(i => i.Id == mannequinItem);
         ImGui.TextUnformatted("Payment equipment");
+        ImGui.Checkbox("Find matching items across all open slots", ref mannequinAutomatic);
+        if (mannequinAutomatic)
+        {
+            ImGui.SetNextItemWidth(-1); ImGui.InputTextWithHint("##PaymentPatterns", "Partial names, comma separated · copper, brass", ref mannequinPatterns, 200);
+            ImGui.TextWrapped("Uses one usable matching item per invoice, at the full invoice price. Checks weapon slots first, then armor and accessories. Occupied slots are skipped.");
+        }
+        else
+        {
         ImGui.SetNextItemWidth(-1);
         if (ImGui.BeginCombo("##PaymentItem", selected.Id == 0 ? "Choose equipment…" : selected.Name))
         {
@@ -103,13 +113,15 @@ internal sealed partial class StorePanel
                 if (ImGui.Selectable(item.Name + "##" + item.Id, item.Id == mannequinItem)) { mannequinItem = item.Id; mannequinHq = false; }
             ImGui.EndCombo();
         }
-        if (mannequinItem != 0 && Plugin.DataManager.GetExcelSheet<Item>().GetRowOrDefault(mannequinItem)?.CanBeHq == true)
-            ImGui.Checkbox("Use HQ equipment", ref mannequinHq);
-        ImGui.BeginDisabled(character == null || !targetIsMannequin || mannequinItem == 0 || string.IsNullOrWhiteSpace(mannequinLabel));
+        }
+        if (mannequinAutomatic || mannequinItem != 0 && Plugin.DataManager.GetExcelSheet<Item>().GetRowOrDefault(mannequinItem)?.CanBeHq == true)
+            ImGui.Checkbox("Use HQ equipment only", ref mannequinHq);
+        ImGui.BeginDisabled(character == null || !targetIsMannequin || (mannequinAutomatic ? string.IsNullOrWhiteSpace(mannequinPatterns) : mannequinItem == 0) || string.IsNullOrWhiteSpace(mannequinLabel));
         if (TraderStyle.PrimaryButton("Register selected mannequin"))
         {
             var label = mannequinLabel.Trim(); var item = mannequinItem; var hq = mannequinHq; var targetId = target!.GameObjectId;
-            plugin.QueueAction(() => service.Register(label, item, hq, characterId, targetId));
+            var patterns = mannequinAutomatic ? mannequinPatterns.Trim() : null;
+            plugin.QueueAction(() => service.Register(label, item, hq, characterId, targetId, patterns));
         }
         ImGui.EndDisabled(); ImGui.EndDisabled();
         if (plugin.Store.Publisher == null) ImGui.TextWrapped("Connect this PC as a store publisher to register a mannequin.");
@@ -145,9 +157,27 @@ internal sealed partial class StorePanel
             if (wide) ImGui.TableNextColumn();
             ImGui.TextWrapped(wide ? p.RetainerName : "Retainer: " + p.RetainerName);
             if (wide) ImGui.TableNextColumn();
-            var name = Plugin.DataManager.GetExcelSheet<Item>().GetRowOrDefault(p.ItemId)?.Name.ToString() ?? p.ItemId.ToString();
-            ItemIcons.Draw(p.ItemId, p.HighQuality);
+            var name = p.PaymentPatterns is { } patterns ? "Matches: " + patterns : Plugin.DataManager.GetExcelSheet<Item>().GetRowOrDefault(p.ItemId)?.Name.ToString() ?? p.ItemId.ToString();
+            if (p.ItemId != 0) ItemIcons.Draw(p.ItemId, p.HighQuality);
             ImGui.TextWrapped(name + (p.HighQuality ? " · HQ" : " · NQ"));
+            ImGui.PushID(p.Id.ToString());
+            if (p.PeerId == plugin.Config.Workflow.PeerId)
+            {
+                if (ImGui.SmallButton("Edit payment rules")) { editPaymentPatterns = p.PaymentPatterns ?? name; editPaymentHq = p.HighQuality; ImGui.OpenPopup("PaymentRules"); }
+                if (ImGui.BeginPopup("PaymentRules"))
+                {
+                    ImGui.PushTextWrapPos(ImGui.GetFontSize() * 30);
+                    TraderStyle.Section("Automatic payment item", p.CharacterName + " · " + p.RetainerName);
+                    ImGui.SetNextItemWidth(TraderStyle.Px(330)); ImGui.InputTextWithHint("##Patterns", "copper, brass ring", ref editPaymentPatterns, 200);
+                    ImGui.Checkbox("Use HQ equipment only", ref editPaymentHq);
+                    ImGui.TextWrapped("One item per invoice. Searches inventory and Armoury Chest, from weapons through accessories. Existing listings are kept. Queued tasks keep their original rules.");
+                    ImGui.BeginDisabled(plugin.Billing.Busy || string.IsNullOrWhiteSpace(editPaymentPatterns));
+                    if (TraderStyle.PrimaryButton("Save rules")) { plugin.Billing.SavePaymentPatterns(p, editPaymentPatterns, editPaymentHq); ImGui.CloseCurrentPopup(); }
+                    ImGui.EndDisabled(); ImGui.PopTextWrapPos(); ImGui.EndPopup();
+                }
+            }
+            else ImGui.TextDisabled("Edit rules on the seller PC");
+            ImGui.PopID();
         }
         ImGui.EndTable();
     }
@@ -157,7 +187,10 @@ internal sealed partial class StorePanel
         var listing = billing.Listings.Where(l => l.InvoiceId == invoice.Id && l.State != "cancelled").OrderByDescending(l => l.CreatedAt).FirstOrDefault();
         if (listing != null)
         {
-            ImGui.TextWrapped($"Mannequin: {listing.State.ToUpperInvariant()} · {listing.Profile.CharacterName}@{listing.Profile.World} · {listing.Detail}");
+            TraderStyle.Badge(ListingStateLabel(listing.State).ToUpperInvariant(), listing.State == "attention" ? TraderStyle.Danger : listing.State == "created" ? TraderStyle.Success : TraderStyle.Information);
+            ImGui.TextWrapped($"Seller: {listing.Profile.CharacterName}@{listing.Profile.World} · Retainer: {listing.Profile.RetainerName}");
+            ImGui.TextDisabled(listing.Profile.PeerId == plugin.Config.Workflow.PeerId ? "Executes on this PC" : "Executes on the assigned publisher PC");
+            if (!string.IsNullOrWhiteSpace(listing.Detail)) ImGui.TextWrapped(listing.Detail);
             if (listing.State is "queued" or "attention" && TraderStyle.ConfirmButton("CancelListing", "Cancel listing task", "Cancel this listing task?", "If it needs attention, first inspect the mannequin and confirm no payment listing was created. Cancelling lets you submit a new task; it does not remove an in-game listing.", "I checked · cancel task")) billing.CancelListing(listing);
             return;
         }

@@ -94,6 +94,18 @@ internal sealed class BillingService(Plugin plugin) : IDisposable
         Start(async () => { await api.Send<JsonElement>(access, HttpMethod.Put, $"v1/billing/invoices/{invoice.Id:D}/payment", new { paid, note = invoice.Note, revision = invoice.Revision }, lifetime.Token); return Refresh; }, "Saving manual payment status…");
     }
     private readonly Dictionary<Guid, Guid> listingIntents = [];
+    public void SavePaymentPatterns(ListingProfile profile, string patterns, bool highQuality)
+    {
+        if (!Current || profile.PeerId != plugin.Config.Workflow.PeerId || plugin.Store.Publisher is not { } publisher) return;
+        try { patterns = string.Join(", ", MannequinEquipmentSlots.ParsePatterns(patterns)); }
+        catch (ArgumentException ex) { Status = ex.Message; return; }
+        var updated = profile with { PaymentPatterns = patterns, ItemId = 0, HighQuality = highQuality };
+        Start(async () =>
+        {
+            await api.Send<JsonElement>(publisher, HttpMethod.Put, "v1/billing/profiles", updated, lifetime.Token);
+            return () => { Profiles = Profiles.Select(p => p.Id == updated.Id ? updated : p).ToArray(); Status = "Payment item rules saved. Existing queued tasks keep their original rules."; };
+        }, "Saving payment item rules…");
+    }
     public void QueueListing(StoreInvoice invoice, ListingProfile profile)
     {
         if (Access is not { } access || !Current) return;
