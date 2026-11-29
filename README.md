@@ -4,6 +4,12 @@ Dalamud API 15 / .NET 10 plugin for two-account item transfers across two PCs an
 
 This is a development build with automated coverage for planning, journals, LAN transport and coordinator behavior. The new fuel queue still needs in-game validation of supplier travel, purchases and repeated deposits. The development agent has not performed live game actions.
 
+## Version 0.8.0.3 — unattended friend request recovery
+
+Unpaused friend requests reconnect after temporary interruptions or plugin reloads and resume their original transfer journal through live inventory reconciliation. Request submission retries reuse the saved request ID, and service/workflow retries back off from 5 to 60 seconds. Both PCs must run this version and report recovery readiness; AutoRetainer is paused and allowed to settle before recovery. The requesting PC's optional AR completion choice is retained.
+
+Stores Activity shows recovery progress without requiring Resume / reconcile. Explicit Pause, Stop all and End delivery remain stops across reloads. Revoked access, unreadable journals, invalid protocol data and conflicting inventory evidence require attention; uncertain item movements are never blindly repeated. Ordinary saved transfer jobs keep their existing resume behavior.
+
 ## Version 0.8.0.2 — trade completion and friend delivery pacing
 
 Stores → Shop → Review your delivery now has an optional, initially unchecked “Enable AutoRetainer Multi Mode on this PC when finished” checkbox. The requester's choice is saved before submission and survives reconnects/reloads; supplier completion commands respect it locally. Supplier and ordinary transfer completion behavior is unchanged.

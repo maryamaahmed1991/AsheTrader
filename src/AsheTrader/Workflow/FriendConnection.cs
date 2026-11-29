@@ -11,6 +11,11 @@ public sealed partial class WorkflowService
     private bool friendPreviousHost;
     private bool friendPreviousSuppressed;
     private bool friendCompletionChecked;
+    private bool remoteFriendRecoveryReady;
+    private bool friendNeedsRecoveryPreparation;
+    private long friendResumeAt;
+    private int friendResumeAttempts;
+    private long? friendIdleSince;
     public bool FriendDeliveryConnected => friendOrder!=null;
     private bool RemoteControlAllowed => friendOrder!=null || Settings.AllowRemoteControl;
     public bool CanStartFriendDelivery => LocalReadyForJob && Run is not {Step:not CoordinatorStep.Finished}
@@ -21,15 +26,45 @@ public sealed partial class WorkflowService
         && Run.ScheduleOccurrenceId==friendOrder.Id && (!Run.CompletedNormally||friendCompletionChecked)
         && !completionDeadline.HasValue && !plugin.CompletionHandoff.Pending && activeWorker==null;
     public bool FriendWorkerIdle => activeWorker==null && !executor.IsBusy && !plugin.Trader.IsRunning && !plugin.CompletionHandoff.Pending;
+    public bool CanRestoreFriendDelivery(FriendOrder order) => LocalReadyForJob && !WaitingForPeer && !HasQueuedTransfer
+        && !completionDeadline.HasValue && !plugin.CompletionHandoff.Pending
+        && (Run is not {Step:not CoordinatorStep.Finished} || Run.FriendRequestId==order.Id && Run.Paused)
+        && !workerRecords.Values.Any(r=>r.Command.JobId!=order.Id && r.Command.Kind is WorkerCommandKind.SendBatch or WorkerCommandKind.ReceiveBatch && (r.Response==null||r.Response.Ambiguous));
+
+    private bool FriendRecoveryReady => friendOrder!=null && plugin.Friends.AutomaticRecoveryEnabled
+        && journalHealthy && !friendNeedsRecoveryPreparation && FriendWorkerIdle;
+
+    private void UpdateFriendRecoveryPreparation(long now)
+    {
+        if(friendOrder==null||!friendNeedsRecoveryPreparation||!plugin.Friends.AutomaticRecoveryEnabled||!journalHealthy||!FriendWorkerIdle)return;
+        if(!Plugin.ClientState.IsLoggedIn||Plugin.ObjectTable.LocalPlayer==null) {friendIdleSince=null;return;}
+        if(!plugin.AutoRetainer.TryDisableMultiMode(out var reason))
+        {friendIdleSince=null;return;} // Plugin readiness may be transient during reload.
+        if(plugin.AutoRetainer.GetStatus().Busy!=false||plugin.Lifestream.GetStatus().Busy!=false) {friendIdleSince=null;return;}
+        friendIdleSince??=now;
+        if(now-friendIdleSince.Value<500)return;
+        friendNeedsRecoveryPreparation=false;
+    }
+
+    private void ScheduleFriendRecovery()
+    {
+        if(friendOrder==null)return;
+        friendNeedsRecoveryPreparation=true;friendIdleSince=null;
+        friendResumeAt=Math.Max(friendResumeAt,Environment.TickCount64+FriendRecoveryState.RetryDelay(friendResumeAttempts+1));
+    }
+    partial void OnExplicitEndRequested() {if(friendOrder!=null)plugin.Friends.Pause();}
+    partial void BlockAutomaticFriendRecovery(string reason) {if(friendOrder!=null)plugin.Friends.HoldRecovery(reason);}
     public void ConnectFriendDelivery(StoreAccess access,FriendOrder order,SavedTransferJob? template)
     {
         if(friendOrder!=null) {if(friendOrder.Id==order.Id)return;throw new InvalidOperationException("Finish the active friend delivery first.");}
         var supplying=access.Role=="publisher";
         if(order.State!="active" || (supplying?order.HostPeer:order.GuestPeer)!=Settings.PeerId)throw new InvalidDataException("This request belongs to another PC.");
-        if(!CanStartFriendDelivery && !(LocalReadyForJob&&Run?.ScheduleOccurrenceId==order.Id&&Run.Paused&&(!Connected||RemoteReadyForJob&&!remoteHasUnfinishedJob)))
+        if(!CanStartFriendDelivery && !CanRestoreFriendDelivery(order))
             throw new InvalidOperationException("Finish the current job before connecting the friend delivery.");
         friendPreviousHost=host;friendPreviousSuppressed=autoConnectionSuppressed;
         friendOrder=order;friendTemplate=template;host=supplying;friendCompletionChecked=false;
+        remoteFriendRecoveryReady=false;friendResumeAttempts=0;friendResumeAt=Environment.TickCount64+5000;
+        friendNeedsRecoveryPreparation=true;friendIdleSince=null;
         scanner.Stop();advertiser.Stop();peer.Stop();autoConnectionSuppressed=true;
         CancelItemSearch();inventorySender=null;inventoryReceiver=null;
         selectedCoordinatorId=null;connectionId=null;acceptedPeerId=null;RemoteRoster=null;wasConnected=false;remoteReady=false;remoteHasUnfinishedJob=false;
@@ -40,6 +75,17 @@ public sealed partial class WorkflowService
         if(friendOrder==null||!host||!HasAcceptedConnection||RemoteRoster is not {ProtocolVersion:>=6}||!RemoteReadyForJob)return;
         if(Run?.ScheduleOccurrenceId==friendOrder.Id)
         {
+            if(FriendRecoveryState.CanResumeJournal(plugin.Friends.AutomaticRecoveryEnabled,remoteFriendRecoveryReady,
+                Run.FriendRequestId==friendOrder.Id,Run.Paused,Run.Step==CoordinatorStep.Finished,journalHealthy,
+                FriendRecoveryReady,RemoteReadyForJob) && Environment.TickCount64>=friendResumeAt)
+            {
+                friendResumeAt=Environment.TickCount64+FriendRecoveryState.RetryDelay(++friendResumeAttempts);
+                RecordDiagnostic($"Automatically resuming friend request {friendOrder.Id}; attempt={friendResumeAttempts}; saved step={Run.Step}");
+                try {Resume();}
+                catch(InvalidDataException ex) {plugin.Friends.HoldRecovery(ex.Message);}
+                catch(Exception ex) {Run.Status="Waiting to reconcile automatically: "+ex.Message;RecordDiagnostic(Run.Status);}
+                return;
+            }
             // Reattach the existing journal; a terminal receipt must not hide a lost AR handoff.
             if(Run.Step==CoordinatorStep.Finished&&!friendCompletionChecked)
             {
@@ -53,6 +99,7 @@ public sealed partial class WorkflowService
             }
             return;
         }
+        if(!FriendRecoveryReady||!remoteFriendRecoveryReady)return;
         var job=FriendTransferPolicy.Build(friendOrder,friendTemplate??throw new InvalidOperationException("Friend profile unavailable."),plugin.Config.Characters.Select(c=>c.ContentId));
         Start(job,false,friendOrder.Id,"Friend request",friendOrder.Id);
     }
@@ -61,6 +108,7 @@ public sealed partial class WorkflowService
         if(friendOrder==null)return;
         if(!FriendWorkerIdle||host&&Run is {Step:not CoordinatorStep.Finished})throw new InvalidOperationException("End and reconcile the delivery before disconnecting.");
         peer.Stop();friendOrder=null;friendTemplate=null;host=friendPreviousHost;autoConnectionSuppressed=friendPreviousSuppressed;
+        remoteFriendRecoveryReady=false;friendNeedsRecoveryPreparation=false;
         trustedRun.Cancel();
         connectionId=null;acceptedPeerId=null;selectedCoordinatorId=null;wasConnected=false;RemoteRoster=savedRemoteRoster;remoteReady=false;
         nextConnectAt=nextDevicePoll=0;error="";

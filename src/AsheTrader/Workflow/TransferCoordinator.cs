@@ -13,6 +13,7 @@ public sealed partial class WorkflowService
 
     partial void ValidateStartContext(Guid? friendRequest);
     partial void ValidateResumeContext();
+    partial void OnExplicitEndRequested();
     private void Start(SavedTransferJob job, bool discoveryOnly, Guid? scheduleOccurrence = null, string scheduleName = "", Guid? friendRequest = null)
     {
         ValidateStartContext(friendRequest);
@@ -228,6 +229,7 @@ public sealed partial class WorkflowService
     public void EndPausedJob()
     {
         if (Run is not { Paused: true }) return;
+        OnExplicitEndRequested();
         if (activeWorker != null || executor.IsBusy || plugin.Trader.IsRunning) throw new InvalidOperationException("Wait until local work stops.");
         if (Run.VisitMode && Run.VisitPlanningComplete) { EndPausedVisitJob(); return; }
         if (Run.Preparation != null && Run.Pending.Any(pending => pending.Response == null))

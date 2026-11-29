@@ -85,7 +85,7 @@ public sealed class Plugin : IDalamudPlugin
         Framework.Update += Update;
         ClientState.Logout += OnLogout;
         ChatGui.LogMessage += OnLogMessage;
-        Record("Loaded. No trading or purchasing starts automatically.");
+        Record("Loaded. Unpaused friend requests recover automatically; other saved jobs remain paused.");
     }
 
     private Configuration LoadSettings()

@@ -41,6 +41,8 @@ public sealed class StoreTests
         }));
         var error=await Assert.ThrowsAsync<InvalidOperationException>(()=>client.Browse(Access,CancellationToken.None));
         Assert.DoesNotContain(Access.Token,error.Message);
+        Assert.Equal(409,error.Data["StoreHttpStatus"]);
+        Assert.True(FriendRecoveryState.IsTransientServiceFailure(error));
     }
     private sealed class Handler(Func<HttpRequestMessage,HttpResponseMessage> response) : HttpMessageHandler
     {

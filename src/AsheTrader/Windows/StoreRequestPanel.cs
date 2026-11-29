@@ -133,26 +133,34 @@ internal sealed partial class StorePanel
         {
             if (service.HasPendingRequest)
             {
-                UiTone.Wrapped(UiTone.Warning, "A request submission needs to be checked. Its original request ID is saved.");
-                ImGui.BeginDisabled(service.Busy);
-                if (ImGui.Button("Check submission")) plugin.QueueAction(service.ClearUnsubmittedRequest);
-                ImGui.SameLine(); if (ImGui.Button("Retry saved submission")) plugin.QueueAction(service.Reconnect);
-                ImGui.EndDisabled();
+                UiTone.Wrapped(service.NeedsReconnect?UiTone.Warning:UiTone.Info,
+                    service.NeedsReconnect?"Request submission paused. "+service.RecoveryAttention:"Retrying the saved request automatically. Its original request ID prevents duplicate reservations.");
+                if(service.NeedsReconnect)
+                {
+                    ImGui.BeginDisabled(service.Busy);
+                    if(ImGui.Button("Continue request"))plugin.QueueAction(service.Reconnect);
+                    ImGui.SameLine();if(ImGui.Button("Check submission"))plugin.QueueAction(service.ClearUnsubmittedRequest);
+                    ImGui.EndDisabled();
+                }
+                else if(ImGui.Button("Pause request"))plugin.QueueAction(service.Pause);
             }
             return;
         }
         if (TraderStyle.BeginCard("CurrentStoreDelivery"))
         {
-            var paused = service.NeedsReconnect || service.Supplying && plugin.Workflow.Run is { Paused: true, Step: not CoordinatorStep.Finished };
-            TraderStyle.Badge(paused ? "NEEDS ATTENTION" : active.State.ToUpperInvariant(), paused ? TraderStyle.Gold : TraderStyle.Accent);
+            var paused = service.NeedsReconnect;
+            var recovering = !paused && (!plugin.Workflow.Connected || service.Supplying && plugin.Workflow.Run is { Paused: true, Step: not CoordinatorStep.Finished });
+            TraderStyle.Badge(paused ? service.PausedByUser?"PAUSED":"NEEDS ATTENTION" : recovering?"RECOVERING":active.State.ToUpperInvariant(), paused ? TraderStyle.Gold : TraderStyle.Accent);
             ImGui.SameLine(); ImGui.TextWrapped($"{(service.Supplying ? "Supplying" : "Receiving")} · {active.Recipient.Name}@{active.Recipient.World}");
             ImGui.TextWrapped(service.Supplying && plugin.Workflow.FriendDeliveryConnected ? plugin.Workflow.Status : service.Status);
+            if(recovering) ImGui.TextWrapped("Waiting for both PCs, then reconciling and continuing automatically. No button press is needed.");
+            if(service.RecoveryAttention.Length>0)UiTone.Wrapped(UiTone.Warning,service.RecoveryAttention);
             ImGui.BeginDisabled(service.Busy);
-            if (service.NeedsReconnect && ImGui.Button("Reconnect saved delivery")) plugin.QueueAction(service.Reconnect);
+            if (service.NeedsReconnect && ImGui.Button(service.PausedByUser?"Continue delivery":"Retry after resolving issue")) plugin.QueueAction(service.Reconnect);
+            if (!service.NeedsReconnect && ImGui.Button("Pause delivery")) plugin.QueueAction(()=>{plugin.Workflow.Pause("Paused by user.");service.Pause();});
             if (active.State == "queued" && TraderStyle.ConfirmButton("CancelActiveRequest", "Cancel queued request", "Cancel this request?", "Reserved stock will become available again. Completed deliveries are retained.", "Cancel request")) plugin.QueueAction(() => service.Cancel(active));
             if (active.State == "active" && service.Supplying && plugin.Workflow.FriendDeliveryConnected)
             {
-                if (plugin.Workflow.Run is { Paused: true, Step: not CoordinatorStep.Finished } && !service.NeedsReconnect && ImGui.Button("Resume / reconcile")) plugin.QueueAction(plugin.Workflow.Resume);
                 if (TraderStyle.ConfirmButton("EndDelivery", "End delivery safely", "End this delivery?", "Stop remaining transfers and reconcile completed movements before releasing the reservation.", "End delivery")) plugin.QueueAction(() => { plugin.Workflow.Pause("Ending friend delivery."); plugin.Workflow.EndPausedJob(); });
             }
             ImGui.EndDisabled();

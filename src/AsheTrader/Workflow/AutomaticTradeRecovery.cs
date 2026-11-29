@@ -4,6 +4,7 @@ namespace AsheTrader.Workflow;
 
 public sealed partial class WorkflowService
 {
+    partial void BlockAutomaticFriendRecovery(string reason);
     private long tradeRecoveryPollAt;
     private long tradeRecoveryStartedAt;
     private const int MaximumEmptyTrades = 3;
@@ -31,7 +32,7 @@ public sealed partial class WorkflowService
         if (Run?.Paused != false || recovery == null || recovery.RoundId != reply.RoundId || recovery.Transferred.HasValue || pending == null) return;
         if (!reply.Ready)
         {
-            if (!reply.Retryable) { Pause($"Automatic trade tally stopped: {reply.Error}"); return; }
+            if (!reply.Retryable) { BlockAutomaticFriendRecovery(reply.Error); Pause($"Automatic trade tally stopped: {reply.Error}"); return; }
             Run.Status = reply.Error;
             return;
         }
@@ -46,7 +47,7 @@ public sealed partial class WorkflowService
         var recovery = Run?.TradeRecovery;
         var pending = Run?.Pending.SingleOrDefault(pending => pending.PeerId == peerId && pending.Command.Id == reply.CommandId);
         if (Run?.Paused != false || recovery?.Transferred == null || recovery.RoundId != reply.RoundId || pending == null) return;
-        if (reply.Result == null) { Pause($"Automatic trade tally could not be saved: {reply.Error}"); return; }
+        if (reply.Result == null) { BlockAutomaticFriendRecovery(reply.Error); Pause($"Automatic trade tally could not be saved: {reply.Error}"); return; }
         var expected = recovery.Transferred.Value ? TradeTallyOutcome.Transferred : TradeTallyOutcome.Unchanged;
         if (reply.Result.CommandId != pending.Command.Id || reply.Result.Ambiguous
             || TradeReconciliationEvidence.Classify(pending.Command, reply.Result) != expected)
@@ -92,7 +93,9 @@ public sealed partial class WorkflowService
                         }));
                     return $"{pending.Command.Kind}: {tally.BeforeQuantity?.ToString() ?? "unknown"} → {tally.CurrentQuantity?.ToString() ?? "unknown"}, expected {pending.Command.Operation.Quantity}";
                 });
-                throw new InvalidOperationException($"Both inventories do not prove the same zero-or-full trade outcome ({string.Join("; ", counts)}). Check for manual inventory changes and keep the original characters logged in. Resume / tally inventories will re-read them; no further items have been moved.");
+                var mismatch=$"Both inventories do not prove the same zero-or-full trade outcome ({string.Join("; ", counts)}). Check for manual inventory changes and keep the original characters logged in. Resume / tally inventories will re-read them; no further items have been moved.";
+                BlockAutomaticFriendRecovery(mismatch);
+                throw new InvalidOperationException(mismatch);
             }
             run.Status = recovery.Transferred.Value ? "Both inventories confirm the transfer; saving both worker outcomes…"
                 : "Both inventories confirm no transfer; saving the empty batch before retrying…";

@@ -14,6 +14,8 @@ internal sealed class HostedWorkflowSession : IDisposable
     private long lastSuccess, after, lastRoundTrip, maxRoundTrip, exchanges, failures;
     private int consecutiveFailures;
     private bool closed;
+    private string recoveryFailure = "";
+    public string RecoveryFailure {get {lock(gate)return recoveryFailure;}}
     public Guid Connection { get; } = Guid.NewGuid();
     public Guid Remote { get; }
     internal Task Completion { get; }
@@ -100,14 +102,20 @@ internal sealed class HostedWorkflowSession : IDisposable
                         foreach (var _ in sending) outgoing.Dequeue();
                         lastSuccess = Environment.TickCount64;
                         consecutiveFailures = 0;
+                        recoveryFailure = "";
                         if (sending.Length > 0 || result.Messages.Length > 0) activeUntil = lastSuccess + 2000;
                     }
                 }
                 catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { break; }
-                catch
+                catch(Exception ex)
                 {
                     // Retain identical message IDs for the server's idempotent retry. Never log payloads or credentials.
-                    lock (gate) { failures++; consecutiveFailures = Math.Min(30, consecutiveFailures + 1); }
+                    lock (gate)
+                    {
+                        failures++; consecutiveFailures = Math.Min(30, consecutiveFailures + 1);
+                        if(ex.Data["StoreHttpStatus"] is 401 or 403) recoveryFailure="Delivery access was denied. Check the store invitation and delivery permissions.";
+                        else if(ex is InvalidDataException) recoveryFailure="The delivery mailbox returned invalid data. Preserve diagnostics before continuing.";
+                    }
                     failed = true;
                 }
                 lock (gate)

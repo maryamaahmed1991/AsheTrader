@@ -234,6 +234,8 @@ public sealed partial class WorkflowService : IDisposable
         try
         {
             var now = Environment.TickCount64;
+            if(friendOrder!=null&&plugin.Friends.AutomaticRecoveryEnabled&&peer.TransportRecoveryFailure is {Length:>0} failure)
+            {plugin.Friends.HoldRecovery(failure);Pause(failure);}
             if (friendOrder == null) UpdateTrustedPairing(now);
             if (peer.SessionIdentity is { } session && connectionId != session.ConnectionId)
             {
@@ -255,11 +257,12 @@ public sealed partial class WorkflowService : IDisposable
                 Pause("Remote workflow control was disabled on this PC.");
             if (!Connected && wasConnected && (Busy || activeWorker != null)) PauseForReconnect("Trusted PC disconnected; waiting to reconnect and reconcile pending work.");
             wasConnected = Connected;
+            UpdateFriendRecoveryPreparation(now);
             if (Connected && now >= heartbeatAt)
             {
                 heartbeatAt = now + 1000;
                 Send("heartbeat", new { });
-                if (RemoteRoster?.ProtocolVersion >= 2) Send("device-ready", new DeviceReadiness(LocalReadyForJob, Run is { Step: not CoordinatorStep.Finished }));
+                if (RemoteRoster?.ProtocolVersion >= 2) Send("device-ready", new DeviceReadiness(LocalReadyForJob, Run is { Step: not CoordinatorStep.Finished }, FriendRecoveryReady));
             }
             if (friendOrder == null) SyncItemSearchConnection();
             if (friendOrder == null) UpdateInventorySync(now);
@@ -274,7 +277,7 @@ public sealed partial class WorkflowService : IDisposable
                 else Pause("Peer heartbeat timed out.");
             }
             UpdateItemSearch();
-            if (friendOrder == null || trustedRun.Armed) UpdateWaitingJob();
+            if (friendOrder == null) UpdateWaitingJob();
             UpdateScheduledArPause(now);
             executor.Update();
             while (executor.TryTakeResult(out var result))
@@ -293,6 +296,7 @@ public sealed partial class WorkflowService : IDisposable
         catch (Exception ex)
         {
             Plugin.Log.Error(ex, "Transfer workflow stopped");
+            if(friendOrder!=null&&ex is InvalidDataException) plugin.Friends.HoldRecovery(ex.Message);
             Pause(ex.Message);
         }
     }
@@ -579,7 +583,8 @@ public sealed partial class WorkflowService : IDisposable
 
     public void Pause(string reason, bool notify = true)
     {
-        if (friendOrder != null && reason == "Paused by user.") plugin.Friends.Pause();
+        if (friendOrder != null && reason is "Paused by user." or "Ending friend delivery.") plugin.Friends.Pause();
+        ScheduleFriendRecovery();
         try { SuspendSchedules(reason); }
         catch (Exception e) { Plugin.Log.Error(e, "Could not persist schedule suspension; gameplay will still stop"); }
         if (activeWorker?.Command.Kind == WorkerCommandKind.PauseAutoRetainer)

@@ -38,7 +38,8 @@ public sealed class StoreApi : IDisposable
         if (body != null) request.Content = JsonContent.Create(body, options: Json);
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseContentRead, ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
-            throw new InvalidOperationException(path.StartsWith("v1/transfers/",StringComparison.Ordinal) && response.StatusCode==System.Net.HttpStatusCode.Conflict
+        {
+            var failure = new InvalidOperationException(path.StartsWith("v1/transfers/",StringComparison.Ordinal) && response.StatusCode==System.Net.HttpStatusCode.Conflict
                 ? "Requestable stock is reserved or changed, the recipient is offline, or another delivery is active. Refresh the request list before retrying."
                 : (int)response.StatusCode switch
             {
@@ -48,6 +49,9 @@ public sealed class StoreApi : IDisposable
                 429 => "The catalogue is busy. Wait a minute before trying again.",
                 _ => $"Catalogue unavailable (HTTP {(int)response.StatusCode}). Your last published stock is retained."
             });
+            failure.Data["StoreHttpStatus"] = (int)response.StatusCode;
+            throw failure;
+        }
         return await response.Content.ReadFromJsonAsync<T>(Json, ct).ConfigureAwait(false) ?? throw new InvalidDataException("The catalogue returned an empty response.");
     }
     public void Dispose() => http.Dispose();

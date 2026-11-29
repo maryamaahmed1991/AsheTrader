@@ -104,6 +104,34 @@ public sealed class AutomaticTradeRecoveryTests
         Assert.Single(service.Trades);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UnattendedRestartWaitsForBothPermissionsThenReconcilesExactlyOnce(bool transferred)
+    {
+        var service = transferred ? Interrupted(0, 100) : Interrupted();
+        service.SuppressAutomaticResolutionReply = command => command.Kind == WorkerCommandKind.SendBatch;
+        service.RunUntil(run => run.TradeRecovery?.Acknowledgements.Count == 1);
+        service.SimulateCoordinatorRestart();
+        service.SuppressAutomaticResolutionReply = null;
+        service.DeferTradeCompletion = false;
+        var recovery = new AsheTrader.Core.Store.FriendRecoveryState();
+        recovery.Pause();
+        bool Allowed(bool peer) => AsheTrader.Core.Store.FriendRecoveryState.CanResumeJournal(
+            recovery.CanRun, peer, true, service.Run!.Paused,
+            service.Run.Step == CoordinatorStep.Finished, true, true, true);
+        Assert.False(Allowed(true));
+        recovery.Resume();
+        Assert.False(Allowed(false));
+        Assert.True(Allowed(true));
+        service.Resume();
+        service.RunToTerminal();
+        Assert.False(service.Run!.Paused, service.LastError);
+        Assert.Equal(100UL, new TransferJobLedger(service.Run.Journal!).DeliveredTo(2));
+        Assert.Equal(transferred ? 0 : 1, service.Trades.Count);
+        Assert.False(Allowed(true));
+    }
+
     [Fact]
     public void ThreeEmptyAttemptsAreCancelledAutomaticallyThenFurtherAttemptsPause()
     {

@@ -9,6 +9,7 @@ public sealed class WorkflowPeer : IDisposable
     private readonly LanPeer lan = new();
     private HostedWorkflowSession? hosted;
     public string? TransportDiagnostics => hosted?.Diagnostics;
+    public string? TransportRecoveryFailure => hosted?.RecoveryFailure;
     public bool Hosted => hosted != null;
     public bool IsEnabled => Hosted || lan.IsEnabled;
     public bool IsConnected => hosted?.Connected ?? lan.IsConnected;

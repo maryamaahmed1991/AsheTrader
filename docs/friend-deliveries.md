@@ -29,7 +29,7 @@ The **Not published**, **Unpublished changes**, and **Published** badges describ
 1. Connect the reader code in **Stores → People & PCs**. No owner/publisher credential or Cloudflare account is needed.
 2. Open **Shop**, select the store and **Available to request**, then choose a supplying profile if there is more than one. **View catalogue** uses the same store selector.
 3. Enter quantities within the displayed availability and click **Choose recipient & review**. Refresh AutoRetainer characters if needed, choose the receiving character, review the item totals, then click **Reserve stock & request delivery**. Activity opens for the request. If refreshed stock is lower than your quantities, adjust them or use **Use available quantities** before submitting.
-4. This authorizes the selected character's login, travel, receipt and retainer deposits for these item types, plus the AR Multi handoff. It never authorizes sending the recipient's items away or controlling other characters.
+4. This authorizes the selected character's login, travel, receipt and retainer deposits for these item types. Optionally check **Enable AutoRetainer Multi Mode on this PC when finished**; it starts unchecked. It never authorizes sending the recipient's items away or controlling other characters.
 
 One request is allowed per reader invitation at a time, up to 50 item/quality lines. One supplying PC handles one active delivery at a time. A request uses one supplying PC and one recipient; request another publisher separately afterward. It does not gather stock from all of the owner's PCs into a three-PC delivery. This first version uses carried bags and retainers; saddlebag packing is disabled only for friend sessions.
 
@@ -37,15 +37,15 @@ One request is allowed per reader invitation at a time, up to 50 item/quality li
 
 - Requests cannot exceed published available stock. The service reserves quantities atomically and subtracts queued/active reservations from availability. Concurrent requests cannot claim the same published quantity. Changed stock or permissions cause a refresh prompt rather than an oversized order.
 - Published stock is a cache estimate with a timestamp, not a live inventory guarantee. If stock changes outside the plugin after publication, the existing transfer planner delivers what remains and records a shortfall; it never expands the requested amount.
-- Both participants wait for other plugin jobs. The supplier disables AR Multi on both delivery PCs, waits for current AR work, then runs the existing multi-item transfer workflow. It collects the selected items from the selected providers and deposits on the recipient as space is needed. Successful completion enables AR Multi on both PCs.
+- Both participants wait for other plugin jobs. The supplier disables AR Multi on both delivery PCs, waits for current AR work, then runs the existing multi-item transfer workflow. It collects the selected items from the selected providers and deposits on the recipient as space is needed. Successful completion enables AR Multi on the supplier; the recipient's saved checkbox controls its own handoff.
 - Saved trusted-PC pairing is retained while the friend connection temporarily occupies the workflow. It reconnects afterward according to the previous auto-connect setting. Private trusted-PC inventory synchronization is disabled during friend delivery; the friend session exchanges only selected character information and delivery commands/results.
 - A completed reservation is conservatively consumed in full, even after partial delivery. Refresh the supplying profile from Allagan Tools after the run to offer any leftovers again. This avoids advertising stale stock immediately after a delivery.
 
 ## Pauses and receipts
 
-Queued requests can be cancelled from either side. Active requests must be ended safely on the supplying PC: ambiguous trades or retainer movements must reconcile first, so an unknown outcome cannot release stock for another request. Network interruptions use existing tally/recovery behavior when automatic reconnection recovery is enabled. An explicit stop or plugin reload requires reconnecting/resuming the saved delivery; it does not create a new order.
+Queued requests can be cancelled from either side. Active requests must be ended safely on the supplying PC: ambiguous trades or retainer movements must reconcile first, so an unknown outcome cannot release stock for another request. With version 0.8.0.3 on both PCs, unpaused requests recover automatically after temporary interruptions and plugin reloads. The same request and journal are retained; both PCs must be ready, AR Multi is disabled, and current AR work is allowed to finish before reconciliation. Retries back off from 5 to 60 seconds. Both games and plugins must be running for execution to continue.
 
-An uncertain submission retains its original request ID. **Retry saved submission** retries that ID; **Check submission** checks whether the server accepted it before clearing the local draft.
+An uncertain submission retries its original request ID automatically. A lost server claim acknowledgement also restores the same reserved request. Explicit **Pause delivery**, **Stop all**, or **End delivery** suppress automatic recovery, including after reload; use **Continue delivery** only when intentionally restarting. Invalid inventory evidence, unreadable progress or revoked credentials still require attention. **Check submission** remains available for deliberately paused submissions to check whether the server accepted them before clearing the draft.
 
 The supplier's **Past Trades** contains the full local receipt, including confirmed movements. The hosted receipt and the recipient's Past Trades contain item totals, requested quantities, final delivered quantities, shortfalls and outcome. Hosted receipts omit individual movement rows to keep large runs bounded. **Stores → Activity** also shows completed results, with separate **Supplying from this PC** and **My requests** lists. A failed or ended job does not automatically enable AR Multi.
 
@@ -58,7 +58,8 @@ Use one provider, one recipient and two inexpensive item types, with small count
 1. An ordinary reader sees no requestable profile until permission is granted.
 2. The request refuses a quantity above stock and reduces available stock when accepted.
 3. AR Multi stops on both PCs, the correct characters meet, and both item types are delivered during the visit.
-4. AR Multi returns after completion, both PCs receive a receipt, and the supplying PC reconnects to its usual trusted PC.
+4. AR Multi returns on the supplier and only on an opted-in recipient; both PCs receive a receipt, and the supplying PC reconnects to its usual trusted PC.
 5. A queued cancellation restores availability. Refresh the profile after the completed test.
+6. A brief disconnection recovers automatically with correct delivered totals. An explicit pause stays paused, including after plugin reload, until continued.
 
 Tests cover server authorization, simultaneous stock reservations, replayed request IDs, revocation, mailbox message direction, receipt settlement and recipient command limits. Real game travel, trading and UI operation still require this live test. If it stops, copy Activity diagnostics from both participants; never include access codes.

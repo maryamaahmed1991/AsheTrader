@@ -8,7 +8,7 @@ using Newtonsoft.Json;
 namespace AsheTrader.Workflow;
 
 internal sealed record TrustedDeviceSecret(DeviceCredential? Access, string PairingKey);
-internal sealed record DeviceReadiness(bool Ready, bool HasUnfinishedJob = false);
+internal sealed record DeviceReadiness(bool Ready, bool HasUnfinishedJob = false, bool FriendRecoveryReady = false);
 internal sealed record WaitingTransfer(SavedTransferJob Job, bool ScanOnly);
 
 public sealed partial class WorkflowService
@@ -250,6 +250,7 @@ public sealed partial class WorkflowService
     }
     private void PauseForReconnect(string reason)
     {
+        if(friendOrder!=null) {Pause(reason,false);remoteReady=false;remoteReadyAt=0;return;}
         var resume = RunningJob && host && Settings.ResumeAfterReconnect;
         Pause(reason, false); trustedRun.RecoverConnection(resume, Settings.ResumeAfterReconnect);
         remoteReady = false; remoteReadyAt = 0;
@@ -272,7 +273,7 @@ public sealed partial class WorkflowService
     private bool ReceiveTrustedDevice(PeerMessage message)
     {
         if (message.Kind == "device-ready")
-        { var state = Decode<DeviceReadiness>(message.Payload); remoteReady = state.Ready; remoteHasUnfinishedJob = state.HasUnfinishedJob; remoteReadyAt = Environment.TickCount64; return true; }
+        { var state = Decode<DeviceReadiness>(message.Payload); remoteReady = state.Ready; remoteHasUnfinishedJob = state.HasUnfinishedJob; remoteFriendRecoveryReady=state.FriendRecoveryReady; remoteReadyAt = Environment.TickCount64; return true; }
         return ReceiveInventorySync(message);
     }
 }
