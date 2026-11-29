@@ -8,6 +8,17 @@ namespace AsheTrader.Core.Tests.Jobs;
 
 public class FriendTransferTests
 {
+    [Fact]
+    public void RequesterMustOptIntoArWhileSupplierAndOrdinaryJobsKeepTheirOwnHandoff()
+    {
+        var order = Order();
+        Assert.False(FriendTransferPolicy.AllowAutoRetainerHandoff(order, order.GuestPeer, false));
+        Assert.True(FriendTransferPolicy.AllowAutoRetainerHandoff(order, order.GuestPeer, true));
+        Assert.True(FriendTransferPolicy.AllowAutoRetainerHandoff(order, order.HostPeer, false));
+        Assert.True(FriendTransferPolicy.AllowAutoRetainerHandoff(null, order.GuestPeer, false));
+        Assert.False(FriendTransferPolicy.AllowAutoRetainerHandoff(order, Guid.NewGuid(), true));
+    }
+
     private static FriendOrder Order()=>new(Guid.NewGuid(),"source","reader",Guid.NewGuid(),Guid.NewGuid(),
         new("18014498570037335","Friend Alt","Faerie"),[new(10155,"Ceruleum Tank",false,100),new(5110,"Coke",false,30)],"active",DateTimeOffset.UtcNow,null);
     private static WorkerCommand Receive(FriendOrder order,uint count=40)=>new(){Id=Guid.NewGuid(),JobId=order.Id,Kind=WorkerCommandKind.ReceiveBatch,

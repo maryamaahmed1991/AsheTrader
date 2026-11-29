@@ -6,6 +6,8 @@ This is a development build with automated coverage for planning, journals, LAN 
 
 ## Version 0.8.0.2 — trade completion and friend delivery pacing
 
+Stores → Shop → Review your delivery now has an optional, initially unchecked “Enable AutoRetainer Multi Mode on this PC when finished” checkbox. The requester's choice is saved before submission and survives reconnects/reloads; supplier completion commands respect it locally. Supplier and ordinary transfer completion behavior is unchanged.
+
 After accepting a validated incoming offer, a receiver whose trade window closes before this plugin observes a separate confirmation now verifies the closed native state and exact inventory deltas directly. Successful batches no longer need the full coordinator recovery solely because that confirmation was not observed. Cancelled, partial or mismatched transfers still cannot be counted as completed.
 
 Friend deliveries wake their HTTPS mailbox for queued commands and use a bounded 250 ms cadence during active exchanges, counting HTTP latency toward the interval instead of sleeping 500 ms after every response. Idle polling remains 500 ms; failed exchanges back off and retain their original message IDs. Copy diagnostics includes transport round-trip timings, queue sizes and failure counts. The existing 3-second trade-request interval, item-offer pacing and inventory reconciliation checks remain unchanged; live end-to-end timing still needs in-game comparison.

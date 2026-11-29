@@ -7,6 +7,10 @@ namespace AsheTrader.Workflow;
 /// <summary>Hosted recipients grant permission for receiving this request only, never sending their own stock.</summary>
 public static class FriendTransferPolicy
 {
+    // The requester decides locally; a supplier's completion command cannot override that choice.
+    public static bool AllowAutoRetainerHandoff(FriendOrder? order, Guid localPeer, bool requesterOptIn) =>
+        order == null || order.HostPeer == localPeer || order.GuestPeer == localPeer && requesterOptIn;
+
     public static SavedTransferJob Build(FriendOrder order,SavedTransferJob template,IEnumerable<ulong> localCharacters)
     {
         if(!ulong.TryParse(order.Recipient.ContentId,out var recipient)||recipient==0||order.Items.Length is <1 or >50)

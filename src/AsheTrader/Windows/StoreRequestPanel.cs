@@ -11,6 +11,7 @@ internal sealed partial class StorePanel
     private FriendOffer? requestOffer;
     private string requestQuery = "";
     private bool requestLargest;
+    private bool requestEnableAutoRetainer;
     private bool cachedRequestLargest;
     private StoreStockItem[] requestRows = [];
     private int requestPage;
@@ -110,10 +111,12 @@ internal sealed partial class StorePanel
                     ImGui.EndCombo();
                 }
                 if (ImGui.SmallButton("Refresh characters from AutoRetainer")) plugin.QueueAction(plugin.Workflow.RefreshLocalRoster);
-                ImGui.TextWrapped("Both games must stay running. This will log in your recipient, travel, receive and deposit these items. AR Multi pauses for delivery and resumes after successful completion.");
+                ImGui.TextWrapped("Both games must stay running. This will log in your recipient, travel, receive and deposit these items. AR Multi pauses for delivery.");
+                ImGui.Checkbox("Enable AutoRetainer Multi Mode on this PC when finished", ref requestEnableAutoRetainer);
+                if (ImGui.IsItemHovered()) ImGui.SetTooltip("Optional. Unchecked leaves this PC's AR Multi Mode off after delivery. The supplier controls their own PC. This choice is saved with your request and survives reconnects.");
                 ImGui.BeginDisabled(recipient == null || lines.Length == 0 || stockChanged || !plugin.Workflow.CanStartFriendDelivery);
                 if (TraderStyle.PrimaryButton("Reserve stock & request delivery"))
-                { var recipientId = friendRecipient; var offer = selected; confirmFriendRequest = false; plugin.QueueAction(() => service.Request(offer, recipientId, lines)); storePage = StorePage.Activity; plugin.Config.Ui.StorePage = (int)storePage; plugin.Save(); incomingHistory = false; }
+                { var recipientId = friendRecipient; var offer = selected; var enableAr = requestEnableAutoRetainer; confirmFriendRequest = false; plugin.QueueAction(() => service.Request(offer, recipientId, lines, enableAr)); storePage = StorePage.Activity; plugin.Config.Ui.StorePage = (int)storePage; plugin.Save(); incomingHistory = false; }
                 ImGui.EndDisabled(); ImGui.SameLine();
                 if (ImGui.Button("Back to items")) confirmFriendRequest = false;
                 if (!plugin.Workflow.CanStartFriendDelivery) ImGui.TextWrapped("Finish this PC's current job before requesting a delivery.");

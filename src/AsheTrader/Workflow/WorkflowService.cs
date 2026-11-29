@@ -445,6 +445,11 @@ public sealed partial class WorkflowService : IDisposable
             if (command.Kind == WorkerCommandKind.EnableAutoRetainer)
             {
                 CompleteWorker(new() { CommandId = command.Id, Success = true });
+                if (!FriendTransferPolicy.AllowAutoRetainerHandoff(friendOrder, Settings.PeerId, plugin.Friends.EnableAutoRetainerAfterRequest))
+                {
+                    plugin.Record("Delivery finished. AutoRetainer Multi Mode stays off on this PC, as selected when requesting.");
+                    return;
+                }
                 plugin.CompletionHandoff.Request("Paired transfer");
                 return;
             }

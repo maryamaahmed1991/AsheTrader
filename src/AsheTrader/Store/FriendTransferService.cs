@@ -14,6 +14,7 @@ internal sealed class FriendSettings
     public FriendOrder? Active {get;set;}
     public string AccessUrl {get;set;}="";
     public bool Supplying {get;set;}
+    public bool EnableAutoRetainerAfterRequest {get;set;}
     public FriendRequestDraft? Draft {get;set;}
     public SavedTransferJob? PendingTemplate {get;set;}
     public StoreStockItem[] PendingItems {get;set;}=[];
@@ -50,6 +51,7 @@ internal sealed class FriendTransferService : IDisposable
     public bool Enabled=>settings.Enabled;
     public FriendOrder? Active=>settings.Active;
     public bool Supplying=>settings.Supplying;
+    public bool EnableAutoRetainerAfterRequest=>settings.EnableAutoRetainerAfterRequest;
     public bool AcceptingCommands=>armed&&settings.Active is {State:"active"};
     public string ProfileName=>settings.Template?.Definition.Name??"No delivery profile";
     public bool HasPublishedSupply=>settings.Template!=null;
@@ -150,7 +152,7 @@ internal sealed class FriendTransferService : IDisposable
         if(item==null||item.Value.IsUntradable)throw new InvalidOperationException("Delivery profiles require tradable items.");
         cache=new(plugin.Config.Characters.Where(c=>d.Sources.Contains(c.ContentId)),new Dictionary<uint,string>{{d.ItemId,item.Value.Name.ToString()}},new string('0',64));
     }
-    public void Request(FriendOffer offer,ulong recipientId,StoreStockItem[] items)
+    public void Request(FriendOffer offer,ulong recipientId,StoreStockItem[] items,bool enableAutoRetainerAfterRequest=false)
     {
         if(settings.Active!=null||settings.Draft!=null)throw new InvalidOperationException("Finish or cancel your existing request first.");
         if(!plugin.Workflow.CanStartFriendDelivery)throw new InvalidOperationException("Finish the current job on this PC before requesting delivery.");
@@ -158,6 +160,7 @@ internal sealed class FriendTransferService : IDisposable
         var recipient=plugin.Config.Characters.Single(c=>c.ContentId==recipientId);
         if(items.Length==0||items.Any(i=>i.Quantity==0||i.Quantity>(offer.Items.SingleOrDefault(s=>s.ItemId==i.ItemId&&s.HighQuality==i.HighQuality)?.Quantity??0)))throw new InvalidOperationException("Choose quantities within available stock.");
         settings.AccessUrl=access.Url;settings.Supplying=false;
+        settings.EnableAutoRetainerAfterRequest=enableAutoRetainerAfterRequest;
         settings.Draft=new(Guid.NewGuid(),offer.SourceId,plugin.Config.Workflow.PeerId,new(recipientId.ToString(System.Globalization.CultureInfo.InvariantCulture),recipient.Name,recipient.World),items);
         Save();armed=true;SubmitDraft();
     }
