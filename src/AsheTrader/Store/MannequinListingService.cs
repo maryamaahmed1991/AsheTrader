@@ -159,7 +159,7 @@ internal sealed partial class MannequinListingService : IDisposable
             Set(Stage.Approach, "Approaching the registered mannequin…"); return;
         }
         NativeMannequin.VerifyLocation(p);
-        var mannequin = NativeMannequin.Find(p);
+        var mannequin = NativeMannequin.Find(p, requireTargetable: stage == Stage.Approach);
         if (mannequin == null) throw new InvalidOperationException("The registered mannequin was moved or could not be identified. Record it again.");
         if (stage == Stage.Approach)
         {
@@ -173,6 +173,12 @@ internal sealed partial class MannequinListingService : IDisposable
             StopNavigation(); target = mannequin.GameObjectId; NativeMannequin.Interact(mannequin); Set(Stage.Menu, "Opening mannequin sale settings…"); return;
         }
         if (stage != Stage.Closing && Plugin.TargetManager.Target?.GameObjectId != target) throw new InvalidOperationException("The mannequin target changed during listing.");
+        if (stage is Stage.Menu or Stage.Closing && NativeMannequin.HandleOpeningDialogue(mannequin, target, plugin.Record))
+        {
+            actionAfter = now + 750;
+            Status = "Continuing the mannequin dialogue…";
+            return;
+        }
         if (stage == Stage.Menu)
         {
             if (NativeMannequin.HasRetainer(p.RetainerName)) { Set(Stage.Slot, "Selecting an empty equipment slot…"); return; }

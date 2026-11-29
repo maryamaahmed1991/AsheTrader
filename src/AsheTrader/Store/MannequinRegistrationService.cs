@@ -53,7 +53,7 @@ internal sealed partial class MannequinListingService
     {
         var r = registration!;
         var now = Environment.TickCount64;
-        if (now - r.Started > 30000) throw new TimeoutException("Could not read this mannequin's sale settings. Check that this character owns its assigned retainer, then retry.");
+        if (now - r.Started > 30000) throw new TimeoutException($"Mannequin registration timed out during {r.Stage}. Use Queue options & diagnostics → Copy mannequin diagnostics.");
         if (now < r.After) return;
         r.After = now + 250;
         if (plugin.Store.Publisher != r.Access) throw new InvalidOperationException("The store connection changed.");
@@ -62,6 +62,12 @@ internal sealed partial class MannequinListingService
         var selected = Plugin.TargetManager.Target?.GameObjectId;
         if (mannequin?.GameObjectId != r.Target || (selected != r.Target && (r.Stage != RegistrationStage.Close || selected != null)))
             throw new InvalidOperationException("The selected mannequin changed.");
+        if (r.Stage is RegistrationStage.Read or RegistrationStage.Close && NativeMannequin.HandleOpeningDialogue(mannequin!, r.Target, plugin.Record))
+        {
+            r.After = now + 750;
+            Status = "Continuing the mannequin dialogue…";
+            return;
+        }
         if (r.Stage == RegistrationStage.Open)
         {
             NativeMannequin.Interact(mannequin!);

@@ -66,6 +66,30 @@ internal static unsafe class NativeMannequin
         Plugin.TargetManager.Target = target;
         TargetSystem.Instance()->InteractWithObject((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)target.Address, false);
     }
+    // Call only after we initiated interaction, with the character/estate/target already verified.
+    // True means dialogue is present (or a cutscene is still running); callers must not act on menus yet.
+    public static bool HandleOpeningDialogue(IGameObject mannequin, ulong expectedTarget, Action<string> trace)
+    {
+        if (NativeRetainers.HasActiveCutscene) return true;
+        var talk = (AddonTalk*)NativeRetainers.Ready("Talk");
+        if (talk == null) return false;
+        if (talk->AtkTextNode220 == null || talk->AtkTextNode228 == null) return true;
+        var speaker = Text(talk->AtkTextNode220->NodeText.StringPtr.Value);
+        var expected = mannequin.GameObjectId == expectedTarget && Plugin.TargetManager.Target?.GameObjectId == expectedTarget;
+        var blocked = NativeRetainers.HasNumeric || NativeRetainers.HasUnrelatedModal
+            || NativeRetainers.Ready("MerchantEquipSelect") != null || NativeRetainers.Ready("RetainerSell") != null;
+        if (!MannequinDialogue.CanAdvance(expected, NativeRetainers.HasActiveCutscene, blocked, mannequin.Name.TextValue, speaker))
+            throw new InvalidOperationException("An unrelated dialogue or confirmation appeared during mannequin interaction. Use Copy mannequin diagnostics.");
+        var ui = AtkStage.Instance();
+        if (ui == null) return true;
+        var evt = new AtkEvent { Listener = (AtkEventListener*)talk, Target = &ui->AtkEventTarget, State = new() { StateFlags = (AtkEventStateFlags)132 } };
+        var data = new AtkEventData();
+        trace($"Mannequin dialogue: advancing {(string.IsNullOrWhiteSpace(speaker) ? "narrator text" : "greeting")}; target={expectedTarget}.");
+        talk->ReceiveEvent(AtkEventType.MouseDown, 0, &evt, &data);
+        talk->ReceiveEvent(AtkEventType.MouseClick, 0, &evt, &data);
+        talk->ReceiveEvent(AtkEventType.MouseUp, 0, &evt, &data);
+        return true;
+    }
     public static bool OpenSettings()
     {
         var menu = (AddonSelectString*)NativeRetainers.Ready("SelectString");
@@ -168,6 +192,7 @@ internal static unsafe class NativeMannequin
     }
     public static bool CloseCompletedListing(ListingProfile p)
     {
+        if (NativeRetainers.Ready("Talk") != null || NativeRetainers.HasActiveCutscene) return false;
         if (NativeRetainers.Ready("RetainerSell") != null || NativeRetainers.Ready("MerchantEquipSelect") != null) return false;
         var settings = NativeRetainers.Ready("MerchantSetting");
         if (settings != null) { if (HasRetainer(p.RetainerName)) settings->Close(true); return false; }
@@ -198,6 +223,16 @@ internal static unsafe class NativeMannequin
     public static string Diagnostics()
     {
         var result = new StringBuilder("Mannequin UI diagnostics\n");
+        var target = Plugin.TargetManager.Target;
+        result.AppendLine($"character={Plugin.PlayerState.ContentId}; territory={Plugin.ClientState.TerritoryType}; target={target?.GameObjectId}; targetName={target?.Name.TextValue}; cutscene={NativeRetainers.HasActiveCutscene}");
+        var talk = (AddonTalk*)NativeRetainers.Ready("Talk");
+        result.AppendLine(talk == null ? "Talk: closed" : "Talk: open");
+        if (talk != null)
+        {
+            result.AppendLine($"Talk speaker: {(talk->AtkTextNode220 == null ? "<unavailable>" : Text(talk->AtkTextNode220->NodeText.StringPtr.Value))}");
+            // Include UI readiness, not arbitrary dialogue bodies, in shareable reports.
+            result.AppendLine($"Talk text ready: {talk->AtkTextNode228 != null}; text length: {(talk->AtkTextNode228 == null ? 0 : Text(talk->AtkTextNode228->NodeText.StringPtr.Value).Length)}");
+        }
         foreach (var name in new[] { "SelectString", "MerchantSetting", "MerchantEquipSelect", "RetainerSell" })
         {
             var addon = NativeRetainers.Ready(name); result.AppendLine(name + (addon == null ? ": closed" : ": open"));
