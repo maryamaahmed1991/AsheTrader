@@ -6,7 +6,7 @@ namespace AsheTrader.Windows;
 
 internal sealed partial class StorePanel
 {
-    private enum StorePage { Shop, Stock, People, Activity }
+    private enum StorePage { Shop, Stock, People, Activity, Invoices }
     private StorePage storePage;
     private bool storePageInitialized;
     private StoreAccess? shopAccess;
@@ -14,7 +14,7 @@ internal sealed partial class StorePanel
     private bool shopCatalogue;
     private int supplyStep;
     private bool incomingHistory;
-    private static readonly string[] StoreTabs = ["Shop", "My stock", "People & PCs", "Activity"];
+    private static readonly string[] StoreTabs = ["Shop", "My stock", "People & PCs", "Activity", "Invoices"];
 
     public void Draw()
     {
@@ -38,6 +38,7 @@ internal sealed partial class StorePanel
                 case StorePage.Stock: DrawMyStock(); break;
                 case StorePage.People: DrawPeople(); break;
                 case StorePage.Activity: DrawFriendOrders(); break;
+                case StorePage.Invoices: DrawInvoices(); break;
             }
         }
         ImGui.EndChild(); ImGui.PopID();

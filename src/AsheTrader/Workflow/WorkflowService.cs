@@ -164,7 +164,7 @@ public sealed partial class WorkflowService : IDisposable
 
     private void RequireIdle()
     {
-        if (Busy || plugin.Trader.IsRunning || (plugin.Fuel.Active || (plugin.FuelQueue.HasUnfinishedRun || plugin.Utilities.HasUnfinishedRun))) throw new InvalidOperationException("Stop the current operation first.");
+        if (Busy || plugin.Trader.IsRunning || (plugin.Fuel.Active || (plugin.FuelQueue.HasUnfinishedRun || (plugin.Utilities.HasUnfinishedRun || plugin.Listings?.Busy == true)))) throw new InvalidOperationException("Stop the current operation first.");
         if (!journalHealthy) throw new InvalidOperationException(error);
     }
 
@@ -401,7 +401,7 @@ public sealed partial class WorkflowService : IDisposable
         { Reply(caller, new() { CommandId = command.Id, Error = "This worker has an unresolved trade. Reconcile it before issuing more work." }); return; }
         if (caller != Settings.PeerId && !RemoteControlAllowed)
         { Reply(caller, new() { CommandId = command.Id, Error = "Enable paired workflow control on this PC." }); return; }
-        if (activeWorker != null || executor.IsBusy || plugin.Trader.IsRunning || (plugin.Fuel.Active || (plugin.FuelQueue.HasUnfinishedRun || plugin.Utilities.HasUnfinishedRun)))
+        if (activeWorker != null || executor.IsBusy || plugin.Trader.IsRunning || (plugin.Fuel.Active || (plugin.FuelQueue.HasUnfinishedRun || (plugin.Utilities.HasUnfinishedRun || plugin.Listings?.Busy == true))))
         { Reply(caller, new() { CommandId = command.Id, Error = "This client is busy with another operation." }); return; }
         var character = plugin.Config.Characters.FirstOrDefault(x => x.ContentId == command.Operation.CharacterId)
             ?? throw new InvalidOperationException("Requested character is not in this client's configured roster.");
@@ -543,7 +543,7 @@ public sealed partial class WorkflowService : IDisposable
             if (caller != Settings.PeerId && !RemoteControlAllowed)
             { Reply(caller, new() { CommandId = id, Error = "Enable paired control to reconcile saddlebag cargo." }); return; }
             // Retry the original absolute goal only after pending native movements settle.
-            if (activeWorker != null || executor.IsBusy || plugin.Trader.IsRunning || plugin.Fuel.Active || (plugin.FuelQueue.HasUnfinishedRun || plugin.Utilities.HasUnfinishedRun)) return;
+            if (activeWorker != null || executor.IsBusy || plugin.Trader.IsRunning || plugin.Fuel.Active || (plugin.FuelQueue.HasUnfinishedRun || (plugin.Utilities.HasUnfinishedRun || plugin.Listings?.Busy == true))) return;
             if (Plugin.PlayerState.ContentId != record.Command.Operation.CharacterId)
             { Reply(caller, new() { CommandId = id, Error = "Log in the original cargo character before resuming saddlebag arrangement." }); return; }
             activeReplyPeer = caller; activeWorker = record; record.Response = null; SaveWorkers();
@@ -612,7 +612,7 @@ public sealed partial class WorkflowService : IDisposable
 
     private string? TradeTallyReadiness(WorkerRecord record)
     {
-        if (activeWorker != null || executor.IsBusy || plugin.Trader.IsRunning || (plugin.Fuel.Active || (plugin.FuelQueue.HasUnfinishedRun || plugin.Utilities.HasUnfinishedRun)))
+        if (activeWorker != null || executor.IsBusy || plugin.Trader.IsRunning || (plugin.Fuel.Active || (plugin.FuelQueue.HasUnfinishedRun || (plugin.Utilities.HasUnfinishedRun || plugin.Listings?.Busy == true))))
             return "Waiting for both characters' active operations to stop…";
         if (!Plugin.ClientState.IsLoggedIn || Plugin.PlayerState.ContentId != record.Command.Operation.CharacterId)
             throw new InvalidOperationException("Log in the original trade character on this PC, then use Resume / tally inventories.");
@@ -757,7 +757,7 @@ public sealed partial class WorkflowService : IDisposable
                 Reply(caller, storageRecord.Response!);
                 return;
             }
-            if (activeWorker != null || executor.IsBusy || plugin.Trader.IsRunning || (plugin.Fuel.Active || (plugin.FuelQueue.HasUnfinishedRun || plugin.Utilities.HasUnfinishedRun)))
+            if (activeWorker != null || executor.IsBusy || plugin.Trader.IsRunning || (plugin.Fuel.Active || (plugin.FuelQueue.HasUnfinishedRun || (plugin.Utilities.HasUnfinishedRun || plugin.Listings?.Busy == true))))
                 throw new InvalidOperationException("Stop active work before storage reconciliation.");
             if (!Plugin.ClientState.IsLoggedIn || Plugin.PlayerState.ContentId != storageRecord.Command.Operation.CharacterId)
                 throw new InvalidOperationException("Log in the original storage character before reviewing its bags and retainers.");

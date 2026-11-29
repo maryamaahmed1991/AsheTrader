@@ -1,5 +1,6 @@
 import {devices} from './devices.mjs';
 import {orders} from './orders.mjs';
+import {billing} from './billing.mjs';
 // Private catalogue and owner-authorized device rendezvous. No public registration.
 const headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
 const reply = (data, status=200) => new Response(JSON.stringify(data), {status, headers});
@@ -49,6 +50,7 @@ export default {
       if(path.startsWith('/v1/device-link')) return await devices(request,env,path,authorization.slice(7),{reply,fail,digest,token,body,label});
       const credential=await env.DB.prepare('SELECT id, role, source_id FROM credentials WHERE hash=?').bind(await digest(authorization.slice(7))).first();
       if(!credential) fail(401,'Access denied.');
+      if(path.startsWith('/v1/billing/'))return await billing(request,env,path,credential,{reply,fail,body,label});
       if(path.startsWith('/v1/transfers/'))return await orders(request,env,path,credential,{reply,fail,body,label});
       const owner=()=>{if(credential.role!=='owner') fail(403,'Owner access required.');};
       if(path==='/v1/catalogue' && request.method==='GET') {

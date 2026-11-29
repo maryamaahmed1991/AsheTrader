@@ -22,7 +22,7 @@ internal sealed class FriendSettings
     public long PendingRevision {get;set;}
     public DateTimeOffset? PublishedAt {get;set;}
 }
-internal sealed record FriendRequestDraft(Guid Id,string Source,Guid Peer,FriendRecipient Recipient,StoreStockItem[] Items);
+internal sealed record FriendRequestDraft(Guid Id,string Source,Guid Peer,FriendRecipient Recipient,StoreStockItem[] Items,long PriceRevision=0);
 
 internal sealed class FriendTransferService : IDisposable
 {
@@ -173,13 +173,13 @@ internal sealed class FriendTransferService : IDisposable
         settings.AccessUrl=access.Url;settings.Supplying=false;
         settings.EnableAutoRetainerAfterRequest=enableAutoRetainerAfterRequest;
         settings.Recovery.Resume();serviceFailures=0;
-        settings.Draft=new(Guid.NewGuid(),offer.SourceId,plugin.Config.Workflow.PeerId,new(recipientId.ToString(System.Globalization.CultureInfo.InvariantCulture),recipient.Name,recipient.World),items);
+        settings.Draft=new(Guid.NewGuid(),offer.SourceId,plugin.Config.Workflow.PeerId,new(recipientId.ToString(System.Globalization.CultureInfo.InvariantCulture),recipient.Name,recipient.World),items,offer.PriceRevision);
         Save();armed=true;SubmitDraft();
     }
     private void SubmitDraft()
     {
         var draft=settings.Draft!;var access=Access();
-        Start(async()=>{var order=await api.Request(access,draft.Id,draft.Source,draft.Peer,draft.Recipient,draft.Items,lifetime.Token);return ()=>{settings.Active=order;settings.Draft=null;Save();Status="Stock reserved. Waiting for the supplier and this PC to be ready.";nextPoll=0;};},true);
+        Start(async()=>{var order=await api.Request(access,draft.Id,draft.Source,draft.Peer,draft.Recipient,draft.Items,lifetime.Token,draft.PriceRevision);return ()=>{settings.Active=order;settings.Draft=null;Save();Status="Stock reserved. Waiting for the supplier and this PC to be ready.";nextPoll=0;};},true);
     }
     public void Reconnect()
     {settings.Recovery.Resume();Save();armed=true;serviceFailures=0;Error="";nextPoll=0;if(settings.Active is {} active)plugin.Workflow.ReconnectFriendDelivery(Access(),active);if(settings.Draft!=null&&pending==null)SubmitDraft();}

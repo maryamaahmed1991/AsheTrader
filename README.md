@@ -315,3 +315,18 @@ Once a GitHub repository exists:
 Source is hosted in [maryamaahmed1991/AsheTrader](https://github.com/maryamaahmed1991/AsheTrader), with installable packages under [Releases](https://github.com/maryamaahmed1991/AsheTrader/releases). Pairing secrets and runtime journals must not be committed or included in release artifacts.
 
 See [the product specification](docs/transfer-jobs.md) and [third-party notices](THIRD-PARTY-NOTICES.md).
+## Pricing, invoices and mannequin payment listings
+
+Set per-unit gil prices in **Stores → My stock → Items**, next to each selected item, then choose **Save prices**. Normal and HQ prices are separate. An unset price is not free; explicitly set 0 for a free item. Prices belong to the hosted store and are edited with its owner credential. Publisher PCs can read the shared price book.
+
+Friends see unit prices and the quoted total before submitting a new request. The server stores that request's prices. A later price edit does not change an existing request. Update requester clients before setting prices; old clients cannot accept a new priced quote.
+
+In **Stores → Invoices**, expand a friend, select their completed, uninvoiced requests, review delivered quantities and create an invoice. Shortfalls are excluded. Older requests need explicit prices; their original receipts remain unchanged. Each request can belong to only one invoice. Invoices retain their own item quantities and prices, even if a publisher is removed. Mark payments manually; the plugin does not monitor sales or claim that a listing is a payment.
+
+For mannequin payment listings, expand **Mannequin profiles · setup** on the PC that owns the listing character. Log into that character, target its existing assigned mannequin in the FC estate hall, and open **Select gear to sell**. Enter the assigned retainer's exact name and choose the payment equipment (for example a Copper Ring), then record the profile. The profile remembers that character, PC, address, mannequin position, retainer and item/quality. Keep one tradable copy in carried inventory and an empty corresponding mannequin equipment slot. Profiles do not reassign retainers or replace existing listings. The owner can select any registered publisher profile when queueing an invoice listing.
+
+The assigned PC waits for its other jobs, pauses AR Multi, logs in, travels to the estate, and attempts the configured listing at the invoice total. Optional AR completion handoff is local to the listing PC. One invoice may have at most one uncancelled listing task. A saved journal and exclusive server claim prevent concurrent execution and blind replay after interruption. When attention is required, inspect the mannequin before cancelling its task and trying again. Cancellation removes no in-game items or listings.
+
+**First live validation:** mannequin UI interaction is new and requires testing with one low-value invoice. The current semantic menu matcher supports English client labels. It verifies the assigned retainer, exact gear/quality, price and quantity, and requires both a one-item carried-inventory decrease and a matching visible listing before reporting creation. Unknown layouts stop with **Copy mannequin diagnostics** available in the setup section. Do not use a large invoice for this first test. The backend tests cover permissions, immutable quotes, duplicate invoices, exclusive listing claims and cancellation; they cannot validate game UI callbacks.
+
+Deploy the catalogue's `0004_invoices.sql` migration before deploying its updated Worker. Existing snapshots, requests and credentials are retained.

@@ -30,7 +30,7 @@ public sealed class StoreApi : IDisposable
     }
     public Task<StorePublishResult> Publish(StoreAccess access, StoreSnapshot snapshot, CancellationToken ct) => Send<StorePublishResult>(access, HttpMethod.Put, "v1/source", snapshot, ct);
     public Task<StorePublishResult> Clear(StoreAccess access, long revision, CancellationToken ct) => Send<StorePublishResult>(access, HttpMethod.Delete, "v1/source", new {revision}, ct);
-    internal async Task<T> Send<T>(StoreAccess access, HttpMethod method, string path, object? body, CancellationToken ct)
+    public async Task<T> Send<T>(StoreAccess access, HttpMethod method, string path, object? body, CancellationToken ct)
     {
         access.Validate();
         using var request = new HttpRequestMessage(method, new Uri(new Uri(access.Url), path));
@@ -39,6 +39,17 @@ public sealed class StoreApi : IDisposable
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseContentRead, ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
+            if ((int)response.StatusCode == 412)
+            {
+                var changed = new InvalidOperationException("Item prices changed. Check submission, refresh the shop and review a new request.");
+                changed.Data["StoreHttpStatus"] = 412; throw changed;
+            }
+            if (path.StartsWith("v1/billing/", StringComparison.Ordinal) && (int)response.StatusCode is 400 or 409)
+            {
+                var detail = await response.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
+                var message = detail.TryGetProperty("error", out var error) ? error.GetString() : null;
+                throw new InvalidOperationException(message is { Length: > 0 and < 300 } ? message : "Billing update rejected. Refresh and review your selection.");
+            }
             var failure = new InvalidOperationException(path.StartsWith("v1/transfers/",StringComparison.Ordinal) && response.StatusCode==System.Net.HttpStatusCode.Conflict
                 ? "Requestable stock is reserved or changed, the recipient is offline, or another delivery is active. Refresh the request list before retrying."
                 : (int)response.StatusCode switch

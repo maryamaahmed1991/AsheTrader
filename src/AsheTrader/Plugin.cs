@@ -42,6 +42,8 @@ public sealed class Plugin : IDalamudPlugin
     internal FuelAccessService FuelAccess { get; }
     public WorkflowService Workflow { get; }
     public Utilities.UtilityService Utilities { get; }
+    internal Store.MannequinListingService Listings { get; }
+    internal Store.BillingService Billing { get; }
     internal Store.StoreService Store { get; }
     internal Store.FriendTransferService Friends { get; }
     public string SettingsError { get; private set; } = string.Empty;
@@ -72,6 +74,8 @@ public sealed class Plugin : IDalamudPlugin
         CompletionHandoff = new(this);
         Store = new Store.StoreService(this);
         Friends = new Store.FriendTransferService(this);
+        Billing = new Store.BillingService(this);
+        Listings = new Store.MannequinListingService(this);
         Trader.Diagnostic = Workflow.RecordTradeDiagnostic;
         Fuel.Diagnostic = message => Workflow.RecordDiagnostic("fuel purchase " + message);
         Save();
@@ -126,7 +130,7 @@ public sealed class Plugin : IDalamudPlugin
         Config = LoadSettings();
     }
 
-    public void StopAll() { CompletionHandoff.Cancel(); Utilities.Pause(); FuelQueue.Pause(); Trader.Stop(); Fuel.Stop(); Workflow.Pause("Paused by user."); Friends.Pause(); }
+    public void StopAll() { Listings.Stop(); CompletionHandoff.Cancel(); Utilities.Pause(); FuelQueue.Pause(); Trader.Stop(); Fuel.Stop(); Workflow.Pause("Paused by user."); Friends.Pause(); }
     public void Open() => mainWindow.IsOpen = true;
     public void Record(string message)
     {
@@ -179,9 +183,11 @@ public sealed class Plugin : IDalamudPlugin
             Workflow.Update();
             CompletionHandoff.Update();
             Friends.Update();
+            Listings.Update();
         }
         catch (Exception ex) { StopAll(); Record($"Operation stopped: {ex.Message}"); Log.Error(ex, "Runner update failed"); }
         // Catalogue failures never interrupt gameplay automation, and credentials never enter diagnostics.
+        Billing.Update();
         try { Store.Update(); } catch { Log.Warning("Private catalogue update failed; gameplay is unaffected."); }
         if (lastStatus != Trader.Status) { lastStatus = Trader.Status; Record(lastStatus); }
         if (lastFuelStatus != Fuel.Status) { lastFuelStatus = Fuel.Status; Record(lastFuelStatus); }
@@ -192,7 +198,8 @@ public sealed class Plugin : IDalamudPlugin
     private void OnLogout(int type, int code)
     {
         Trader.Stop();
-        if (Utilities.ExpectsLogout) return;
+        if (Listings.ExpectsLogout || Utilities.ExpectsLogout) return;
+        if (Listings.Busy) Listings.Stop();
         Utilities.Pause("Unexpected logout; utility queue paused.");
         if (!FuelQueue.ExpectsLogout)
         {
@@ -216,6 +223,8 @@ public sealed class Plugin : IDalamudPlugin
         FuelQueue.Shutdown();
         Utilities.Shutdown();
         Workflow.Dispose();
+        Listings.Dispose();
+        Billing.Dispose();
         Store.Dispose();
         Friends.Dispose();
         Fuel.Stop();

@@ -1,0 +1,226 @@
+using System.Numerics;
+using System.Text.Json;
+using AsheTrader.Core;
+using AsheTrader.Core.Store;
+using AsheTrader.Fuel;
+using AsheTrader.Workflow;
+using AsheTrader.Workflow.Native;
+
+namespace AsheTrader.Store;
+
+internal sealed class ListingJournal
+{
+    public bool Paused { get; set; }
+    public string Url { get; set; } = "";
+    public InvoiceListing? Task { get; set; }
+    public Guid Claim { get; set; }
+    public bool SubmissionIssued { get; set; }
+    public bool EnableAutoRetainerAfter { get; set; }
+    public string? Result { get; set; }
+    public string Detail { get; set; } = "";
+}
+
+internal sealed class MannequinListingService : IDisposable
+{
+    private readonly Plugin plugin;
+    private readonly StoreApi api = new();
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly SettingsFileStore file;
+    private ListingJournal journal = new();
+    private readonly GameWorkflowExecutor login = new();
+    private readonly FuelDestinationRunner route = new();
+    private Task<Action>? pending;
+    private bool healthy = true, navigationOwned;
+    private long nextPoll, actionAfter, stageStarted;
+    private uint before;
+    private ulong target;
+    private enum Stage { Idle, Claim, Settle, Login, Travel, Approach, Menu, Slot, Gear, Price, Submit, Verify, Closing }
+    private Stage stage;
+    public string Status { get; private set; } = "No mannequin listing running.";
+    public string Diagnostics { get; private set; } = "";
+    public bool Busy => stage != Stage.Idle;
+    public bool ExpectsLogout => stage == Stage.Login;
+    public bool Paused => journal.Paused;
+    public bool EnableAutoRetainerAfter { get => journal.EnableAutoRetainerAfter; set { journal.EnableAutoRetainerAfter = value; Save(); } }
+
+    public MannequinListingService(Plugin plugin)
+    {
+        this.plugin = plugin; file = new(Path.Combine(Plugin.PluginInterface.ConfigDirectory.FullName, "mannequin-listing.json"));
+        try
+        {
+            journal = JsonSerializer.Deserialize<ListingJournal>(file.Load() ?? "{}") ?? throw new InvalidDataException();
+            if (journal.Task != null && journal.Result == null)
+            { journal.Result = "attention"; journal.Detail = "Interrupted listing. Inspect the mannequin before creating another listing; nothing was repeated."; Save(); }
+        }
+        catch { healthy = false; Status = "The mannequin journal is unreadable. It was not overwritten."; }
+        nextPoll = Environment.TickCount64 + 10000;
+    }
+    private bool Available => !plugin.Workflow.Busy && plugin.Workflow.Run is not { Step: not CoordinatorStep.Finished }
+        && !plugin.FuelQueue.HasUnfinishedRun && !plugin.Utilities.HasUnfinishedRun && !plugin.Fuel.Active
+        && !plugin.Trader.IsRunning && plugin.Friends.Active == null && !plugin.Friends.HasPendingRequest;
+    public void ResumeQueue() { if (!healthy) return; journal.Paused = false; Save(); nextPoll = 0; Status = "Waiting for queued listings."; }
+    public void Stop()
+    {
+        try
+        {
+            journal.Paused = true;
+            if (Busy) Finish("attention", journal.SubmissionIssued ? "Stopped after listing submission. Inspect the mannequin; submission will not be repeated." : "Listing stopped before submission.");
+            Save();
+        }
+        catch { PersistenceFailure(); }
+    }
+    public void Capture(string label, string retainer, uint item, bool hq)
+    {
+        if (pending != null || Busy || plugin.Store.Publisher is not { } access) return;
+        try
+        {
+            var profile = NativeMannequin.Capture(plugin, label, retainer, item, hq);
+            pending = Work(async () => { await api.Send<JsonElement>(access, HttpMethod.Put, "v1/billing/profiles", profile, lifetime.Token); return () => { Status = "Mannequin profile saved for this character and PC."; plugin.Billing.Refresh(); }; });
+        }
+        catch (Exception ex) { Status = ex.Message; CaptureDiagnostics(); }
+    }
+    public void CaptureDiagnostics() { Diagnostics = NativeMannequin.Diagnostics(); }
+    public void Update()
+    {
+        if (!healthy) return;
+        try { Tick(); }
+        catch (Exception ex) { try { Finish("attention", ex.Message); } catch { PersistenceFailure(); } }
+    }
+    private void Tick()
+    {
+        if (pending is { IsCompleted: true } task)
+        {
+            pending = null;
+            try { task.GetAwaiter().GetResult()(); }
+            catch (Exception ex)
+            {
+                Status = ex.Message; nextPoll = Environment.TickCount64 + 15000;
+                if (stage == Stage.Claim) { journal.Result = "attention"; journal.Detail = "Listing claim could not be confirmed. No game action was taken."; stage = Stage.Idle; Save(); }
+            }
+        }
+        if (pending != null) return;
+        var now = Environment.TickCount64;
+        if (stage == Stage.Idle)
+        {
+            if (now < nextPoll || plugin.Store.Publisher is not { } access) return;
+            nextPoll = now + 15000;
+            if (journal.Task is { } saved && journal.Result is { } result)
+            {
+                if (journal.Url != access.Url) { Status = "Reconnect the original store to publish the listing result."; return; }
+                var claim = journal.Claim; var detail = journal.Detail;
+                pending = Work(async () => { await api.Send<JsonElement>(access, HttpMethod.Put, $"v1/billing/listings/{saved.Id:D}", new { state = result, detail, claimId = claim }, lifetime.Token); return () => { journal.Task = null; journal.Result = null; Save(); Status = detail; plugin.Billing.Refresh(); }; });
+                return;
+            }
+            if (journal.Paused || !Available) return;
+            pending = Work(async () =>
+            {
+                var tasks = await api.Send<InvoiceListing[]>(access, HttpMethod.Get, "v1/billing/listings", null, lifetime.Token);
+                return () =>
+                {
+                    if (journal.Paused || !Available || plugin.Store.Publisher != access) return;
+                    var selected = tasks.Where(t => t.State == "queued" && t.Profile.PeerId == plugin.Config.Workflow.PeerId).OrderBy(t => t.CreatedAt).FirstOrDefault();
+                    if (selected == null) return;
+                    journal.Task = selected; journal.Url = access.Url; journal.Claim = Guid.NewGuid(); journal.SubmissionIssued = false; journal.Result = null; Save(); Set(Stage.Claim, "Claiming mannequin listing…");
+                    pending = Work(async () => { await api.Send<JsonElement>(access, HttpMethod.Put, $"v1/billing/listings/{selected.Id:D}", new { state = "active", detail = "Assigned PC preparing listing.", claimId = journal.Claim }, lifetime.Token); return () => { if (journal.Paused) Finish("attention", "Stopped before travel."); else Set(Stage.Settle, "Waiting for AutoRetainer to finish its current action…"); }; });
+                };
+            });
+            return;
+        }
+        if (now < actionAfter) return;
+        actionAfter = now + 250;
+        if (now - stageStarted > (stage is Stage.Travel or Stage.Login or Stage.Settle ? 600000 : 90000)) throw new TimeoutException($"Mannequin listing timed out during {stage}. Use Copy mannequin diagnostics.");
+        var p = journal.Task!.Profile;
+        if (stage == Stage.Settle)
+        {
+            if (!plugin.AutoRetainer.TryDisableMultiMode(out var error)) { Status = error; return; }
+            if (plugin.AutoRetainer.GetStatus().Busy != false) return;
+            if (!plugin.Config.Characters.Any(c => c.ContentId.ToString() == p.CharacterId && c.Name == p.CharacterName && c.World == p.World)) throw new InvalidOperationException("The listing character is no longer in this PC's AutoRetainer roster.");
+            if (!login.Execute(new() { Kind = GameOperationKind.Login, CharacterId = ulong.Parse(p.CharacterId), CharacterName = p.CharacterName, World = p.World })) return;
+            Set(Stage.Login, $"Logging in {p.CharacterName}@{p.World}…"); return;
+        }
+        if (stage == Stage.Login)
+        {
+            login.Update(); if (!login.TryTakeResult(out var result)) { Status = login.Status; return; }
+            if (!result.Success) throw new InvalidOperationException(result.Error);
+            if (!NativeMannequin.HasPaymentGear(p)) throw new InvalidOperationException("Put one tradable copy of the configured payment gear in this character's carried inventory before listing.");
+            if (!route.Start(new FuelQueueEntry { CharacterId = ulong.Parse(p.CharacterId), World = p.World, HouseAddress = p.HouseAddress, HouseName = p.Label }, out var error, plugin.Config.Characters, estateOnly: true)) throw new InvalidOperationException(error);
+            Set(Stage.Travel, "Traveling to the mannequin's FC house…"); return;
+        }
+        if (stage == Stage.Travel)
+        {
+            route.Update(); Status = route.Status; if (route.Active) return;
+            if (!route.Success) throw new InvalidOperationException(route.Error);
+            Set(Stage.Approach, "Approaching the registered mannequin…"); return;
+        }
+        NativeMannequin.VerifyLocation(p);
+        var mannequin = NativeMannequin.Find(p);
+        if (mannequin == null) throw new InvalidOperationException("The registered mannequin was moved or could not be identified. Record it again.");
+        if (stage == Stage.Approach)
+        {
+            if (Vector3.Distance(Plugin.ObjectTable.LocalPlayer!.Position, mannequin.Position) > 3)
+            {
+                if (navigationOwned) return;
+                if (!Plugin.PluginInterface.GetIpcSubscriber<bool>("vnavmesh.Nav.IsReady").InvokeFunc()) { Status = "Waiting for vnavmesh…"; return; }
+                navigationOwned = Plugin.PluginInterface.GetIpcSubscriber<Vector3, bool, bool>("vnavmesh.SimpleMove.PathfindAndMoveTo").InvokeFunc(mannequin.Position, false);
+                return;
+            }
+            StopNavigation(); target = mannequin.GameObjectId; NativeMannequin.Interact(mannequin); Set(Stage.Menu, "Opening mannequin sale settings…"); return;
+        }
+        if (stage != Stage.Closing && Plugin.TargetManager.Target?.GameObjectId != target) throw new InvalidOperationException("The mannequin target changed during listing.");
+        if (stage == Stage.Menu)
+        {
+            if (NativeMannequin.HasRetainer(p.RetainerName)) { Set(Stage.Slot, "Selecting an empty equipment slot…"); return; }
+            if (NativeMannequin.OpenSettings()) actionAfter = now + 1000;
+        }
+        else if (stage == Stage.Slot)
+        {
+            if (!NativeMannequin.HasRetainer(p.RetainerName)) throw new InvalidOperationException("Mannequin retainer assignment does not match its profile.");
+            if (NativeMannequin.HasListing(p, journal.Task.Amount)) throw new InvalidOperationException("A matching listing already exists. Review it before submitting another.");
+            if (NativeMannequin.SelectSlot(p)) Set(Stage.Gear, "Selecting the configured payment item…");
+        }
+        else if (stage == Stage.Gear) { if (NativeMannequin.SelectGear(p)) Set(Stage.Price, "Setting the invoice amount…"); }
+        else if (stage == Stage.Price) { if (NativeMannequin.PreparePrice(p, checked((int)journal.Task.Amount))) Set(Stage.Submit, "Verifying listing price…"); }
+        else if (stage == Stage.Submit)
+        {
+            before = NativeMannequin.BagCount(p); if (before == 0) throw new InvalidOperationException("The payment item is no longer carried.");
+            journal.SubmissionIssued = true; Save(); // Persist before any command that can create a listing.
+            var submitted = NativeMannequin.ConfirmPrice(p, checked((int)journal.Task.Amount));
+            if (!submitted) throw new InvalidOperationException("Could not submit the verified price dialog. Inspect the mannequin before retrying.");
+            Set(Stage.Verify, "Confirming that the mannequin listing was created…");
+        }
+        else if (stage == Stage.Verify && NativeMannequin.BagCount(p) + 1 == before && NativeMannequin.HasListing(p, journal.Task.Amount))
+        {
+            journal.Result = "created"; journal.Detail = $"Listing created for {journal.Task.Amount:N0} gil. Payment is not monitored."; Save();
+            Set(Stage.Closing, "Listing verified; closing mannequin settings…");
+        }
+        else if (stage == Stage.Closing && NativeMannequin.CloseCompletedListing(p))
+        { Finish("created", journal.Detail); if (journal.EnableAutoRetainerAfter && !journal.Paused) plugin.CompletionHandoff.Request("mannequin listing"); }
+    }
+    private static Task<Action> Work(Func<Task<Action>> action) => action();
+    private void Set(Stage value, string text) { stage = value; stageStarted = Environment.TickCount64; Status = text; }
+    private void Save()
+    {
+        if (!healthy || !file.TrySave(JsonSerializer.Serialize(journal), out var error))
+        { healthy = false; throw new IOException("Could not save the mannequin journal. Listing automation has stopped."); }
+    }
+    private void StopNavigation()
+    {
+        if (!navigationOwned) return;
+        Plugin.PluginInterface.GetIpcSubscriber<object>("vnavmesh.Path.Stop").InvokeAction(); navigationOwned = false;
+    }
+    private void Finish(string result, string detail)
+    {
+        try { CaptureDiagnostics(); } catch { }
+        login.Stop(); route.Stop(); StopNavigation(); stage = Stage.Idle; Status = detail;
+        if (journal.Task != null) { if (journal.Result != "created") { journal.Result = result; journal.Detail = detail.Length > 490 ? detail[..490] : detail; } Save(); }
+        nextPoll = 0;
+        // Keep menus open for inspection on errors. Never resume AR into an unresolved listing UI.
+    }
+    private void PersistenceFailure()
+    {
+        healthy = false; stage = Stage.Idle;
+        try { login.Stop(); route.Stop(); StopNavigation(); } catch { }
+        Status = "Mannequin listing stopped because its journal could not be saved. Inspect the mannequin before reloading.";
+    }
+    public void Dispose() { lifetime.Cancel(); login.Shutdown(); route.Shutdown(); api.Dispose(); lifetime.Dispose(); }
+}

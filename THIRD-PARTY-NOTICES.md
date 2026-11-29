@@ -41,3 +41,5 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Mannequin UI integration uses the documented FFXIVClientStructs component APIs and reads the existing widget event registration rather than hard-coded callback indices. Reference: [ECommons ClickHelper](https://github.com/NightmareXIV/ECommons/blob/master/ECommons/Automation/UIInput/ClickHelper.cs), covered by the ECommons MIT notice above. [CashFlow EventWatcher](https://github.com/NightmareXIV/CashFlow/blob/main/CashFlow/Services/EventWatcher.cs) was consulted for mannequin ENpcData identity; no CashFlow agent layouts or purchase-tracking code are included.

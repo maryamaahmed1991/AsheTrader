@@ -13,6 +13,7 @@ async function fixture(){
   const db=new DatabaseSync(':memory:');db.exec(readFileSync(new URL('../migrations/0001_catalogue.sql',import.meta.url),'utf8'));
   db.exec(readFileSync(new URL('../migrations/0002_devices.sql',import.meta.url),'utf8'));
   db.exec(readFileSync(new URL('../migrations/0003_friend_orders.sql',import.meta.url),'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0004_invoices.sql',import.meta.url),'utf8'));
   const owner=token();db.prepare('INSERT INTO store VALUES(1,?,?)').run("Ashe's store",token());
   db.prepare('INSERT INTO credentials VALUES(?,?,?,?,?,?)').run('owner',await digest(owner),'owner','Owner',null,new Date().toISOString());
   const env={DB:d1(db)};
@@ -234,4 +235,106 @@ test('an empty refresh removes requestable stock rather than retaining an obsole
  assert.equal((await f.call('/v1/transfers/offer',f.p.token,'PUT',{...f.offer,revision:1,items:[]})).status,200);
  assert.deepEqual((await f.call('/v1/transfers/offers',f.r.token)).body[0].items,[]);
  assert.equal((await f.call('/v1/transfers/orders',f.r.token,'POST',f.request)).status,409);
+});
+async function deliveredFixture(price=25,quantity=60){
+ const f=await transferFixture();
+ if(price!=null){const saved=await f.call('/v1/billing/prices',f.owner,'PUT',{revision:0,items:[{itemId:10155,highQuality:false,unitPrice:price}]});assert.equal(saved.status,200);f.request.priceRevision=saved.body.revision;}
+ assert.equal((await f.call('/v1/transfers/orders',f.r.token,'POST',f.request)).status,201);
+ const path=`/v1/transfers/orders/${f.request.id}`;
+ assert.equal((await f.call(path+'/claim',f.p.token,'POST',{})).status,200);
+ const receipt=JSON.stringify({Items:[{ItemId:10155,HighQuality:false,Delivered:quantity}]});
+ assert.equal((await f.call(path+'/finish',f.p.token,'POST',{receipt})).status,200);
+ f.invoice={id:crypto.randomUUID(),requestIds:[f.request.id],prices:[]};return f;
+}
+test('prices are owner-only, revision guarded, separated by quality and quoted before requests',async()=>{
+ const f=await transferFixture(),prices={revision:0,items:[{itemId:10155,highQuality:false,unitPrice:25},{itemId:10155,highQuality:true,unitPrice:50}]};
+ assert.equal((await f.call('/v1/billing/prices',f.p.token,'PUT',prices)).status,403);
+ assert.equal((await f.call('/v1/billing/prices',f.owner,'PUT',prices)).status,200);
+ assert.equal((await f.call('/v1/billing/prices',f.owner,'PUT',prices)).status,409);
+ const offers=(await f.call('/v1/transfers/offers',f.r.token)).body;assert.equal(offers[0].prices.length,1);assert.equal(offers[0].prices[0].unitPrice,25);
+ assert.equal((await f.call('/v1/transfers/orders',f.r.token,'POST',f.request)).status,412);
+ assert.equal((await f.call('/v1/transfers/orders',f.r.token,'POST',{...f.request,priceRevision:1})).status,201);
+});
+test('invoices charge delivered amounts at frozen prices, retain receipts and cannot invoice twice',async()=>{
+ const f=await deliveredFixture();
+ await f.call('/v1/billing/prices',f.owner,'PUT',{revision:1,items:[{itemId:10155,highQuality:false,unitPrice:99}]});
+ const created=await f.call('/v1/billing/invoices',f.owner,'POST',f.invoice);assert.equal(created.status,201);assert.equal(created.body.total,1500);assert.equal(created.body.lines[0].unitPrice,25);
+ assert.equal((await f.call('/v1/billing/invoices',f.owner,'POST',f.invoice)).status,200);
+ assert.equal((await f.call('/v1/billing/invoices',f.owner,'POST',{...f.invoice,id:crypto.randomUUID()})).status,409);
+ const requests=(await f.call('/v1/billing/requests',f.owner)).body.items;assert.equal(requests[0].invoiceId,f.invoice.id);
+ assert.equal(f.db.prepare('SELECT count(*) AS n FROM invoices').get().n,1);
+});
+test('unpriced deliveries require an explicit price, including free, without rewriting the request',async()=>{
+ const f=await deliveredFixture(null);
+ assert.equal((await f.call('/v1/billing/invoices',f.owner,'POST',f.invoice)).status,409);
+ f.invoice.prices=[{itemId:10155,highQuality:false,unitPrice:0}];
+ const created=await f.call('/v1/billing/invoices',f.owner,'POST',f.invoice);assert.equal(created.status,201);assert.equal(created.body.total,0);assert.equal(created.body.lines[0].manualPrice,true);
+ assert.equal(f.db.prepare('SELECT prices FROM transfer_orders').get().prices,'[]');
+});
+test('invoices isolate friends and publishers, survive publisher removal, and payment is explicit',async()=>{
+ const f=await deliveredFixture(),other=await f.key(),otherPc=await f.key('publisher');
+ await f.call('/v1/billing/invoices',f.owner,'POST',f.invoice);
+ assert.equal((await f.call('/v1/billing/invoices',f.r.token)).body.items.length,1);
+ assert.equal((await f.call('/v1/billing/invoices',other.token)).body.items.length,0);
+ assert.equal((await f.call('/v1/billing/invoices',otherPc.token)).body.items.length,0);
+ const path=`/v1/billing/invoices/${f.invoice.id}/payment`;
+ assert.equal((await f.call(path,f.r.token,'PUT',{paid:true,note:'',revision:1})).status,403);
+ assert.equal((await f.call(path,f.owner,'PUT',{paid:true,note:'Paid manually',revision:1})).status,200);
+ assert.equal((await f.call(path,f.owner,'PUT',{paid:false,note:'',revision:1})).status,409);
+ await f.call(`/v1/keys/${f.p.id}`,f.owner,'DELETE');
+ assert.equal((await f.call('/v1/billing/invoices',otherPc.token)).body.items.length,0);
+ assert.equal((await f.call('/v1/billing/invoices',f.owner)).body.items[0].paid,true);
+});
+test('invalid quantities, duplicate receipt lines and unsafe integer totals never create invoices',async()=>{
+ for(const delivered of [-1,101,1.5]){const f=await deliveredFixture(25,delivered);assert.equal((await f.call('/v1/billing/invoices',f.owner,'POST',f.invoice)).status,409);assert.equal(f.db.prepare('SELECT count(*) n FROM invoices').get().n,0);}
+ const f=await deliveredFixture(); const item={ItemId:10155,HighQuality:false,Delivered:2};f.db.prepare('UPDATE transfer_orders SET receipt=?').run(JSON.stringify({Items:[item,item]}));
+ assert.equal((await f.call('/v1/billing/invoices',f.owner,'POST',f.invoice)).status,409);
+});
+test('multi-request aggregation rejects mixed friends and makes one invoice for one friend',async()=>{
+ const f=await deliveredFixture(),r2=await f.key(),second=crypto.randomUUID();
+ f.db.prepare(`INSERT INTO transfer_orders(id,source_id,reader_id,host_peer,guest_peer,recipient,items,state,created_at,guest_seen,receipt,prices) SELECT ?,source_id,?,host_peer,guest_peer,recipient,items,state,created_at,guest_seen,receipt,prices FROM transfer_orders WHERE id=?`).run(second,r2.id,f.request.id);
+ f.invoice.requestIds.push(second);
+ assert.equal((await f.call('/v1/billing/invoices',f.owner,'POST',f.invoice)).status,400);
+ f.db.prepare('UPDATE transfer_orders SET reader_id=? WHERE id=?').run(f.r.id,second);
+ const response=await f.call('/v1/billing/invoices',f.owner,'POST',f.invoice);assert.equal(response.status,201);assert.equal(response.body.total,3000);assert.equal(response.body.requestIds.length,2);
+});
+test('mannequin tasks use assigned publisher profiles, exclusive claims and never mark payment',async()=>{
+ const f=await deliveredFixture(),other=await f.key('publisher'),id=crypto.randomUUID();
+ const profile={id,peerId:f.host,label:'FC mannequin',characterId:'18014498570037335',characterName:'Seller',world:'Faerie',houseAddress:'ls-house:54:9:9:33',retainerName:'Retainer',itemId:5001,highQuality:false,position:[1,0,2],dataId:123,territoryId:1249};
+ assert.equal((await f.call('/v1/billing/profiles',f.r.token,'PUT',profile)).status,403);
+ assert.equal((await f.call('/v1/billing/profiles',f.p.token,'PUT',profile)).status,200);
+ assert.equal((await f.call('/v1/billing/profiles',other.token,'PUT',profile)).status,403);
+ assert.equal((await f.call('/v1/billing/profiles',f.owner)).body.length,1);
+ await f.call('/v1/billing/invoices',f.owner,'POST',f.invoice);
+ const intent={id:crypto.randomUUID(),invoiceId:f.invoice.id,profileId:id};
+ assert.equal((await f.call('/v1/billing/listings',other.token,'POST',intent)).status,403);
+ assert.equal((await f.call('/v1/billing/listings',f.owner,'POST',intent)).status,201);
+ assert.equal((await f.call('/v1/billing/listings',f.owner,'POST',intent)).status,200);
+ assert.equal((await f.call('/v1/billing/listings',f.owner,'POST',{...intent,id:crypto.randomUUID()})).status,409);
+ const path=`/v1/billing/listings/${intent.id}`,claimId=crypto.randomUUID();
+ assert.equal((await f.call(path,other.token,'PUT',{state:'active',detail:'',claimId})).status,403);
+ assert.equal((await f.call(path,f.p.token,'PUT',{state:'created',detail:'',claimId})).status,409);
+ assert.equal((await f.call(path,f.p.token,'PUT',{state:'active',detail:'',claimId})).status,200);
+ assert.equal((await f.call(path,f.p.token,'PUT',{state:'active',detail:'',claimId:crypto.randomUUID()})).status,409);
+ assert.equal((await f.call(path+'/cancel',f.owner,'POST',{})).status,409);
+ assert.equal((await f.call(path,f.p.token,'PUT',{state:'created',detail:'Verified item and price',claimId})).status,200);
+ assert.equal((await f.call('/v1/billing/invoices',f.owner)).body.items[0].paid,false);
+ assert.equal((await f.call(path,f.p.token,'PUT',{state:'active',detail:'',claimId})).status,409);
+});
+test('mannequin attention requires inspection and cancellation before a new task; invalid profiles rejected',async()=>{
+ const f=await deliveredFixture(),id=crypto.randomUUID();
+ const profile={id,peerId:f.host,label:'FC mannequin',characterId:'18014498570037335',characterName:'Seller',world:'Faerie',houseAddress:'ls-house:54:9:9:33',retainerName:'Retainer',itemId:5001,highQuality:false,position:[1,0,2],dataId:123,territoryId:1249};
+ assert.equal((await f.call('/v1/billing/profiles',f.p.token,'PUT',{...profile,houseAddress:'/danger'})).status,400);
+ await f.call('/v1/billing/profiles',f.p.token,'PUT',profile);await f.call('/v1/billing/invoices',f.owner,'POST',f.invoice);
+ const intent={id:crypto.randomUUID(),invoiceId:f.invoice.id,profileId:id};await f.call('/v1/billing/listings',f.owner,'POST',intent);
+ const path=`/v1/billing/listings/${intent.id}`,claimId=crypto.randomUUID();
+ await f.call(path,f.p.token,'PUT',{state:'active',detail:'',claimId});
+ await f.call(path,f.p.token,'PUT',{state:'attention',detail:'Interrupted',claimId});
+ assert.equal((await f.call(path,f.p.token,'PUT',{state:'active',detail:'',claimId})).status,409);
+ assert.equal((await f.call(path+'/cancel',f.owner,'POST',{})).status,200);
+ assert.equal((await f.call('/v1/billing/listings',f.owner,'POST',{...intent,id:crypto.randomUUID()})).status,201);
+});
+test('high UUIDs are not omitted from billing pagination',async()=>{
+ const f=await deliveredFixture();f.invoice.id='ffffffff-ffff-4fff-afff-ffffffffffff';await f.call('/v1/billing/invoices',f.owner,'POST',f.invoice);
+ assert.equal((await f.call('/v1/billing/invoices',f.owner)).body.items[0].id,f.invoice.id);
 });

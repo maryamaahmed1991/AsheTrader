@@ -58,16 +58,18 @@ internal sealed partial class StorePanel
             }
             TraderStyle.Pagination("RequestPages", requestRows.Length, 50, ref requestPage);
             if (requestRows.Length == 0) TraderStyle.EmptyState("No matching items", "Try a different search or refresh available stock.");
-            if (ImGui.BeginTable("RequestStock", 3, TraderStyle.DataTable))
+            if (ImGui.BeginTable("RequestStock", 4, TraderStyle.DataTable))
             {
                 ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch, 2);
                 ImGui.TableSetupColumn("Available", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(100));
+                ImGui.TableSetupColumn("Gil / unit", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(100));
                 ImGui.TableSetupColumn("Your quantity", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(160)); ImGui.TableHeadersRow();
                 foreach (var item in requestRows.Skip(requestPage * 50).Take(50))
                 {
                     var key = (item.ItemId, item.HighQuality); var amount = friendCart.GetValueOrDefault(key);
                     ImGui.TableNextRow(); ImGui.TableNextColumn(); ItemIcons.Draw(item.ItemId, item.HighQuality); ImGui.TextWrapped(item.Name + (item.HighQuality ? " HQ" : ""));
                     ImGui.TableNextColumn(); ImGui.TextColored(item.Quantity > 0 ? TraderStyle.Accent : TraderStyle.Muted, $"{item.Quantity:N0}");
+                    ImGui.TableNextColumn(); var price = selected.Prices?.FirstOrDefault(p => p.ItemId == item.ItemId && p.HighQuality == item.HighQuality); ImGui.TextUnformatted(price == null ? "Not set" : $"{price.UnitPrice:N0}");
                     ImGui.TableNextColumn(); ImGui.SetNextItemWidth(-1); ImGui.BeginDisabled(item.Quantity == 0 && amount == 0);
                     if (ImGui.InputInt($"##request{item.ItemId}{item.HighQuality}", ref amount)) friendCart[key] = Math.Clamp(amount, 0, (int)Math.Min(item.Quantity, 1_000_000_000));
                     ImGui.EndDisabled();
@@ -100,6 +102,8 @@ internal sealed partial class StorePanel
             if (TraderStyle.BeginCard("RequestReview"))
             {
                 TraderStyle.Section("Review your delivery");
+                var quote = InvoicePricing.Quote(lines, selected.Prices ?? []);
+                ImGui.TextWrapped(quote is { } total ? $"Quoted total: {total:N0} gil. Only delivered quantities will be invoiced." : "Quote unavailable: some prices are unset or the total exceeds the supported limit. Confirm pricing with the supplier before requesting.");
                 foreach (var item in lines) ImGui.TextWrapped($"{item.Name}{(item.HighQuality ? " HQ" : "")} × {item.Quantity:N0}");
                 ImGui.Spacing();
                 var recipient = plugin.Config.Characters.FirstOrDefault(c => c.ContentId == friendRecipient);

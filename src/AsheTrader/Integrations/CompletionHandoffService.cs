@@ -19,7 +19,7 @@ internal sealed class CompletionHandoffService(Plugin plugin)
             var otherJob = plugin.Workflow.Run is { Step: not CoordinatorStep.Finished }
                 || plugin.Workflow.WaitingForPeer || plugin.FuelQueue.HasUnfinishedRun || plugin.Utilities.HasUnfinishedRun;
             var ar = plugin.AutoRetainer.GetStatus();
-            var ready = !plugin.Workflow.Busy && !plugin.Trader.IsRunning && !plugin.Fuel.Active
+            var ready = !(plugin.Workflow.Busy || plugin.Listings?.Busy == true) && !plugin.Trader.IsRunning && !plugin.Fuel.Active
                 && Plugin.ClientState.IsLoggedIn && Plugin.ObjectTable.LocalPlayer != null
                 && !NativeRetainers.BellInteractionBlocked
                 && !Plugin.Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas]

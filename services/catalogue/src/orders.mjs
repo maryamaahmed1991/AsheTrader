@@ -1,3 +1,4 @@
+import {priceBook} from './billing.mjs';
 // Explicit reader grants authorize bounded requests, never arbitrary control of the publisher.
 export async function orders(request,env,path,credential,h) {
  const {reply,fail,body,label}=h, db=env.DB, now=new Date().toISOString();
@@ -9,7 +10,7 @@ export async function orders(request,env,path,credential,h) {
  };
  const owner=()=>{if(credential.role!=='owner')fail(403,'Owner access required.');};
  const publisher=()=>{if(credential.role!=='publisher')fail(403,'Publisher access required.');};
- const view=row=>({id:row.id,sourceId:row.source_id,readerId:row.reader_id,hostPeer:row.host_peer,guestPeer:row.guest_peer,recipient:JSON.parse(row.recipient),items:JSON.parse(row.items),state:row.state,createdAt:row.created_at,receipt:row.receipt,guestSeen:row.guest_seen});
+ const view=row=>({id:row.id,sourceId:row.source_id,readerId:row.reader_id,hostPeer:row.host_peer,guestPeer:row.guest_peer,recipient:JSON.parse(row.recipient),items:JSON.parse(row.items),state:row.state,createdAt:row.created_at,receipt:row.receipt,guestSeen:row.guest_seen,prices:JSON.parse(row.prices||'[]')});
  if(path==='/v1/transfers/grants') {
   owner();
   if(request.method==='GET')return reply((await db.prepare('SELECT reader_id AS readerId,source_id AS sourceId FROM transfer_grants').all()).results);
@@ -47,11 +48,12 @@ export async function orders(request,env,path,credential,h) {
   }
  }
  if(path==='/v1/transfers/offers'&&request.method==='GET') {
+  const prices=await priceBook(db);
   const rows=await db.prepare(`SELECT o.* FROM transfer_offers o WHERE o.enabled=1 AND EXISTS(SELECT 1 FROM transfer_grants g WHERE g.source_id=o.source_id AND g.reader_id=?)`).bind(credential.id).all();
   const result=[];
   for(const o of rows.results) {
    const reservations=(await db.prepare("SELECT items FROM transfer_orders WHERE source_id=? AND state IN ('queued','active')").bind(o.source_id).all()).results.flatMap(r=>JSON.parse(r.items));
-   result.push({sourceId:o.source_id,label:o.label,revision:o.revision,updatedAt:o.updated_at,items:JSON.parse(o.items).map(i=>({...i,quantity:Math.max(0,i.quantity-reservations.filter(r=>r.itemId===i.itemId&&r.highQuality===i.highQuality).reduce((a,r)=>a+r.quantity,0))}))});
+   result.push({sourceId:o.source_id,label:o.label,revision:o.revision,priceRevision:prices.revision,prices:prices.items.filter(p=>JSON.parse(o.items).some(i=>i.itemId===p.itemId&&i.highQuality===p.highQuality)),updatedAt:o.updated_at,items:JSON.parse(o.items).map(i=>({...i,quantity:Math.max(0,i.quantity-reservations.filter(r=>r.itemId===i.itemId&&r.highQuality===i.highQuality).reduce((a,r)=>a+r.quantity,0))}))});
   }
   return reply(result);
  }
@@ -68,9 +70,12 @@ export async function orders(request,env,path,credential,h) {
    const recipient={contentId:r.contentId,name:label(r.name),world:label(r.world)},json=JSON.stringify(items);
    const previous=await db.prepare('SELECT * FROM transfer_orders WHERE id=?').bind(id).first();
    if(previous){if(previous.reader_id!==credential.id||previous.source_id!==source||previous.guest_peer!==guest||previous.recipient!==JSON.stringify(recipient)||previous.items!==json)fail(409,'Request ID already used.');return reply(view(previous));}
+   const book=await priceBook(db),prices=book.items.filter(p=>items.some(i=>i.itemId===p.itemId&&i.highQuality===p.highQuality));
+   if(prices.length&&x.priceRevision!==book.revision)fail(412,'Item prices changed. Refresh and review the quote before requesting.');
    // One statement serializes stock validation and reservation, including simultaneous requests.
-   const result=await db.prepare(`INSERT INTO transfer_orders(id,source_id,reader_id,host_peer,guest_peer,recipient,items,state,created_at,guest_seen)
-    SELECT ?,o.source_id,?,o.peer_id,?,?,?,'queued',?,? FROM transfer_offers o WHERE o.source_id=? AND o.enabled=1 AND o.peer_id!=?
+   const result=await db.prepare(`INSERT INTO transfer_orders(id,source_id,reader_id,host_peer,guest_peer,recipient,items,state,created_at,guest_seen,prices)
+    SELECT ?,o.source_id,?,o.peer_id,?,?,?,'queued',?,?,? FROM transfer_offers o WHERE o.source_id=? AND o.enabled=1 AND o.peer_id!=?
+    AND (SELECT revision FROM price_book WHERE id=1)=?
     AND EXISTS(SELECT 1 FROM transfer_grants WHERE reader_id=? AND source_id=o.source_id)
     AND (SELECT count(*) FROM transfer_orders WHERE source_id=o.source_id AND state IN ('queued','active'))<20
     AND NOT EXISTS(SELECT 1 FROM transfer_orders WHERE reader_id=? AND state IN ('queued','active'))
@@ -80,7 +85,7 @@ export async function orders(request,env,path,credential,h) {
       - COALESCE((SELECT SUM(json_extract(res.value,'$.quantity')) FROM transfer_orders reserved,json_each(reserved.items) res
        WHERE reserved.source_id=o.source_id AND reserved.state IN ('queued','active') AND json_extract(res.value,'$.itemId')=json_extract(wanted.value,'$.itemId') AND json_extract(res.value,'$.highQuality')=json_extract(wanted.value,'$.highQuality')),0)
       < json_extract(wanted.value,'$.quantity'))`)
-    .bind(id,credential.id,guest,JSON.stringify(recipient),json,now,now,source,guest,credential.id,credential.id,json).run();
+    .bind(id,credential.id,guest,JSON.stringify(recipient),json,now,now,JSON.stringify(prices),source,guest,book.revision,credential.id,credential.id,json).run();
    if(!result.meta.changes)fail(409,'Stock is reserved, unavailable, or request permission changed. Refresh before requesting.');
    return reply(view(await db.prepare('SELECT * FROM transfer_orders WHERE id=?').bind(id).first()),201);
   }

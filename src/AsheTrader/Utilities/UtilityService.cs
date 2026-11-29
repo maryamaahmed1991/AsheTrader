@@ -54,7 +54,7 @@ public sealed class UtilityService : IUtilityRuntime
     {
         if (!journalHealthy) throw new InvalidOperationException(Error);
         if (!Available) throw new InvalidOperationException("Install and enable Questionable on this PC first.");
-        if (plugin.Workflow.Busy || plugin.Workflow.Run is { Step: not CoordinatorStep.Finished }
+        if ((plugin.Workflow.Busy || plugin.Listings?.Busy == true) || plugin.Workflow.Run is { Step: not CoordinatorStep.Finished }
             || plugin.FuelQueue.HasUnfinishedRun || plugin.Fuel.Active || plugin.Trader.IsRunning)
             throw new InvalidOperationException("Finish or end this PC's transfer/fuel run before starting Utilities.");
         var ar = plugin.AutoRetainer.GetStatus();

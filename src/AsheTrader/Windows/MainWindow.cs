@@ -83,7 +83,7 @@ public sealed class MainWindow : Window
         if (ImGui.BeginChild("Navigation", new Vector2(TraderStyle.Px(176), 0), false,
             ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.AlwaysUseWindowPadding))
         {
-            var active = plugin.Workflow.Busy || plugin.Trader.IsRunning || plugin.Fuel.Active || plugin.FuelQueue.Active || plugin.Utilities.Active;
+            var active = (plugin.Workflow.Busy || plugin.Listings.Busy) || plugin.Trader.IsRunning || plugin.Fuel.Active || plugin.FuelQueue.Active || plugin.Utilities.Active;
             var paused = plugin.Workflow.Run is { Paused: true, Step: not Workflow.CoordinatorStep.Finished }
                 || plugin.FuelQueue.HasUnfinishedRun && !plugin.FuelQueue.Active || plugin.Utilities.HasUnfinishedRun && !plugin.Utilities.Active;
             plugin.Config.Ui.Page = selectedPage;
@@ -121,7 +121,7 @@ public sealed class MainWindow : Window
                 ImGui.PushID(selectedPage);
                 if (ImGui.BeginChild("ToolsContent", new Vector2(0, 0)))
                 {
-                    var locked = plugin.Workflow.Busy || plugin.Workflow.Run is { Step: not Workflow.CoordinatorStep.Finished }
+                    var locked = (plugin.Workflow.Busy || plugin.Listings.Busy) || plugin.Workflow.Run is { Step: not Workflow.CoordinatorStep.Finished }
                         || plugin.FuelQueue.HasUnfinishedRun || plugin.Utilities.HasUnfinishedRun;
                     if (selectedPage == 5) DrawPreferences();
                     else
@@ -161,7 +161,7 @@ public sealed class MainWindow : Window
             var pose = selectedPage switch { 0 => MascotPose.Welcome, 1 or 2 => MascotPose.Parcel, 4 => MascotPose.Fuel, 7 => MascotPose.Coin, _ => MascotPose.Cozy };
             MascotGuide.HelpButton("PageHelp", () => plugin.Mascot.Get(pose), route.Title, PageHelp[helpIndex], plugin.Config.ShowMascotIllustrations);
             ImGui.TableNextColumn();
-            ImGui.BeginDisabled(!plugin.Trader.IsRunning && !plugin.Fuel.Active && !plugin.Workflow.Busy && !plugin.FuelQueue.Active && !plugin.Utilities.Active);
+            ImGui.BeginDisabled(!plugin.Trader.IsRunning && !plugin.Fuel.Active && !(plugin.Workflow.Busy || plugin.Listings.Busy) && !plugin.FuelQueue.Active && !plugin.Utilities.Active);
             if (TraderStyle.DangerButton("Stop all", new(-1, 32))) plugin.QueueAction(plugin.StopAll);
             ImGui.EndDisabled();
             TraderStyle.Tooltip("Immediately stop actions on this PC and pause the paired workflow. Saved progress is retained.");
@@ -189,7 +189,7 @@ public sealed class MainWindow : Window
         var target = Plugin.TargetManager.Target as IPlayerCharacter;
         ImGui.TextUnformatted(target == null ? "Target one of your other characters in-game." : $"Selected partner: {target.Name}@{target.HomeWorld.Value.Name}");
         ImGui.TextWrapped("On the receiving client, target the sender and arm receive mode. On the sending client, choose a list and start. Receive mode accepts incoming items from that partner and offers nothing.");
-        ImGui.BeginDisabled(plugin.Trader.IsRunning || plugin.Fuel.Active || target == null);
+        ImGui.BeginDisabled(plugin.Trader.IsRunning || plugin.Fuel.Active || plugin.Listings.Busy || target == null);
         if (ImGui.Button("Arm receive from selected partner") && target != null)
         {
             var partner = target;

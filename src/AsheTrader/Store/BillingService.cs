@@ -1,0 +1,125 @@
+using System.Text.Json;
+using AsheTrader.Core.Store;
+
+namespace AsheTrader.Store;
+
+internal sealed class BillingService(Plugin plugin) : IDisposable
+{
+    private readonly StoreApi api = new();
+    private readonly CancellationTokenSource lifetime = new();
+    private Task<Action>? pending;
+    private StoreAccess? loadedAccess;
+    private long nextLoadAttempt;
+    public bool Busy => pending != null;
+    public string Status { get; private set; } = "";
+    public PriceBook? Prices { get; private set; }
+    public Dictionary<(uint, bool), int> PriceDraft { get; } = [];
+    public bool PricesDirty { get; private set; }
+    public BillableRequest[] Requests { get; private set; } = [];
+    public StoreInvoice[] Invoices { get; private set; } = [];
+    public ListingProfile[] Profiles { get; private set; } = [];
+    public InvoiceListing[] Listings { get; private set; } = [];
+    public StoreAccess? Access => plugin.Store.Owner ?? plugin.Store.Publisher;
+    public bool CanEditPrices => Access?.Role == "owner";
+    public bool Current => loadedAccess == Access;
+
+    public void EnsureLoaded() { if (!Busy && !Current && Access != null && Environment.TickCount64 >= nextLoadAttempt) Refresh(); }
+    public void SetPrice(uint id, bool hq, int? value)
+    {
+        if (!CanEditPrices || !Current) return;
+        if (value is { } price) PriceDraft[(id, hq)] = Math.Clamp(price, 0, InvoicePricing.MaximumUnitPrice);
+        else PriceDraft.Remove((id, hq));
+        PricesDirty = true;
+    }
+    public void Refresh()
+    {
+        if (Access is not { } access) return;
+        nextLoadAttempt = Environment.TickCount64 + 30000;
+        Start(async () =>
+        {
+            var prices = await Get<PriceBook>(access, "prices");
+            var requests = await Pages<BillableRequest>(access, "requests");
+            var invoices = await Pages<StoreInvoice>(access, "invoices");
+            var profiles = await Get<ListingProfile[]>(access, "profiles");
+            var listings = await Get<InvoiceListing[]>(access, "listings");
+            return () =>
+            {
+                if (Access != access) return;
+                var different = loadedAccess != access;
+                loadedAccess = access; Requests = requests; Invoices = invoices; Profiles = profiles; Listings = listings;
+                // An explicit save conflict must not destroy the user's pending edits.
+                if (!PricesDirty || different) ApplyPrices(prices);
+                Status = PricesDirty ? "Deliveries refreshed. Unsaved prices retained; discard edits to reload current prices." : "Billing is up to date.";
+            };
+        }, "Loading prices and invoices…");
+    }
+    private void ApplyPrices(PriceBook prices)
+    {
+        Prices = prices; PriceDraft.Clear();
+        foreach (var p in prices.Items) PriceDraft[(p.ItemId, p.HighQuality)] = checked((int)p.UnitPrice);
+        PricesDirty = false;
+    }
+    public void DiscardPrices() { PricesDirty = false; Refresh(); }
+    public void SavePrices()
+    {
+        if (!CanEditPrices || !Current || Prices == null || Access is not { } access) return;
+        var items = DraftPrices(); var revision = Prices.Revision;
+        Start(async () =>
+        {
+            var saved = await api.Send<PriceBook>(access, HttpMethod.Put, "v1/billing/prices", new { revision, items }, lifetime.Token);
+            return () => { if (Access == access) { ApplyPrices(saved); Status = "Prices saved. Existing requests retain their original prices."; } };
+        }, "Saving unit prices…");
+    }
+    public ItemPrice[] DraftPrices() => PriceDraft.Select(p => new ItemPrice(p.Key.Item1, p.Key.Item2, p.Value)).ToArray();
+    public void CreateInvoice(Guid id, Guid[] requestIds, ItemPrice[] legacyPrices)
+    {
+        if (Access is not { } access || !Current) return;
+        Start(async () =>
+        {
+            var invoice = await api.Send<StoreInvoice>(access, HttpMethod.Post, "v1/billing/invoices", new { id, requestIds, prices = legacyPrices }, lifetime.Token);
+            return () => { if (Access == access) { Invoices = Invoices.Where(x => x.Id != invoice.Id).Prepend(invoice).ToArray(); Requests = Requests.Select(x => requestIds.Contains(x.Id) ? x with { InvoiceId = invoice.Id } : x).ToArray(); Status = $"Invoice created: {invoice.Total:N0} gil."; } };
+        }, "Creating invoice…");
+    }
+    public void SetPaid(StoreInvoice invoice, bool paid)
+    {
+        if (Access is not { } access || !Current) return;
+        Start(async () => { await api.Send<JsonElement>(access, HttpMethod.Put, $"v1/billing/invoices/{invoice.Id:D}/payment", new { paid, note = invoice.Note, revision = invoice.Revision }, lifetime.Token); return Refresh; }, "Saving manual payment status…");
+    }
+    private readonly Dictionary<Guid, Guid> listingIntents = [];
+    public void QueueListing(StoreInvoice invoice, ListingProfile profile)
+    {
+        if (Access is not { } access || !Current) return;
+        if (!listingIntents.TryGetValue(invoice.Id, out var id)) listingIntents[invoice.Id] = id = Guid.NewGuid();
+        Start(async () =>
+        {
+            var listing = await api.Send<InvoiceListing>(access, HttpMethod.Post, "v1/billing/listings", new { id, invoiceId = invoice.Id, profileId = profile.Id }, lifetime.Token);
+            return () => { Listings = Listings.Where(l => l.Id != listing.Id).Prepend(listing).ToArray(); Status = "Listing queued on the mannequin character's PC. Keep its game running."; };
+        }, "Queueing mannequin listing…");
+    }
+    public void CancelListing(InvoiceListing listing)
+    {
+        if (Access is not { } access || !Current) return;
+        Start(async () => { await api.Send<JsonElement>(access, HttpMethod.Post, $"v1/billing/listings/{listing.Id:D}/cancel", new { }, lifetime.Token); return () => { listingIntents.Remove(listing.InvoiceId); Refresh(); }; }, "Cancelling the inspected listing task…");
+    }
+    private Task<T> Get<T>(StoreAccess a, string path) => api.Send<T>(a, HttpMethod.Get, "v1/billing/" + path, null, lifetime.Token);
+    private async Task<T[]> Pages<T>(StoreAccess a, string path)
+    {
+        var result = new List<T>(); string? next = null; var cursors = new HashSet<string>();
+        do { var page = await Get<BillingPage<T>>(a, path + (next == null ? "" : "?before=" + Uri.EscapeDataString(next))); result.AddRange(page.Items); next = page.Next; }
+        while (next != null && cursors.Add(next));
+        return result.ToArray();
+    }
+    private void Start(Func<Task<Action>> work, string status)
+    {
+        if (Busy) return;
+        Status = status; pending = work();
+    }
+    public void Update()
+    {
+        if (pending is not { IsCompleted: true } task) return;
+        pending = null;
+        try { task.GetAwaiter().GetResult()(); }
+        catch (Exception ex) { Status = ex is InvalidOperationException or IOException ? ex.Message : "Billing service unavailable. Retry to refresh; no game task was started."; }
+    }
+    public void Dispose() { lifetime.Cancel(); api.Dispose(); lifetime.Dispose(); }
+}

@@ -35,7 +35,7 @@ internal sealed unsafe class FuelDestinationRunner
     private ulong characterId, targetId;
     private uint targetDataId, targetTerritory;
     private int attempts, pathAttempts;
-    private bool ownsLifestream, ownsNavigation;
+    private bool ownsLifestream, ownsNavigation, estateOnly;
     private LifestreamHouseRoute savedHouseRoute = LifestreamHouseRoute.Empty;
     private string savedRouteDiagnostic = "Recorded house routes have not been read yet.";
     private FuelSavedPathProgress? savedPathProgress, navigationProgress;
@@ -65,7 +65,7 @@ internal sealed unsafe class FuelDestinationRunner
     public string Status { get; private set; } = "Fuel destination idle.";
     public Action<string>? Diagnostic { get; set; }
 
-    public bool Start(FuelQueueEntry destination, out string error, IReadOnlyList<CharacterProfile>? characters = null, FuelAccessPlan? plannedAccess = null)
+    public bool Start(FuelQueueEntry destination, out string error, IReadOnlyList<CharacterProfile>? characters = null, FuelAccessPlan? plannedAccess = null, bool estateOnly = false)
     {
         error = string.Empty;
         if (Volatile.Read(ref shutdown) != 0 || Plugin.Framework.IsFrameworkUnloading)
@@ -109,6 +109,7 @@ internal sealed unsafe class FuelDestinationRunner
         };
         characterId = Plugin.PlayerState.ContentId;
         accessPlan = plannedAccess;
+        this.estateOnly = estateOnly;
         estateTeleport.Reset();
         Active = true;
         Success = false;
@@ -505,8 +506,14 @@ internal sealed unsafe class FuelDestinationRunner
     private static bool IsEstateEntrance(IGameObject value) => value.BaseId is 2002737 or 2002739
         && EntranceNames.Contains(value.Name.TextValue, StringComparer.Ordinal);
 
-    private void EnterHouseStage() => Set(InWorkshop ? Stage.Supplier : InsideHouse ? Stage.WorkshopDoor : Stage.Door,
-        InWorkshop ? "Approaching the workshop supplier…" : InsideHouse ? "Approaching the workshop entrance…" : "Approaching the estate entrance…");
+    private void EnterHouseStage()
+    {
+        if (estateOnly && InsideHouse && !InWorkshop)
+        { RequireHouse(); CleanupOwnedServices(); Active = false; Success = true; Status = "Estate hall ready."; return; }
+        if (estateOnly && InWorkshop) throw new InvalidOperationException("Leave the workshop before starting an estate mannequin listing.");
+        Set(InWorkshop ? Stage.Supplier : InsideHouse ? Stage.WorkshopDoor : Stage.Door,
+            InWorkshop ? "Approaching the workshop supplier…" : InsideHouse ? "Approaching the workshop entrance…" : "Approaching the estate entrance…");
+    }
 
     private void ApproachAndInteract(IGameObject? target, Stage next, string text)
     {

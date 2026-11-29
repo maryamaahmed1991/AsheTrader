@@ -68,6 +68,7 @@ internal sealed partial class StorePanel
         {
             if (TraderStyle.BeginCard("SupplyItems"))
             {
+                DrawPriceToolbar();
                 ImGui.TextDisabled($"{profile.Items.Count}/50 items selected · normal and HQ stock are separate");
                 catalog ??= Plugin.DataManager.GetExcelSheet<Item>().Where(x => x.RowId > 1 && !x.Name.IsEmpty && !x.IsUntradable).Select(x => (x.RowId, x.Name.ToString())).OrderBy(x => x.Item2).ToList();
                 ImGui.SetNextItemWidth(-1); ImGui.InputTextWithHint("##supplyItemSearch", "Find items to provide…", ref supplyItemSearch, 200);
@@ -97,8 +98,9 @@ internal sealed partial class StorePanel
                     ImGui.PushID($"supplyItem{item.ItemId}{item.HighQuality}");
                     var itemName = catalog.FirstOrDefault(i => i.Id == item.ItemId).Name ?? $"Item {item.ItemId}";
                     if (ImGui.SmallButton("Remove")) { profile.Items.Remove(item); changed = true; ImGui.PopID(); continue; }
-                    ImGui.SameLine();
-                    if (ImGui.CollapsingHeader($"{itemName}{(item.HighQuality ? " HQ" : "")} · {(item.Providers == null ? "All selected providers" : $"{item.Providers.Count} specific providers")}###SupplyItemProviders"))
+                    ImGui.SameLine(); ImGui.TextUnformatted(itemName + (item.HighQuality ? " HQ" : ""));
+                    DrawUnitPrice(item.ItemId, item.HighQuality);
+                    if (ImGui.CollapsingHeader($"Providers{(item.HighQuality ? " HQ" : "")} · {(item.Providers == null ? "All selected providers" : $"{item.Providers.Count} specific providers")}###SupplyItemProviders"))
                     {
                         var custom = item.Providers != null;
                         if (ImGui.Checkbox("Choose different providers for this item", ref custom)) { item.Providers = custom ? profile.Providers.ToList() : null; changed = true; }
