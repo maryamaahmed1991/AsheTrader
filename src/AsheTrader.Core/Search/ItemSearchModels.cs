@@ -19,6 +19,10 @@ public sealed record ItemSearchRow(
     uint ItemId, string Name, ulong Total, ulong NormalQuality, ulong HighQuality, ulong OtherQuality,
     ulong LocalQuantity, ulong RemoteQuantity, IReadOnlyList<ItemSearchHolding> Holdings);
 
+public sealed record ItemSearchCharacterStock(
+    string CharacterName, string World, ulong Total, ulong NormalQuality, ulong HighQuality,
+    ulong OtherQuality, string Sources);
+
 public static class ItemSearchQuery
 {
     public const int MaximumQueryLength = 2048;
@@ -60,6 +64,29 @@ public static class ItemSearchQuery
 
 public static class ItemSearchAggregation
 {
+    /// <summary>Combine an item's already-deduplicated holdings across all storage and qualities.
+    /// Unknown character labels stay separate by physical owner rather than merging unrelated retainers.</summary>
+    public static IReadOnlyList<ItemSearchCharacterStock> ByCharacter(ItemSearchRow row) =>
+        row.Holdings.GroupBy(holding =>
+        {
+            var location = holding.Location;
+            return (Name: location.CharacterName.Trim().ToUpperInvariant(),
+                World: location.World.Trim().ToUpperInvariant(),
+                UnknownOwner: string.IsNullOrWhiteSpace(location.CharacterName) ? location.OwnerId : 0UL);
+        })
+        .Select(group =>
+        {
+            var first = group.First().Location;
+            return new ItemSearchCharacterStock(
+                string.IsNullOrWhiteSpace(first.CharacterName) ? first.OwnerName : first.CharacterName,
+                first.World, Sum(group), Sum(group.Where(x => x.Location.ItemFlags == 0)),
+                Sum(group.Where(x => x.Location.ItemFlags == 1)),
+                Sum(group.Where(x => x.Location.ItemFlags is not (0 or 1))),
+                string.Join(" · ", group.Select(x => x.PeerName).Distinct(StringComparer.OrdinalIgnoreCase)));
+        })
+        .OrderBy(x => x.CharacterName, StringComparer.OrdinalIgnoreCase)
+        .ThenBy(x => x.World, StringComparer.OrdinalIgnoreCase).ToArray();
+
     /// <summary>
     /// Returns one row per matched item, including all qualities. Cached copies of the same
     /// physical inventory on both PCs count once, preferring the local query. Unavailable

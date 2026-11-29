@@ -18,6 +18,36 @@ public sealed class ItemSearchTests
             DateTimeOffset.Parse("2026-11-13T13:00:00Z"), locations, 4, 4);
 
     [Fact]
+    public void CharacterTotalsCombineRetainersBagsQualitiesAndBothCacheSources()
+    {
+        var local = Source(false, Location(quantity: 20), Location(quantity: 5, container: 4000),
+            Location(quantity: 30, ownerId: 70, container: 10000),
+            Location(quantity: 2, ownerId: 71, container: 10001, flags: 1));
+        var remote = Source(true, Location(quantity: 999), // duplicate physical inventory is ignored
+            Location(quantity: 3, ownerId: 71, container: 10002, flags: 8));
+        var item = Assert.Single(ItemSearchAggregation.Build(Catalog, local, remote));
+        var character = Assert.Single(ItemSearchAggregation.ByCharacter(item));
+        Assert.Equal(item.Total, character.Total);
+        Assert.Equal(60UL, character.Total);
+        Assert.Equal(55UL, character.NormalQuality);
+        Assert.Equal(2UL, character.HighQuality);
+        Assert.Equal(3UL, character.OtherQuality);
+        Assert.Equal("This PC · Other PC", character.Sources);
+    }
+
+    [Fact]
+    public void CharacterTotalsKeepWorldsAndUnidentifiedOwnersSeparate()
+    {
+        var item = Assert.Single(ItemSearchAggregation.Build(Catalog, Source(false,
+            Location(), Location(ownerId: 8) with { World = "Seraph" },
+            Location(ownerId: 9) with { CharacterName = "", OwnerName = "Unknown" },
+            Location(ownerId: 10) with { CharacterName = "", OwnerName = "Unknown" })));
+        var characters = ItemSearchAggregation.ByCharacter(item);
+        Assert.Equal(4, characters.Count);
+        Assert.Equal(item.Total, characters.Aggregate(0UL, (sum, x) => sum + x.Total));
+    }
+
+    [Fact]
     public void CommaTermsAreTrimmedAndCaseInsensitiveDuplicatesAreIgnored()
     {
         Assert.Equal(["ceru", "Coke", "Sap"], ItemSearchQuery.Parse("  ceru, Coke ,,CERU,  Sap  , "));

@@ -4,6 +4,10 @@ Dalamud API 15 / .NET 10 plugin for two-account item transfers across two PCs an
 
 This is a development build with automated coverage for planning, journals, LAN transport and coordinator behavior. The new fuel queue still needs in-game validation of supplier travel, purchases and repeated deposits. The development agent has not performed live game actions.
 
+## Version 0.8.0.1 — inventory totals by character
+
+Selecting an Inventory search result now shows one combined total per character across bags, saddlebags and retainers. NQ/HQ are combined, with a quality breakdown on hover. Same-name characters on different worlds remain separate, and existing cross-PC cache deduplication is preserved.
+
 ## Version 0.8.0.0 — workspace redesign
 
 Transfers now contains Jobs, Review & run, Activity, Schedules, History and Manual trades. Inventory holds Item Search; Connections holds PC setup and character profiles. Fuel, Stores and Utilities keep their own workspaces. Settings contains appearance and local preferences. Existing jobs, credentials, stock selections and execution behavior are preserved.
