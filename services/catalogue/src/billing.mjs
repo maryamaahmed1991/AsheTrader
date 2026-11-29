@@ -117,7 +117,24 @@ export async function billing(request,env,path,credential,h) {
    }
    if(typeof x.characterId!=='string'||!/^[1-9][0-9]{0,19}$/.test(x.characterId)||typeof x.houseAddress!=='string'||!/^ls-house:[1-9][0-9]*:[1-9][0-9]*:[1-9][0-9]*:[1-9][0-9]*$/.test(x.houseAddress)||typeof x.retainerName!=='string'||!x.retainerName.trim()||x.retainerName.length>40||!Number.isInteger(x.itemId)||(!paymentPatterns&&x.itemId<2)||x.itemId>10000000||typeof x.highQuality!=='boolean'||!Array.isArray(x.position)||x.position.length!==3||x.position.some(p=>!Number.isFinite(p)||Math.abs(p)>10000)||!Number.isInteger(x.dataId)||x.dataId<1||!Number.isInteger(x.territoryId)||x.territoryId<1)fail(400,'Invalid mannequin profile.');
    const profile={id,peerId:peer,label:name,characterId:x.characterId,characterName:label(x.characterName),world:label(x.world),houseAddress:x.houseAddress,retainerName:x.retainerName,itemId:x.itemId,highQuality:x.highQuality,position:x.position,dataId:x.dataId,territoryId:x.territoryId,paymentPatterns};
-   const r=await db.prepare(`INSERT INTO listing_profiles VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET peer_id=excluded.peer_id,character_id=excluded.character_id,label=excluded.label,profile=excluded.profile,updated_at=excluded.updated_at WHERE listing_profiles.source_id=excluded.source_id`).bind(id,credential.source_id,peer,x.characterId,name,JSON.stringify(profile),now).run();if(!r.meta.changes)fail(403,'Profile belongs to another PC.');return reply({ok:true});
+   // Resolve physical identity inside the write statement, so simultaneous registrations
+   // cannot both observe a missing row and insert separate IDs. Names and payment rules
+   // are editable settings; the verified seller, house, retainer and furnishing position
+   // identify the selected mannequin. Do not match an unrelated publisher's registrations.
+   const existingId=await db.prepare('SELECT source_id FROM listing_profiles WHERE id=?').bind(id).first();
+   if(existingId&&existingId.source_id!==credential.source_id)fail(403,'Profile belongs to another PC.');
+   const saved=await db.prepare(`WITH identity AS (
+    SELECT COALESCE((SELECT id FROM listing_profiles WHERE source_id=? AND character_id=?
+     AND json_extract(profile,'$.houseAddress')=? AND json_extract(profile,'$.retainerName')=?
+     AND json_extract(profile,'$.position[0]')=? AND json_extract(profile,'$.position[1]')=? AND json_extract(profile,'$.position[2]')=?
+     ORDER BY CASE WHEN id=? THEN 0 ELSE 1 END,id LIMIT 1),?) AS id
+   ) INSERT INTO listing_profiles(id,source_id,peer_id,character_id,label,profile,updated_at)
+    SELECT id,?,?,?,?,json_set(?,'$.id',id),? FROM identity WHERE true
+    ON CONFLICT(id) DO UPDATE SET peer_id=excluded.peer_id,character_id=excluded.character_id,label=excluded.label,profile=excluded.profile,updated_at=excluded.updated_at
+    WHERE listing_profiles.source_id=excluded.source_id RETURNING id`).bind(
+     credential.source_id,x.characterId,x.houseAddress,x.retainerName,...x.position,id,id,
+     credential.source_id,peer,x.characterId,name,JSON.stringify(profile),now).first();
+   if(!saved)fail(403,'Profile belongs to another PC.');return reply({ok:true,id:saved.id,updated:existingId!=null||saved.id!==id});
   }
  }
  const removeProfile=path.match(/^\/v1\/billing\/profiles\/([a-f0-9-]{36})$/);

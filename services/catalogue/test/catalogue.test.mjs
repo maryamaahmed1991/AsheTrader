@@ -386,6 +386,43 @@ async function removableMannequinFixture() {
  return {...f,profile,removePath:`/v1/billing/profiles/${profile.id}`,intent:{id:crypto.randomUUID(),invoiceId:f.invoice.id,profileId:profile.id}};
 }
 
+test('registering the same mannequin updates its stable profile and preserves queued snapshots',async()=>{
+ const f=await removableMannequinFixture();
+ await f.call('/v1/billing/listings',f.owner,'POST',f.intent);
+ const before=(await f.call('/v1/billing/listings',f.owner)).body;
+ const changed={...f.profile,id:crypto.randomUUID(),label:'Updated mannequin',itemId:0,paymentPatterns:'emperor',highQuality:true,dataId:456};
+ const saved=await f.call('/v1/billing/profiles',f.p.token,'PUT',changed);
+ assert.equal(saved.status,200);assert.equal(saved.body.updated,true);assert.equal(saved.body.id,f.profile.id);
+ const profiles=(await f.call('/v1/billing/profiles',f.owner)).body;
+ assert.equal(profiles.length,1);assert.equal(profiles[0].id,f.profile.id);
+ assert.equal(profiles[0].label,changed.label);assert.equal(profiles[0].paymentPatterns,'emperor');assert.equal(profiles[0].highQuality,true);assert.equal(profiles[0].dataId,456);
+ assert.deepEqual((await f.call('/v1/billing/listings',f.owner)).body,before);
+ assert.equal((await f.call('/v1/billing/profiles',f.p.token,'PUT',changed)).body.id,f.profile.id);
+});
+
+test('simultaneous registrations of one mannequin produce one row and one canonical identity',async()=>{
+ const f=await removableMannequinFixture();
+ await f.call(f.removePath,f.owner,'DELETE');
+ const saves=await Promise.all(Array.from({length:12},(_,i)=>f.call('/v1/billing/profiles',f.p.token,'PUT',{...f.profile,id:crypto.randomUUID(),label:`Registration ${i}`})));
+ assert.ok(saves.every(r=>r.status===200));
+ assert.equal(new Set(saves.map(r=>r.body.id)).size,1);
+ assert.equal(saves.filter(r=>!r.body.updated).length,1);
+ assert.equal((await f.call('/v1/billing/profiles',f.owner)).body.length,1);
+});
+
+test('registration identity distinguishes houses, sellers, retainers, positions and publishers',async()=>{
+ const f=await removableMannequinFixture(),other=await f.key('publisher');
+ for(const changes of [{houseAddress:'ls-house:54:9:9:34'},{characterId:'18014498570037336'},{retainerName:'Another retainer'},{position:[1.05,0,2]},{position:[1,1,2]},{position:[1,0,3]}]) {
+  const profile={...f.profile,...changes,id:crypto.randomUUID()};
+  const saved=await f.call('/v1/billing/profiles',f.p.token,'PUT',profile);
+  assert.equal(saved.status,200);assert.equal(saved.body.updated,false);assert.equal(saved.body.id,profile.id);
+ }
+ assert.equal((await f.call('/v1/billing/profiles',other.token,'PUT',f.profile)).status,403);
+ const otherProfile={...f.profile,id:crypto.randomUUID(),peerId:crypto.randomUUID()};
+ assert.equal((await f.call('/v1/billing/profiles',other.token,'PUT',otherProfile)).body.id,otherProfile.id);
+ assert.equal((await f.call('/v1/billing/profiles',f.owner)).body.length,8);
+});
+
 test('registration removal enforces ownership and preserves invoices and completed listing snapshots',async()=>{
  const f=await removableMannequinFixture(),outsider=await f.key('publisher');
  assert.equal((await f.call(f.removePath,f.r.token,'DELETE')).status,403);

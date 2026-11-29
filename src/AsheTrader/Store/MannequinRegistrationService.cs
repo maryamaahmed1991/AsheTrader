@@ -1,4 +1,3 @@
-using System.Text.Json;
 using AsheTrader.Core.Store;
 
 namespace AsheTrader.Store;
@@ -98,13 +97,13 @@ internal sealed partial class MannequinListingService
             Status = "Saving mannequin profile…";
             pending = Work(async () =>
             {
-                await api.Send<JsonElement>(r.Access, HttpMethod.Put, "v1/billing/profiles", r.Verified, lifetime.Token);
+                var saved = await api.Send<ListingProfileSaveResult>(r.Access, HttpMethod.Put, "v1/billing/profiles", r.Verified, lifetime.Token);
                 return () =>
                 {
                     var restore = registration == r && r.RestoreMulti;
                     registration = null;
                     nextPoll = Environment.TickCount64 + 15000;
-                    Status = $"Registered {r.Verified.Label}. Seller: {r.Verified.CharacterName}@{r.Verified.World} · Retainer: {r.Verified.RetainerName}.";
+                    Status = $"{(saved.Updated ? "Updated existing registration" : "Registered mannequin")}: {r.Verified.Label}. Seller: {r.Verified.CharacterName}@{r.Verified.World} · Retainer: {r.Verified.RetainerName}.";
                     plugin.Record(Status);
                     plugin.Billing.Refresh();
                     if (restore) plugin.CompletionHandoff.Request("mannequin registration");

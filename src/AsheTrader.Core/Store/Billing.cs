@@ -15,6 +15,7 @@ public sealed record ListingProfile(Guid Id, Guid PeerId, string Label, string C
     uint DataId, uint TerritoryId, string? SourceId = null, string? PaymentPatterns = null);
 public sealed record InvoiceListing(Guid Id, Guid InvoiceId, Guid ProfileId, string SourceId, ListingProfile Profile,
     long Amount, string State, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, string Detail);
+public sealed record ListingProfileSaveResult(bool Ok, Guid Id, bool Updated);
 
 public static class InvoicePricing
 {
