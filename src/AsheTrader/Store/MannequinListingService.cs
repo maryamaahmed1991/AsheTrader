@@ -18,6 +18,7 @@ internal sealed class ListingJournal
     public bool EnableAutoRetainerAfter { get; set; }
     public string? Result { get; set; }
     public string Detail { get; set; } = "";
+    public string LastStopDiagnostics { get; set; } = "";
 }
 
 internal sealed partial class MannequinListingService : IDisposable
@@ -46,6 +47,8 @@ internal sealed partial class MannequinListingService : IDisposable
     public MannequinListingService(Plugin plugin)
     {
         this.plugin = plugin; file = new(Path.Combine(Plugin.PluginInterface.ConfigDirectory.FullName, "mannequin-listing.json"));
+        login.Diagnostic = TraceListing;
+        route.Diagnostic = TraceListing;
         try
         {
             journal = JsonSerializer.Deserialize<ListingJournal>(file.Load() ?? "{}") ?? throw new InvalidDataException();
@@ -72,9 +75,11 @@ internal sealed partial class MannequinListingService : IDisposable
     }
     public void CaptureDiagnostics()
     {
-        Diagnostics = $"Mannequin service: {Status}\n";
-        if (registration is { } r) Diagnostics += $"Registration: {r.Stage}; seller={r.Profile.CharacterName}@{r.Profile.World}; character={r.Profile.CharacterId}; target={r.Target}; retainer={r.Verified.RetainerName}\n";
-        Diagnostics += NativeMannequin.Diagnostics();
+        login.CaptureDiagnosticSnapshot("Mannequin diagnostics requested");
+        route.CaptureDiagnosticSnapshot("Mannequin diagnostics requested");
+        Diagnostics = BuildDiagnosticSnapshot() + "\n--- Last stopped operation on this PC ---\n"
+            + (string.IsNullOrEmpty(journal.LastStopDiagnostics) ? "None recorded.\n" : journal.LastStopDiagnostics)
+            + "\n--- Recent mannequin trace on this PC ---\n" + string.Join("\n", listingTrace);
     }
     public void Update()
     {
@@ -209,7 +214,7 @@ internal sealed partial class MannequinListingService : IDisposable
         { Finish("created", journal.Detail); if (journal.EnableAutoRetainerAfter && !journal.Paused) plugin.CompletionHandoff.Request("mannequin listing"); }
     }
     private static Task<Action> Work(Func<Task<Action>> action) => action();
-    private void Set(Stage value, string text) { stage = value; stageStarted = Environment.TickCount64; Status = text; }
+    private void Set(Stage value, string text) { TraceListing($"stage {stage} -> {value}; {text}"); stage = value; stageStarted = Environment.TickCount64; Status = text; }
     private void Save()
     {
         if (!healthy || !file.TrySave(JsonSerializer.Serialize(journal), out var error))
@@ -222,7 +227,8 @@ internal sealed partial class MannequinListingService : IDisposable
     }
     private void Finish(string result, string detail)
     {
-        try { CaptureDiagnostics(); } catch { }
+        TraceListing($"stopping stage={stage}; result={result}; detail={detail}");
+        try { journal.LastStopDiagnostics = $"Result: {result}; {detail}\n" + BuildDiagnosticSnapshot(); } catch { }
         login.Stop(); route.Stop(); StopNavigation(); stage = Stage.Idle; Status = detail;
         if (journal.Task != null) { if (journal.Result != "created") { journal.Result = result; journal.Detail = detail.Length > 490 ? detail[..490] : detail; } Save(); }
         nextPoll = 0;

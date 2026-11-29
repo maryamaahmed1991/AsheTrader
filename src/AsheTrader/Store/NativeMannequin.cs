@@ -236,15 +236,33 @@ internal static unsafe class NativeMannequin
         foreach (var name in new[] { "SelectString", "MerchantSetting", "MerchantEquipSelect", "RetainerSell" })
         {
             var addon = NativeRetainers.Ready(name); result.AppendLine(name + (addon == null ? ": closed" : ": open"));
-            foreach (var value in Values(addon).Take(150)) result.AppendLine(value);
-            foreach (var pointer in Components(addon))
+            if (addon != null && addon->AtkValuesCount <= 2048)
+                for (var i = 0; i < Math.Min((int)addon->AtkValuesCount, 180); i++)
+                {
+                    var value = addon->AtkValues[i];
+                    var display = value.Type switch
+                    {
+                        AtkValueType.String or AtkValueType.ManagedString => Text(value.String.Value),
+                        AtkValueType.Int => value.Int.ToString(), AtkValueType.UInt => value.UInt.ToString(),
+                        AtkValueType.Bool => value.Bool.ToString(), _ => "<non-scalar>",
+                    };
+                    result.AppendLine($"value[{i}] {value.Type}: {display[..Math.Min(display.Length, 200)]}");
+                }
+            foreach (var pointer in Components(addon).Take(100))
             {
-                var c = (AtkComponentBase*)pointer; result.AppendLine($"component {c->OwnerNode->NodeId}: {c->GetComponentType()}");
+                var c = (AtkComponentBase*)pointer;
+                if (c->OwnerNode == null) continue;
+                var node = &c->OwnerNode->AtkResNode;
+                result.AppendLine($"component {c->OwnerNode->NodeId}: {c->GetComponentType()}; x={node->X}; y={node->Y}");
+                var evt = node->AtkEventManager.Event;
+                for (var e = 0; evt != null && e < 12; e++, evt = evt->NextEvent)
+                    result.AppendLine($"event {evt->State.EventType}; param={evt->Param}");
                 if (c->GetComponentType() != ComponentType.List) continue;
                 var list = (AtkComponentList*)c;
                 for (var i = 0; i < Math.Clamp(list->ListLength, 0, 40); i++) result.AppendLine($"row {i}: {Text(list->GetItemLabel(i).Value)} | {RendererText(list->GetItemRenderer(i))}");
             }
         }
+        if (result.Length > 24000) { result.Length = 24000; result.AppendLine("\n[UI diagnostic limit reached]"); }
         return result.ToString();
     }
 }

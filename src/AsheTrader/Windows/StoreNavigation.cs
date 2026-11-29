@@ -19,6 +19,12 @@ internal sealed partial class StorePanel
 
     public void Draw()
     {
+        // ImGui clipboard access belongs on the draw thread; game-state capture runs on the framework.
+        if (Interlocked.Exchange(ref mannequinDiagnosticsToCopy, null) is { } report)
+        {
+            ImGui.SetClipboardText(report);
+            mannequinCopyNotice = $"Diagnostics copied at {DateTime.Now:T} from this PC. The report begins with its version and UTC capture time.";
+        }
         if (!storePageInitialized)
         {
             storePage = plugin.Config.Ui.StorePage >= 0 ? (StorePage)plugin.Config.Ui.StorePage : plugin.Store.Publisher != null ? StorePage.Stock : plugin.Store.Readers.Count > 0 ? StorePage.Shop : StorePage.People;

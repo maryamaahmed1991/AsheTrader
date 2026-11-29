@@ -15,6 +15,9 @@ internal sealed partial class StorePanel
     private string? lastPaymentSearch;
     private bool addingMannequin;
     private int mannequinPage;
+    private string? mannequinDiagnosticsToCopy;
+    private string mannequinCopyNotice = "";
+    private int mannequinCopyPending;
     private readonly Dictionary<Guid, Guid> invoiceProfiles = [];
 
     private void DrawMannequinSetup()
@@ -51,7 +54,21 @@ internal sealed partial class StorePanel
             var enableAr = service.EnableAutoRetainerAfter;
             if (TraderStyle.Toggle("Enable AR Multi after a listing completes", ref enableAr)) service.EnableAutoRetainerAfter = enableAr;
             ImGui.EndDisabled();
-            if (ImGui.Button("Copy mannequin diagnostics")) plugin.QueueAction(() => { service.CaptureDiagnostics(); ImGui.SetClipboardText(service.Diagnostics); });
+            ImGui.BeginDisabled(Volatile.Read(ref mannequinCopyPending) != 0);
+            if (ImGui.Button("Copy mannequin diagnostics"))
+            {
+                Interlocked.Exchange(ref mannequinCopyPending, 1);
+                mannequinCopyNotice = "Capturing diagnostics on this PC…";
+                plugin.QueueAction(() =>
+                {
+                    try { service.CaptureDiagnostics(); Interlocked.Exchange(ref mannequinDiagnosticsToCopy, service.Diagnostics); }
+                    catch (Exception ex) { Interlocked.Exchange(ref mannequinDiagnosticsToCopy, $"Mannequin diagnostic capture failed at {DateTimeOffset.UtcNow:O}: {ex.Message}"); }
+                    finally { Interlocked.Exchange(ref mannequinCopyPending, 0); }
+                });
+            }
+            ImGui.EndDisabled();
+            if (mannequinCopyNotice.Length > 0) ImGui.TextWrapped(mannequinCopyNotice);
+            ImGui.TextDisabled("Capture on the PC running the listing. Reports are not shared between PCs.");
         }
         ImGui.PopID(); ImGui.Spacing(); ImGui.Separator();
     }
