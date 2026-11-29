@@ -4,6 +4,12 @@ Dalamud API 15 / .NET 10 plugin for two-account item transfers across two PCs an
 
 This is a development build with automated coverage for planning, journals, LAN transport and coordinator behavior. The new fuel queue still needs in-game validation of supplier travel, purchases and repeated deposits. The development agent has not performed live game actions.
 
+## Version 0.8.0.2 — trade completion and friend delivery pacing
+
+After accepting a validated incoming offer, a receiver whose trade window closes before this plugin observes a separate confirmation now verifies the closed native state and exact inventory deltas directly. Successful batches no longer need the full coordinator recovery solely because that confirmation was not observed. Cancelled, partial or mismatched transfers still cannot be counted as completed.
+
+Friend deliveries wake their HTTPS mailbox for queued commands and use a bounded 250 ms cadence during active exchanges, counting HTTP latency toward the interval instead of sleeping 500 ms after every response. Idle polling remains 500 ms; failed exchanges back off and retain their original message IDs. Copy diagnostics includes transport round-trip timings, queue sizes and failure counts. The existing 3-second trade-request interval, item-offer pacing and inventory reconciliation checks remain unchanged; live end-to-end timing still needs in-game comparison.
+
 ## Version 0.8.0.1 — inventory totals by character
 
 Selecting an Inventory search result now shows one combined total per character across bags, saddlebags and retainers. NQ/HQ are combined, with a quality breakdown on hover. Same-name characters on different worlds remain separate, and existing cross-PC cache deduplication is preserved.

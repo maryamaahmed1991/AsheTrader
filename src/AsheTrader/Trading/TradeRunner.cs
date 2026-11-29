@@ -36,6 +36,7 @@ public sealed class TradeRunner : IDisposable
     private long refreshAt;
     private int receivedBatches;
     private bool finalConfirmationSent;
+    private bool incomingOfferAccepted;
     private bool singleBatch;
     private IReadOnlyList<TradeLine> expectedIncoming = [];
     private long nextDiagnosticAt;
@@ -242,9 +243,24 @@ public sealed class TradeRunner : IDisposable
                     incoming = trade.RemoteItems.ToArray();
                     if (singleBatch && !IncomingMatchesExpected(incoming))
                         throw new InvalidOperationException("Incoming items do not match the coordinator's agreed batch.");
-                    if (native.ClickTrade()) { Trace("incoming offer accepted"); Transition(Stage.Confirm, "Confirming the locked incoming offer…"); }
+                    if (native.ClickTrade())
+                    {
+                        incomingOfferAccepted = true;
+                        Trace("incoming offer accepted");
+                        Transition(Stage.Confirm, "Confirming the locked incoming offer…");
+                    }
                     break;
                 case Stage.Confirm:
+                    // A receiving client can finish after accepting the locked offer without
+                    // observing a separate final Yes/No prompt (including another plugin handling it).
+                    // Do not report a cancellation solely because that prompt was never dispatched here.
+                    // No more UI actions: closed native state and exact full-inventory deltas still decide success.
+                    if (!trade.IsOpen && TradeSettlementEvidence.CanVerify(IsReceiver, incomingOfferAccepted, finalConfirmationSent))
+                    {
+                        Trace("accepted incoming trade closed; verifying inventory before deciding completion");
+                        Transition(Stage.Completion, "Verifying the accepted incoming trade…");
+                        break;
+                    }
                     RequireOpen(trade);
                     ValidateFinalOffer(trade);
                     if (trade.SyncPending || !IsLocked(trade.LocalState) || !IsLocked(trade.RemoteState)) break;
@@ -296,6 +312,7 @@ public sealed class TradeRunner : IDisposable
         nextDiagnosticAt = 0;
         addonId = 0;
         finalConfirmationSent = false;
+        incomingOfferAccepted = false;
         Transition(IsReceiver ? Stage.ReceiverIdle : Stage.Prepare,
             IsReceiver ? $"Receiving items only from {partner.Name}. Armed for five minutes." : "Planning the first batch…");
     }
@@ -326,29 +343,19 @@ public sealed class TradeRunner : IDisposable
     {
         var current = native.ReadInventory();
         var after = NativeTradeAdapter.Totals(current);
-        bool matches;
-        if (IsReceiver)
-        {
-            var expected = incoming.GroupBy(item => item.Key).ToDictionary(group => group.Key, group => group.Aggregate(0UL, (sum, item) => sum + item.Quantity));
-            matches = before.Keys.Union(after.Keys).Union(expected.Keys).All(key =>
-                after.GetValueOrDefault(key) >= before.GetValueOrDefault(key) &&
-                after.GetValueOrDefault(key) - before.GetValueOrDefault(key) == expected.GetValueOrDefault(key));
-        }
-        else
-        {
-            var expected = batch!.Entries.GroupBy(item => item.Key).ToDictionary(group => group.Key, group => group.Aggregate(0UL, (sum, item) => sum + item.Quantity));
-            matches = before.Keys.Union(after.Keys).Union(expected.Keys).All(key =>
-                before.GetValueOrDefault(key) >= after.GetValueOrDefault(key) &&
-                before.GetValueOrDefault(key) - after.GetValueOrDefault(key) == expected.GetValueOrDefault(key));
-        }
+        var expected = IsReceiver
+            ? incoming.GroupBy(item => item.Key).ToDictionary(group => group.Key, group => group.Aggregate(0UL, (sum, item) => sum + item.Quantity))
+            : batch!.Entries.GroupBy(item => item.Key).ToDictionary(group => group.Key, group => group.Aggregate(0UL, (sum, item) => sum + item.Quantity));
+        var matches = TradeSettlementEvidence.InventoryMatches(IsReceiver, before, after, expected);
         if (!pacing.ObserveSettlement(Environment.TickCount64, matches))
         {
             if (matches || Environment.TickCount64 - enteredAt < 5000) return;
             throw new InvalidOperationException("Trade completion could not be reconciled with inventory. The paired workflow will tally both characters before continuing.");
         }
-        if (!finalConfirmationSent) throw new InvalidOperationException("Trade completion was not initiated by this run.");
+        if (!TradeSettlementEvidence.CanVerify(IsReceiver, incomingOfferAccepted, finalConfirmationSent))
+            throw new InvalidOperationException("Trade completion was not initiated by this run.");
         // There is no stable public trade-success event here. Completion evidence is:
-        // exact validated offers, our final confirmation, closed trade UI, and exact full
+        // exact validated offers, our acceptance/confirmation, closed trade UI, and exact full
         // inventory deltas. Any cancelled/ambiguous run is stopped, never blindly retried.
         if (!IsReceiver && !progress!.TryCommit(batch!, TradeOutcome.Completed, before, after, out var error))
             throw new InvalidOperationException(error);
@@ -364,6 +371,7 @@ public sealed class TradeRunner : IDisposable
         Trace($"settlement verified; receiver={IsReceiver}; verifiedQuantity={VerifiedQuantity}; exactInventoryDeltas=True");
         addonId = 0;
         finalConfirmationSent = false;
+        incomingOfferAccepted = false;
         if (singleBatch)
         {
             if (IsReceiver) receivedBatches++;
