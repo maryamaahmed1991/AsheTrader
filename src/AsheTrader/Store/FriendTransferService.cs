@@ -21,6 +21,8 @@ internal sealed class FriendSettings
     public StoreStockItem[] PendingItems {get;set;}=[];
     public long PendingRevision {get;set;}
     public DateTimeOffset? PublishedAt {get;set;}
+    public bool AutoRefreshStock {get;set;} = true;
+    public int StockRefreshMinutes {get;set;} = 5;
 }
 internal sealed record FriendRequestDraft(Guid Id,string Source,Guid Peer,FriendRecipient Recipient,StoreStockItem[] Items,long PriceRevision=0);
 
@@ -37,6 +39,9 @@ internal sealed class FriendTransferService : IDisposable
     private bool pendingDeliveryOperation;
     private int serviceFailures;
     private long nextPoll;
+    private long nextStockRefresh = Environment.TickCount64 + 300_000;
+    private bool automaticPublication;
+    private StoreAccess? publishingAccess;
     private StoreAccess? browsing;
     private StoreCacheReader? cache;
     private SavedTransferJob? publishing;
@@ -63,6 +68,9 @@ internal sealed class FriendTransferService : IDisposable
     public bool HasPublishedSupply=>settings.Template!=null;
     public bool SupplyHasChanges=>!Supply.MatchesPublished(settings.Template);
     public DateTimeOffset? PublishedAt=>settings.PublishedAt;
+    public bool AutoRefreshStock=>settings.AutoRefreshStock;
+    public int StockRefreshMinutes=>Math.Clamp(settings.StockRefreshMinutes,5,10);
+    public string StockRefreshStatus {get;private set;}="";
     public FriendSupplyProfile Supply => settings.Supply ??= FriendSupplyProfile.FromLegacy(settings.Template);
     public bool NeedsReconnect=>(settings.Active!=null||settings.Draft!=null)&&!armed;
     public bool HasPendingRequest=>settings.Draft!=null;
@@ -73,6 +81,7 @@ internal sealed class FriendTransferService : IDisposable
         try {settings=JsonConvert.DeserializeObject<FriendSettings>(file.Load()??"null")??new();}
         catch {healthy=false;Error="Friend delivery settings could not be read; the file was preserved.";}
         settings.Recovery ??= new();
+        ScheduleStockRefresh();
         armed=healthy&&settings.Recovery.CanRun&&(settings.Active!=null||settings.Draft!=null);
         if(settings.Active!=null||settings.Draft!=null)Status=armed?"Restoring the saved request; waiting for both PCs before automatic reconciliation.":"Saved request remains paused. Continue it when ready.";
         if(armed&&settings.Supplying&&settings.Active is {State:"active"} saved&&!settings.Recovery.CanRestoreClaim(saved.Id,plugin.Workflow.Run?.FriendRequestId))
@@ -132,6 +141,41 @@ internal sealed class FriendTransferService : IDisposable
         Save();
         Status="Supply selection saved locally. Publish it when ready to update requestable stock.";
     }
+    public void SetStockRefresh(bool enabled,int minutes)
+    {
+        settings.AutoRefreshStock=enabled;settings.StockRefreshMinutes=Math.Clamp(minutes,5,10);
+        Save();ScheduleStockRefresh();StockRefreshStatus="";
+    }
+    private void ScheduleStockRefresh()=>nextStockRefresh=Environment.TickCount64+StockRefreshMinutes*60_000L;
+    private void RefreshPublishedStock()
+    {
+        // Refresh the confirmed selection only; never silently publish an edited draft.
+        ScheduleStockRefresh();
+        if(settings.Template==null||settings.PendingTemplate!=null||plugin.Store.Publisher is not {} publisher)return;
+        automaticPublication=true;
+        var template=settings.Template;
+        Start(async()=>
+        {
+            var orders=await api.Orders(publisher,lifetime.Token);
+            if(orders.Any(o=>o.State is "queued" or "active"))return ()=>
+            {
+                automaticPublication=false;nextStockRefresh=Environment.TickCount64+60_000;
+                StockRefreshStatus="Waiting for outstanding requests before refreshing stock.";
+            };
+            var offer=await api.Offer(publisher,lifetime.Token);
+            return ()=>
+            {
+                if(!settings.AutoRefreshStock||plugin.Store.Publisher!=publisher||offer is not {Enabled:1}||offer.PeerId!=plugin.Config.Workflow.PeerId)
+                {automaticPublication=false;return;}
+                var local=plugin.Config.Characters.Select(c=>c.ContentId).ToHashSet();
+                if(template.ItemDefinitions.Any(d=>d.Sources.Count==0||d.Sources.Any(id=>!local.Contains(id))))
+                    throw new InvalidOperationException("A published provider is missing from this PC. Review and publish the provider selection.");
+                publishing=JsonConvert.DeserializeObject<SavedTransferJob>(JsonConvert.SerializeObject(template))!;
+                publishingAccess=publisher;publishRevision=offer.Revision;publishIndex=0;publishItems.Clear();BeginCache();
+                StockRefreshStatus="Refreshing published stock from Allagan Tools…";
+            };
+        });
+    }
     public void CaptureSupplyMeeting()
     {
         if(Busy||settings.Active!=null)throw new InvalidOperationException("Finish the active request before changing its meeting point.");
@@ -153,6 +197,7 @@ internal sealed class FriendTransferService : IDisposable
         var local=plugin.Config.Characters.Select(c=>c.ContentId).ToHashSet();
         foreach(var d in copy.ItemDefinitions){d.Sources=d.Sources.Where(local.Contains).Distinct().ToList();if(d.Sources.Count==0)throw new InvalidOperationException("Every profile item must have a provider on this PC.");}
         if(copy.ItemDefinitions.Count()>50||copy.Meeting.AetheryteId==0||copy.Meeting.TerritoryId==0)throw new InvalidOperationException("Choose a meeting point and at most 50 items.");
+        automaticPublication=false;publishingAccess=publisher;
         settings.Enabled=false;Save();
         Start(async()=>{var existing=await api.Offer(publisher,lifetime.Token);return ()=>{publishing=copy;publishRevision=existing?.Revision??0;publishIndex=0;publishItems.Clear();BeginCache();};});
     }
@@ -209,6 +254,11 @@ internal sealed class FriendTransferService : IDisposable
         try { UpdateCore(); }
         catch(Exception ex)
         {
+            if(automaticPublication)
+            {
+                automaticPublication=false;publishing=null;cache=null;ScheduleStockRefresh();
+                StockRefreshStatus="Stock refresh deferred: "+ex.Message;return;
+            }
             if(settings.Active!=null||settings.Draft!=null) HoldRecovery(ex.Message);
             else Error=ex.Message;
         }
@@ -228,6 +278,12 @@ internal sealed class FriendTransferService : IDisposable
             try {task.GetAwaiter().GetResult()();serviceFailures=0;}
             catch(Exception ex)
             {
+                if(automaticPublication)
+                {
+                    automaticPublication=false;publishing=null;cache=null;ScheduleStockRefresh();
+                    StockRefreshStatus="Stock refresh deferred; previous published stock retained. "+ex.Message;
+                    return;
+                }
                 var retry=FriendRecoveryState.IsTransientServiceFailure(ex);
                 Error=ex is InvalidOperationException or IOException?ex.Message:"Friend request service unavailable.";
                 nextPoll=Environment.TickCount64+FriendRecoveryState.RetryDelay(++serviceFailures);publishing=null;cache=null;
@@ -237,20 +293,44 @@ internal sealed class FriendTransferService : IDisposable
         }
         if(cache is {} reader)
         {
+            if(automaticPublication&&!plugin.Workflow.CanStartFriendDelivery)
+            {
+                cache=null;publishing=null;automaticPublication=false;nextStockRefresh=Environment.TickCount64+60_000;
+                StockRefreshStatus="Waiting for the current job before refreshing stock.";return;
+            }
             reader.Step();Status=reader.Progress;
             if(reader.Complete)
             {
                 cache=null;
-                if(reader.Warnings.Count>0){publishing=null;Error="Could not publish: "+string.Join(" ",reader.Warnings.Take(3));return;}
+                if(reader.Warnings.Count>0)
+                {
+                    publishing=null;
+                    var warning="Could not refresh stock: "+string.Join(" ",reader.Warnings.Take(3));
+                    if(automaticPublication){automaticPublication=false;StockRefreshStatus=warning;ScheduleStockRefresh();}else Error=warning;
+                    return;
+                }
                 var d=publishing!.ItemDefinitions.ElementAt(publishIndex);
                 var stock=reader.Results.SelectMany(r=>r.Items).Where(i=>i.HighQuality==d.HighQuality).ToArray();
                 var total=stock.Aggregate(0UL,(sum,i)=>checked(sum+i.Quantity));
                 if(total>0)publishItems.Add(new(d.ItemId,stock[0].Name,d.HighQuality,Math.Min(total,1_000_000_000UL)));
                 if(++publishIndex<publishing.ItemDefinitions.Count()){BeginCache();return;}
-                var snapshot=publishing;publishing=null;var items=publishItems.ToArray();var access=plugin.Store.Publisher!;
+                var snapshot=publishing;publishing=null;var items=publishItems.ToArray();var access=publishingAccess!;
+                if(automaticPublication)
+                {
+                    if(!settings.AutoRefreshStock||plugin.Store.Publisher!=access)
+                    {automaticPublication=false;return;}
+                    // The server checks revision and reservations atomically, including requests made during this cache read.
+                    // No profile change: keep delivery permission and recovery journals untouched.
+                    Start(async()=>{await api.Publish(access,publishRevision,plugin.Config.Workflow.PeerId,snapshot.Definition.Name,items,lifetime.Token);return ()=>
+                    {
+                        settings.PublishedAt=DateTimeOffset.UtcNow;Save();automaticPublication=false;ScheduleStockRefresh();
+                        StockRefreshStatus=$"Stock refreshed automatically at {settings.PublishedAt.Value.ToLocalTime():t}.";
+                    };});
+                    return;
+                }
                 // Persist the profile before publication; do not accept requests until its publication is acknowledged.
                 settings.PendingTemplate=snapshot;settings.PendingItems=items;settings.PendingRevision=publishRevision;settings.Enabled=false;Save();
-                Start(async()=>{await api.Publish(access,publishRevision,plugin.Config.Workflow.PeerId,snapshot.Definition.Name,items,lifetime.Token);return ()=>{settings.Template=snapshot;settings.PublishedAt=DateTimeOffset.UtcNow;settings.PendingTemplate=null;settings.PendingItems=[];Save();Status="Requestable stock published. Enable automatic deliveries on this PC when ready.";Refresh();};});
+                Start(async()=>{await api.Publish(access,publishRevision,plugin.Config.Workflow.PeerId,snapshot.Definition.Name,items,lifetime.Token);return ()=>{settings.Template=snapshot;settings.PublishedAt=DateTimeOffset.UtcNow;settings.PendingTemplate=null;settings.PendingItems=[];Save();ScheduleStockRefresh();Status="Requestable stock published. Enable automatic deliveries on this PC when ready.";Refresh();};});
             }
         }
         if(pending!=null||publishing!=null||!healthy)return;
@@ -274,7 +354,7 @@ internal sealed class FriendTransferService : IDisposable
                     receipt.Movements=[];receipt.Notes=receipt.Notes.TakeLast(10).ToList();
                     if(Environment.TickCount64<nextPoll)return;
                     nextPoll=Environment.TickCount64+5000;
-                    Start(async()=>{await api.Finish(access,active.Id,JsonConvert.SerializeObject(receipt),lifetime.Token);return ()=>{plugin.Workflow.ReleaseFriendDelivery();settings.Active=null;Save();Status="Friend delivery recorded in Past Trades. Refresh the profile to offer remaining stock.";};},true);
+                    Start(async()=>{await api.Finish(access,active.Id,JsonConvert.SerializeObject(receipt),lifetime.Token);return ()=>{plugin.Workflow.ReleaseFriendDelivery();settings.Active=null;Save();Status="Friend delivery recorded in Past Trades.";nextStockRefresh=Environment.TickCount64+60_000;};},true);
                 }
                 return;
             }
@@ -336,6 +416,9 @@ internal sealed class FriendTransferService : IDisposable
                 };
             },true);
         }
+        if(!Busy&&settings.AutoRefreshStock&&settings.Template!=null&&settings.PendingTemplate==null&&
+           plugin.Store.Publisher!=null&&plugin.Workflow.CanStartFriendDelivery&&Environment.TickCount64>=nextStockRefresh)
+            RefreshPublishedStock();
     }
     public void Dispose(){lifetime.Cancel();api.Dispose();lifetime.Dispose();}
 }

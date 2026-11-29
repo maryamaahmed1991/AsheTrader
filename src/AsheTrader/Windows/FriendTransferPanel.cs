@@ -21,7 +21,7 @@ internal sealed partial class StorePanel
         var profile = service.Supply;
         var changed = false;
         TraderStyle.Badge(!service.HasPublishedSupply ? "NOT PUBLISHED" : service.SupplyHasChanges ? "UNPUBLISHED CHANGES" : "PUBLISHED", service.SupplyHasChanges ? TraderStyle.Gold : TraderStyle.Accent);
-        ImGui.SameLine(); StoreHelp("SupplyStates", "Draft, published, and accepting requests", "Your selections are saved locally as a draft. Publishing reads Allagan Tools and replaces the offered items and counts. Existing published selections remain available until you publish again. Allow deliveries controls whether this PC starts permitted requests while idle; it does not remove stock or grant friends access. Manage those permissions in People & PCs. Refresh published stock after deliveries or other inventory changes.");
+        ImGui.SameLine(); StoreHelp("SupplyStates", "Draft, published, and accepting requests", "Your selections are saved locally as a draft. Publishing reads Allagan Tools and replaces the offered items and counts. Automatic refresh updates only your last published selection; draft changes still need publishing. Allow deliveries controls whether this PC starts permitted requests while idle; it does not remove stock or grant friends access. Manage those permissions in People & PCs.");
         if (service.HasPublishedSupply) { ImGui.SameLine(); ImGui.TextDisabled(service.ProfileName); TraderStyle.Tooltip(service.PublishedAt is { } at ? $"Published {at.ToLocalTime():g}" : "Published stock"); }
         if (service.Busy) ImGui.TextWrapped(service.Status);
         ImGui.BeginDisabled(service.Busy || service.Active != null || plugin.Store.Publisher == null);
@@ -172,6 +172,20 @@ internal sealed partial class StorePanel
         if (service.HasPublishedSupply)
         {
             ImGui.Separator();
+            var autoRefresh = service.AutoRefreshStock;
+            if (ImGui.Checkbox("Automatically refresh requestable stock", ref autoRefresh))
+            { var value = autoRefresh; plugin.QueueAction(() => service.SetStockRefresh(value, service.StockRefreshMinutes)); }
+            ImGui.SameLine();
+            ImGui.SetNextItemWidth(110);
+            if (ImGui.BeginCombo("##stockRefreshInterval", $"{service.StockRefreshMinutes} minutes"))
+            {
+                for (var minutes = 5; minutes <= 10; minutes += 5)
+                    if (ImGui.Selectable($"{minutes} minutes", minutes == service.StockRefreshMinutes))
+                    { var value = minutes; plugin.QueueAction(() => service.SetStockRefresh(service.AutoRefreshStock, value)); }
+                ImGui.EndCombo();
+            }
+            StoreHelp("AutoSupplyRefresh", "Automatic stock refresh", "Reads Allagan Tools while the plugin is running, without logging into characters. Refreshes the last published providers and items, independently on each PC. Waits for outstanding requests and other jobs. Missing cache or connection errors retain the previous stock and retry later. Your friend's Shop may need Refresh stock to display the latest snapshot.");
+            if (service.StockRefreshStatus.Length > 0) ImGui.TextWrapped(service.StockRefreshStatus);
             var enabled = service.Enabled;
             if (ImGui.Checkbox("Allow deliveries while this PC is idle", ref enabled)) { var value = enabled; plugin.QueueAction(() => service.SetEnabled(value)); }
             ImGui.TextDisabled(enabled ? "Permitted requests will start when this PC is ready." : "Automatic deliveries are off. Published stock is still visible.");

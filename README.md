@@ -317,6 +317,8 @@ Source is hosted in [maryamaahmed1991/AsheTrader](https://github.com/maryamaahme
 See [the product specification](docs/transfer-jobs.md) and [third-party notices](THIRD-PARTY-NOTICES.md).
 ## Pricing, invoices and mannequin payment listings
 
+Requestable stock refreshes automatically every five minutes while the plugin is running. In **Stores → My stock**, below the supply setup, choose five or ten minutes or turn automatic refresh off. It reads Allagan Tools for the last published providers/items; draft selections are never published automatically. It waits for outstanding requests and other jobs, retains previous stock on cache/network failures, and leaves delivery permission and AR Multi unchanged. Completed deliveries schedule another refresh after one minute. Each supplying PC refreshes independently; friends can use **Refresh stock** in Shop to fetch the newest hosted snapshot. This is separate from the optional view-only catalogue's publishing interval.
+
 Set per-unit gil prices in **Stores → My stock → Items**, next to each selected item, then choose **Save prices**. Normal and HQ prices are separate. An unset price is not free; explicitly set 0 for a free item. Prices belong to the hosted store and are edited with its owner credential. Publisher PCs can read the shared price book.
 
 Friends see unit prices and the quoted total before submitting a new request. The server stores that request's prices. A later price edit does not change an existing request. Update requester clients before setting prices; old clients cannot accept a new priced quote.

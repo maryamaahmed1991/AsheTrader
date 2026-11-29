@@ -169,6 +169,26 @@ test('unknown items, HQ substitution, invalid counts, duplicate lines and recipi
  assert.equal((await f.call('/v1/transfers/orders',f.r.token,'POST',{...f.request,recipient:{...f.request.recipient,contentId:18014498570037335}})).status,400);
  const good=await f.call('/v1/transfers/orders',f.r.token,'POST',f.request);assert.equal(good.body.recipient.contentId,'18014498570037335');
 });
+
+test('background refresh cannot restore stock reserved after its preflight, and retries after cancellation',async()=>{
+ const f=await transferFixture();
+ const before=(await f.call('/v1/transfers/offer',f.p.token)).body;
+ assert.deepEqual((await f.call('/v1/transfers/orders',f.p.token)).body,[]);
+ const request={...f.request,items:[{...f.items[0],quantity:60}]};
+ assert.equal((await f.call('/v1/transfers/orders',f.r.token,'POST',request)).status,201);
+ const refresh={...f.offer,revision:before.revision,items:[{...f.items[0],quantity:200}]};
+ assert.equal((await f.call('/v1/transfers/offer',f.p.token,'PUT',refresh)).status,409);
+ assert.equal((await f.call('/v1/transfers/offers',f.r.token)).body[0].items[0].quantity,40);
+ await f.call(`/v1/transfers/orders/${request.id}/cancel`,f.r.token,'POST',{});
+ assert.equal((await f.call('/v1/transfers/offer',f.p.token,'PUT',refresh)).status,200);
+ assert.equal((await f.call('/v1/transfers/offers',f.r.token)).body[0].items[0].quantity,200);
+ // A stale snapshot must not overwrite the successful refresh either.
+ assert.equal((await f.call('/v1/transfers/offer',f.p.token,'PUT',refresh)).status,409);
+ const active={...request,id:crypto.randomUUID()};
+ await f.call('/v1/transfers/orders',f.r.token,'POST',active);
+ await f.call(`/v1/transfers/orders/${active.id}/claim`,f.p.token,'POST',{});
+ assert.equal((await f.call('/v1/transfers/offer',f.p.token,'PUT',{...refresh,revision:before.revision+1})).status,409);
+});
 test('queued cancellation releases reservation; active cancellation requires supplier reconciliation',async()=>{
  const f=await transferFixture();await f.call('/v1/transfers/orders',f.r.token,'POST',f.request);
  const path=`/v1/transfers/orders/${f.request.id}`;
