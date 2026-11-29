@@ -75,6 +75,26 @@ internal sealed class AutoRetainerClient(
             : $"AutoRetainer is available, but its {string.Join(" and ", unavailable)} IPC is unavailable.");
     }
 
+    public string[] GetOwnedRetainerNames(ulong characterId)
+    {
+        if (!CanCall(out var error)) throw new InvalidOperationException(error);
+        var data = pluginInterface.GetIpcSubscriber<ulong, RetainerRosterWireData?>("AutoRetainer.GetOfflineCharacterData").InvokeFunc(characterId);
+        if (data?.CID != characterId || data.RetainerData is not { Count: > 0 and <= 10 } retainers
+            || retainers.Any(r => r.RetainerID == 0 || string.IsNullOrWhiteSpace(r.Name)))
+            throw new InvalidOperationException("AutoRetainer has no complete retainer roster for this character. Visit a summoning bell once, then try registration again.");
+        return retainers.Select(r => r.Name!).Distinct(StringComparer.Ordinal).ToArray();
+    }
+    private sealed class RetainerRosterWireData
+    {
+        public ulong CID { get; set; }
+        public List<RetainerNameWireData>? RetainerData { get; set; }
+    }
+    private sealed class RetainerNameWireData
+    {
+        public ulong RetainerID { get; set; }
+        public string? Name { get; set; }
+    }
+
     public bool TryGetCharacters(out IReadOnlyList<AutoRetainerCharacterSnapshot> characters, out string error)
     {
         characters = Array.Empty<AutoRetainerCharacterSnapshot>();

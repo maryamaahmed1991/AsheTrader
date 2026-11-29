@@ -20,25 +20,33 @@ internal static unsafe class NativeMannequin
     private static string Normalize(string value) => value.Trim().TrimEnd('.').ToLowerInvariant();
     public static bool IsMannequin(IGameObject target) => Plugin.DataManager.GetExcelSheet<ENpcBase>()
         .GetRowOrDefault(target.BaseId)?.ENpcData[0].RowId == 721407;
-    public static ListingProfile Capture(Plugin plugin, string label, string retainer, uint itemId, bool hq)
+    public static bool SupportedPaymentItem(Item item)
+    {
+        if (item.IsUntradable || item.EquipSlotCategory.RowId == 0) return false;
+        var slot = item.EquipSlotCategory.Value;
+        return slot.Head > 0 || slot.Body > 0 || slot.Gloves > 0 || slot.Legs > 0 || slot.Feet > 0
+            || slot.Ears > 0 || slot.Neck > 0 || slot.Wrists > 0 || slot.FingerL > 0 || slot.FingerR > 0;
+    }
+    public static ListingProfile CaptureTarget(Plugin plugin, string label, uint itemId, bool hq)
     {
         if (!Plugin.Framework.IsInFrameworkUpdateThread) throw new InvalidOperationException("Capture must run on the game thread.");
+        if (string.IsNullOrWhiteSpace(label) || label.Length > 80) throw new InvalidOperationException("Enter a profile name of up to 80 characters.");
         var target = Plugin.TargetManager.Target;
-        if (target == null || !IsMannequin(target)) throw new InvalidOperationException("Target your existing mannequin and open Select gear to sell first.");
+        if (target == null || !IsMannequin(target)) throw new InvalidOperationException("Select an existing mannequin in the game first.");
+        if (Plugin.ObjectTable.LocalPlayer is not { } player || !target.IsTargetable || Vector3.Distance(player.Position, target.Position) > 3)
+            throw new InvalidOperationException("Stand beside the selected mannequin, then register it.");
         var house = HousingManager.Instance();
         if (house == null || !house->IsInside() || house->IsInWorkshop() || !NativeHousingLocation.TryRead(out var address, out _, out _)) throw new InvalidOperationException("Register the mannequin inside its FC estate hall.");
         var character = plugin.Config.Characters.FirstOrDefault(c => c.ContentId == Plugin.PlayerState.ContentId)
             ?? throw new InvalidOperationException("Import this character from AutoRetainer first.");
         var item = Plugin.DataManager.GetExcelSheet<Item>().GetRowOrDefault(itemId);
-        if (item == null || item.Value.IsUntradable || item.Value.EquipSlotCategory.RowId == 0 || hq && !item.Value.CanBeHq) throw new InvalidOperationException("Choose tradable equipment as the payment item.");
-        if (string.IsNullOrWhiteSpace(retainer) || retainer.Length > 40) throw new InvalidOperationException("Enter the name of the retainer already assigned to this mannequin.");
-        if (!HasRetainer(retainer)) throw new InvalidOperationException("The mannequin settings must show the assigned retainer's name. Open Select gear to sell, then record again.");
+        if (item == null || !SupportedPaymentItem(item.Value) || hq && !item.Value.CanBeHq) throw new InvalidOperationException("Choose tradable armor or an accessory as the payment item.");
         var p = target.Position;
         return new(Guid.NewGuid(), plugin.Config.Workflow.PeerId, label, character.ContentId.ToString(), character.Name,
-            character.World, $"ls-house:{address.World}:{address.City}:{address.Ward}:{address.Plot}", retainer.Trim(), itemId, hq,
+            character.World, $"ls-house:{address.World}:{address.City}:{address.Ward}:{address.Plot}", "", itemId, hq,
             [p.X, p.Y, p.Z], target.BaseId, Plugin.ClientState.TerritoryType);
     }
-    public static IGameObject? Find(ListingProfile profile) => Plugin.ObjectTable.Where(o => o.BaseId == profile.DataId && o.IsTargetable
+    public static IGameObject? Find(ListingProfile profile, bool requireTargetable = true) => Plugin.ObjectTable.Where(o => o.BaseId == profile.DataId && (!requireTargetable || o.IsTargetable)
         && Vector3.Distance(o.Position, new(profile.Position[0], profile.Position[1], profile.Position[2])) < 0.6f && IsMannequin(o)).SingleOrDefault();
     public static void VerifyLocation(ListingProfile p)
     {
@@ -47,6 +55,9 @@ internal static unsafe class NativeMannequin
             throw new InvalidOperationException("The listing character or house no longer matches the registered mannequin.");
     }
     public static bool HasRetainer(string name) => Values(NativeRetainers.Ready("MerchantSetting")).Any(x => string.Equals(x.Trim(), name.Trim(), StringComparison.Ordinal));
+    public static bool SettingsOpen => NativeRetainers.Ready("MerchantSetting") != null;
+    public static bool RegistrationMenuBlocked => new[] { "SelectString", "SelectIconString", "SelectYesno", "Talk", "MerchantSetting", "MerchantEquipSelect", "RetainerSell", "RetainerList", "Trade" }.Any(n => NativeRetainers.Ready(n) != null);
+    public static string? ReadAssignedRetainer(IEnumerable<string> names) => MannequinRegistration.AssignedRetainer(Values(NativeRetainers.Ready("MerchantSetting")), names);
     public static string ItemName(uint id) => Plugin.DataManager.GetExcelSheet<Item>().GetRow(id).Name.ToString();
     public static uint BagCount(ListingProfile p) => NativeRetainers.ReadBags(p.ItemId, p.HighQuality).Quantity;
     public static bool HasPaymentGear(ListingProfile p) => NativeRetainers.ReadBags(p.ItemId, p.HighQuality).Slots.Any(s => s.ItemId == p.ItemId && s.HighQuality == p.HighQuality && s.Movable && s.Quantity > 0);

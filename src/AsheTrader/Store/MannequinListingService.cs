@@ -20,7 +20,7 @@ internal sealed class ListingJournal
     public string Detail { get; set; } = "";
 }
 
-internal sealed class MannequinListingService : IDisposable
+internal sealed partial class MannequinListingService : IDisposable
 {
     private readonly Plugin plugin;
     private readonly StoreApi api = new();
@@ -38,7 +38,7 @@ internal sealed class MannequinListingService : IDisposable
     private Stage stage;
     public string Status { get; private set; } = "No mannequin listing running.";
     public string Diagnostics { get; private set; } = "";
-    public bool Busy => stage != Stage.Idle;
+    public bool Busy => stage != Stage.Idle || registration != null;
     public bool ExpectsLogout => stage == Stage.Login;
     public bool Paused => journal.Paused;
     public bool EnableAutoRetainerAfter { get => journal.EnableAutoRetainerAfter; set { journal.EnableAutoRetainerAfter = value; Save(); } }
@@ -63,28 +63,32 @@ internal sealed class MannequinListingService : IDisposable
     {
         try
         {
+            if (registration != null) CancelRegistration();
             journal.Paused = true;
             if (Busy) Finish("attention", journal.SubmissionIssued ? "Stopped after listing submission. Inspect the mannequin; submission will not be repeated." : "Listing stopped before submission.");
             Save();
         }
         catch { PersistenceFailure(); }
     }
-    public void Capture(string label, string retainer, uint item, bool hq)
+    public void CaptureDiagnostics()
     {
-        if (pending != null || Busy || plugin.Store.Publisher is not { } access) return;
-        try
-        {
-            var profile = NativeMannequin.Capture(plugin, label, retainer, item, hq);
-            pending = Work(async () => { await api.Send<JsonElement>(access, HttpMethod.Put, "v1/billing/profiles", profile, lifetime.Token); return () => { Status = "Mannequin profile saved for this character and PC."; plugin.Billing.Refresh(); }; });
-        }
-        catch (Exception ex) { Status = ex.Message; CaptureDiagnostics(); }
+        Diagnostics = $"Mannequin service: {Status}\n";
+        if (registration is { } r) Diagnostics += $"Registration: {r.Stage}; seller={r.Profile.CharacterName}@{r.Profile.World}; character={r.Profile.CharacterId}; target={r.Target}; retainer={r.Verified.RetainerName}\n";
+        Diagnostics += NativeMannequin.Diagnostics();
     }
-    public void CaptureDiagnostics() { Diagnostics = NativeMannequin.Diagnostics(); }
     public void Update()
     {
         if (!healthy) return;
         try { Tick(); }
-        catch (Exception ex) { try { Finish("attention", ex.Message); } catch { PersistenceFailure(); } }
+        catch (Exception ex)
+        {
+            if (registration != null)
+            {
+                try { CaptureDiagnostics(); } catch { }
+                CancelRegistration(); Status = "Registration stopped: " + ex.Message; plugin.Record(Status); return;
+            }
+            try { Finish("attention", ex.Message); } catch { PersistenceFailure(); }
+        }
     }
     private void Tick()
     {
@@ -94,11 +98,13 @@ internal sealed class MannequinListingService : IDisposable
             try { task.GetAwaiter().GetResult()(); }
             catch (Exception ex)
             {
+                if (registration != null) CancelRegistration();
                 Status = ex.Message; nextPoll = Environment.TickCount64 + 15000;
                 if (stage == Stage.Claim) { journal.Result = "attention"; journal.Detail = "Listing claim could not be confirmed. No game action was taken."; stage = Stage.Idle; Save(); }
             }
         }
         if (pending != null) return;
+        if (registration != null) { UpdateRegistration(); return; }
         var now = Environment.TickCount64;
         if (stage == Stage.Idle)
         {
