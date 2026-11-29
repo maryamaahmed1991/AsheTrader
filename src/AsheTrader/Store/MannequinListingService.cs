@@ -173,7 +173,7 @@ internal sealed partial class MannequinListingService : IDisposable
             StopNavigation(); target = mannequin.GameObjectId; NativeMannequin.Interact(mannequin); Set(Stage.Menu, "Opening mannequin sale settings…"); return;
         }
         if (stage != Stage.Closing && Plugin.TargetManager.Target?.GameObjectId != target) throw new InvalidOperationException("The mannequin target changed during listing.");
-        if (stage is Stage.Menu or Stage.Closing && NativeMannequin.HandleOpeningDialogue(mannequin, target, plugin.Record))
+        if (stage is Stage.Menu or Stage.Closing && NativeMannequin.HandleOpeningDialogue(mannequin, target, [p.RetainerName], plugin.Record))
         {
             actionAfter = now + 750;
             Status = "Continuing the mannequin dialogue…";

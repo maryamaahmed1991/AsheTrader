@@ -62,7 +62,10 @@ internal sealed partial class MannequinListingService
         var selected = Plugin.TargetManager.Target?.GameObjectId;
         if (mannequin?.GameObjectId != r.Target || (selected != r.Target && (r.Stage != RegistrationStage.Close || selected != null)))
             throw new InvalidOperationException("The selected mannequin changed.");
-        if (r.Stage is RegistrationStage.Read or RegistrationStage.Close && NativeMannequin.HandleOpeningDialogue(mannequin!, r.Target, plugin.Record))
+        // Before reading sale settings, any of this seller's retainers may give the greeting.
+        // The actual assignment must still be verified from MerchantSetting below.
+        if (r.Stage is RegistrationStage.Read or RegistrationStage.Close && NativeMannequin.HandleOpeningDialogue(mannequin!, r.Target,
+            r.Stage == RegistrationStage.Read ? r.Retainers : [r.Verified.RetainerName], plugin.Record))
         {
             r.After = now + 750;
             Status = "Continuing the mannequin dialogue…";

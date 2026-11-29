@@ -68,7 +68,7 @@ internal static unsafe class NativeMannequin
     }
     // Call only after we initiated interaction, with the character/estate/target already verified.
     // True means dialogue is present (or a cutscene is still running); callers must not act on menus yet.
-    public static bool HandleOpeningDialogue(IGameObject mannequin, ulong expectedTarget, Action<string> trace)
+    public static bool HandleOpeningDialogue(IGameObject mannequin, ulong expectedTarget, IReadOnlyList<string> allowedRetainers, Action<string> trace)
     {
         if (NativeRetainers.HasActiveCutscene) return true;
         var talk = (AddonTalk*)NativeRetainers.Ready("Talk");
@@ -78,7 +78,7 @@ internal static unsafe class NativeMannequin
         var expected = mannequin.GameObjectId == expectedTarget && Plugin.TargetManager.Target?.GameObjectId == expectedTarget;
         var blocked = NativeRetainers.HasNumeric || NativeRetainers.HasUnrelatedModal
             || NativeRetainers.Ready("MerchantEquipSelect") != null || NativeRetainers.Ready("RetainerSell") != null;
-        if (!MannequinDialogue.CanAdvance(expected, NativeRetainers.HasActiveCutscene, blocked, mannequin.Name.TextValue, speaker))
+        if (!MannequinDialogue.CanAdvance(expected, NativeRetainers.HasActiveCutscene, blocked, mannequin.Name.TextValue, speaker, allowedRetainers))
             throw new InvalidOperationException("An unrelated dialogue or confirmation appeared during mannequin interaction. Use Copy mannequin diagnostics.");
         var ui = AtkStage.Instance();
         if (ui == null) return true;
