@@ -117,8 +117,8 @@ internal sealed class FriendTransferService : IDisposable
         if(Busy||plugin.Store.Owner is not {} owner)return;
         Start(async()=>{var grants=await api.Grants(owner,lifetime.Token);return ()=>Grants=grants;});
     }
-    public void SetGrant(string reader,string source,bool enabled)
-    {var owner=plugin.Store.Owner??throw new InvalidOperationException("Owner access is required.");Start(async()=>{await api.Grant(owner,reader,source,enabled,lifetime.Token);return ()=>RefreshGrants();});}
+    public void SetGrant(string reader,string source,bool enabled,FriendAllowedItem[]? items=null)
+    {var owner=plugin.Store.Owner??throw new InvalidOperationException("Owner access is required.");Start(async()=>{await api.Grant(owner,reader,source,enabled,lifetime.Token,items);return ()=>{Status="Friend item access saved.";RefreshGrants();};});}
     public void SetEnabled(bool enabled)
     {
         if(!enabled&&settings.Active!=null) { plugin.Workflow.Pause("Paused by user."); Pause(); return; }

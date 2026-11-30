@@ -1,6 +1,7 @@
 import {devices} from './devices.mjs';
 import {orders} from './orders.mjs';
 import {billing} from './billing.mjs';
+import {hosting,routeStore,accountUsage} from './hosting.mjs';
 // Private catalogue and owner-authorized device rendezvous. No public registration.
 const headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
 const reply = (data, status=200) => new Response(JSON.stringify(data), {status, headers});
@@ -40,24 +41,45 @@ export function validateSnapshot(input) {
 }
 export default {
   async fetch(request, env) {
+    const root=env.DB;
+    let route;
     try {
-      const url=new URL(request.url); const path=url.pathname;
+      const url=new URL(request.url); let path=url.pathname;
       if(path==='/health' && request.method==='GET') return reply({service:'Ashe private catalogue',version:1});
-      const limiter=path.startsWith('/v1/transfers/')?(env.TRANSFER_LIMITER||env.RATE_LIMITER):env.RATE_LIMITER;
+      const limiter=path.includes('/v1/transfers/')?(env.TRANSFER_LIMITER||env.RATE_LIMITER):env.RATE_LIMITER;
       if(limiter && !(await limiter.limit({key:request.headers.get('CF-Connecting-IP') || 'unknown'})).success) return reply({error:'Too many requests. Try again shortly.'},429);
       const authorization=request.headers.get('authorization') || '';
       if(!/^Bearer [a-f0-9]{64}$/.test(authorization)) fail(401,'Access denied.');
-      if(path.startsWith('/v1/device-link')) return await devices(request,env,path,authorization.slice(7),{reply,fail,digest,token,body,label});
+      const helpers={reply,fail,digest,token,body,label};
+      if(path.startsWith('/v1/hosting'))return await hosting(request,env,path,authorization.slice(7),helpers);
+      route=await routeStore(request,env,helpers);env=route.env;path=route.path;
+      if(path.startsWith('/v1/device-link')) {
+        // Device endpoints authenticate their own, separate credential domain.
+        // Count the request before dispatch so invitation abuse is bounded too.
+        if(env.HOSTED_STORE) {
+          const hash=await digest(authorization.slice(7));
+          const valid=await env.DB.prepare("SELECT 1 FROM credentials WHERE hash=? AND role='owner' UNION ALL SELECT 1 FROM device_links WHERE host_hash=? OR guest_hash=? OR (invite_hash=? AND invite_expires>?) LIMIT 1")
+            .bind(hash,hash,hash,hash,new Date().toISOString()).first();
+          if(!valid)fail(401,'Device access denied.');
+        }
+        await accountUsage(root,env,path,request.method,fail);
+        return await devices(request,env,path,authorization.slice(7),helpers);
+      }
       const credential=await env.DB.prepare('SELECT id, role, source_id FROM credentials WHERE hash=?').bind(await digest(authorization.slice(7))).first();
       if(!credential) fail(401,'Access denied.');
+      await accountUsage(root,env,path,request.method,fail);
       if(path.startsWith('/v1/billing/'))return await billing(request,env,path,credential,{reply,fail,body,label,digest});
       if(path.startsWith('/v1/transfers/'))return await orders(request,env,path,credential,{reply,fail,body,label});
       const owner=()=>{if(credential.role!=='owner') fail(403,'Owner access required.');};
       if(path==='/v1/catalogue' && request.method==='GET') {
         const store=await env.DB.prepare('SELECT name FROM store WHERE id=1').first();
-        const {results}=await env.DB.prepare('SELECT snapshot,published_at FROM sources ORDER BY id').all();
+        const {results}=await env.DB.prepare('SELECT id,snapshot,published_at FROM sources ORDER BY id').all();
+        const restricted=credential.role==='reader'&&await env.DB.prepare('SELECT 1 FROM reader_visibility WHERE reader_id=? AND restricted=1').bind(credential.id).first();
+        const grants=restricted?(await env.DB.prepare('SELECT g.source_id,i.items FROM transfer_grants g LEFT JOIN grant_items i ON i.reader_id=g.reader_id AND i.source_id=g.source_id WHERE g.reader_id=?').bind(credential.id).all()).results:[];
+        const allowed=(source,item)=>!restricted||grants.some(g=>g.source_id===source&&(g.items==null||JSON.parse(g.items).some(i=>i.itemId===item.itemId&&i.highQuality===item.highQuality)));
         const totals=new Map();
         for(const source of results) for(const inventory of JSON.parse(source.snapshot).owners) for(const item of inventory.items){
+          if(!allowed(source.id,item))continue;
           const key=`${item.itemId}:${item.highQuality}`; const entry=totals.get(key);
           if(entry){entry.quantity+=item.quantity; if(source.published_at<entry.oldestPublishedAt) entry.oldestPublishedAt=source.published_at;}
           else totals.set(key,{...item,oldestPublishedAt:source.published_at});
@@ -68,7 +90,9 @@ export default {
         owner(); const store=await env.DB.prepare('SELECT name,salt FROM store WHERE id=1').first();
         const keys=await env.DB.prepare("SELECT id,role,label,source_id AS sourceId,created_at AS createdAt FROM credentials WHERE role!='owner' ORDER BY created_at").all();
         const sources=await env.DB.prepare('SELECT id,label,revision,published_at AS publishedAt FROM sources').all();
-        return reply({...store,keys:keys.results,sources:sources.results});
+        const offers=(await env.DB.prepare('SELECT source_id AS sourceId,items FROM transfer_offers').all()).results.map(o=>({...o,items:JSON.parse(o.items)}));
+        return reply({...store,keys:keys.results,sources:sources.results,offers,hostingAdmin:!env.HOSTED_STORE,
+          hosting:env.HOSTED_STORE?{state:env.HOSTED_STORE.state,maxPublishers:env.HOSTED_STORE.max_publishers,maxReaders:env.HOSTED_STORE.max_readers}:null});
       }
       if(path==='/v1/keys' && request.method==='POST') {
         owner(); const input=await body(request); const name=label(input.label);
@@ -76,11 +100,14 @@ export default {
         const secret=token(), hash=await digest(secret), id=crypto.randomUUID(), now=new Date().toISOString();
         // Limit insert in SQL as well as validation, avoiding concurrent quota bypass.
         if(input.role==='reader') {
-          const result=await env.DB.prepare("INSERT INTO credentials SELECT ?,?,'reader',?,NULL,? WHERE (SELECT count(*) FROM credentials WHERE role='reader')<100").bind(id,hash,name,now).run();
-          if(!result.meta.changes) fail(409,'Invitation limit reached. Revoke an old invitation first.');
+          const result=await env.DB.batch([
+            env.DB.prepare("INSERT INTO credentials SELECT ?,?,'reader',?,NULL,? WHERE (SELECT count(*) FROM credentials WHERE role='reader')<?").bind(id,hash,name,now,env.HOSTED_STORE?.max_readers??100),
+            env.DB.prepare('INSERT INTO reader_visibility SELECT ?,1 WHERE EXISTS(SELECT 1 FROM credentials WHERE id=?)').bind(id,id)
+          ]);
+          if(!result[0].meta.changes) fail(409,'Friend limit reached. Remove an old invitation or ask the host to increase your allowance.');
         } else {
           const result=await env.DB.batch([
-            env.DB.prepare('INSERT INTO sources(id,label) SELECT ?,? WHERE (SELECT count(*) FROM sources)<8').bind(id,name),
+            env.DB.prepare('INSERT INTO sources(id,label) SELECT ?,? WHERE (SELECT count(*) FROM sources)<?').bind(id,name,env.HOSTED_STORE?.max_publishers??8),
             env.DB.prepare("INSERT INTO credentials SELECT ?,?,'publisher',?,?,? WHERE EXISTS(SELECT 1 FROM sources WHERE id=?)").bind(id,hash,name,id,now,id)
           ]);
           if(!result[0].meta.changes) fail(409,'Publisher limit reached. Remove an old PC first.');
@@ -117,8 +144,15 @@ export default {
       }
       fail(404,'Not found.');
     } catch(error) {
+      if(['Publisher limit reached','Friend limit reached','Request queue limit reached','Store record limit reached'].some(message=>error.message?.includes(message)))
+        return reply({error:'A hosting allowance was reached. Contact the host before adding more PCs, friends or records.'},409);
       // No request contents, credentials, SQL parameters or exception details in logs/responses.
       return reply({error:error.status ? error.message : 'Catalogue service unavailable. Try again later.'}, error.status || 503);
+    } finally {
+      if(route?.metrics&&route.env.HOSTED_STORE) {
+        try {await root.prepare('UPDATE hosting_usage SET rows_read=rows_read+?,rows_written=rows_written+? WHERE store_id=? AND day=?')
+          .bind(route.metrics.read,route.metrics.written,route.env.HOSTED_STORE.id,new Date().toISOString().slice(0,10)).run();}catch { /* Usage reporting must not change a committed operation's outcome. */ }
+      }
     }
   }
 };

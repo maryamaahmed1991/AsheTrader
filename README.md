@@ -4,6 +4,14 @@ Dalamud API 15 / .NET 10 plugin for two-account item transfers across two PCs an
 
 This is a development build with automated coverage for planning, journals, LAN transport and coordinator behavior. The new fuel queue still needs in-game validation of supplier travel, purchases and repeated deposits. The development agent has not performed live game actions.
 
+## Version 0.9.0.0 — invited stores and per-friend item access
+
+The hosting administrator can issue one-use, expiring invitations for independent stores on the same Cloudflare service and D1 database. Approved owners create their store inside the plugin without database configuration. Hosting administration shows invitations, store states, usage and configurable PC/friend/request allowances. The original store and credentials remain intact.
+
+Stores → People & PCs now lets you choose each friend's items per supplying PC, with search, selection controls, access summaries and a review step. The server filters both catalogue visibility and requests, including from older clients. New friends begin with no visible items; existing access remains unchanged until edited. Selected-item lists exclude future additions unless explicitly allowed. [Setup and hosting guide](docs/hosted-stores.md).
+
+Validated with 1,166 core tests, six native dispatch checks, 47 backend tests, native ImGui fixture renders at small/large sizes and 100%/150% scaling, and an isolated real Cloudflare Worker/D1 test. No live game actions were performed for this update.
+
 ## Version 0.8.0.3 — unattended friend request recovery
 
 Unpaused friend requests reconnect after temporary interruptions or plugin reloads and resume their original transfer journal through live inventory reconciliation. Request submission retries reuse the saved request ID, and service/workflow retries back off from 5 to 60 seconds. Both PCs must run this version and report recovery readiness; AutoRetainer is paused and allowed to settle before recovery. The requesting PC's optional AR completion choice is retained.

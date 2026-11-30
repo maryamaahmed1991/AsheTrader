@@ -3,7 +3,7 @@ using Item = Lumina.Excel.Sheets.Item;
 
 namespace AsheTrader.Store;
 
-internal sealed class StoreService : IDisposable
+internal sealed partial class StoreService : IDisposable
 {
     private readonly Plugin plugin;
     private readonly StoreApi api = new();
@@ -49,12 +49,13 @@ internal sealed class StoreService : IDisposable
         try
         {
             var access=StoreAccess.Parse(code);
+            if(access.Role=="setup") {Error="This is a store creation invitation. Choose Create my store and enter a store name.";return;}
             Start(async()=>
             {
-                if(access.Role=="owner") {var view=await api.Manage(access,lifetime.Token);return ()=>{credentials.Owner=access;Management=view;Save();};}
+                if(access.Role=="owner") {var view=await api.Manage(access,lifetime.Token);return ()=>{credentials.Owner=access with {Name=view.Name};Management=view;Hosting=null;Save();};}
                 if(access.Role=="publisher") {var state=await api.Source(access,lifetime.Token);return ()=>{credentials.Publisher=access;source=state;Preview=null;plugin.Config.Store.AutoPublish=false;plugin.Save();Save();};}
                 var catalogue=await api.Browse(access,lifetime.Token);
-                return ()=>{credentials.Readers=credentials.Readers.Where(x=>x.Url!=access.Url).Append(access).ToList();browsing=access;Catalogue=catalogue;Save();};
+                return ()=>{var named=access with {Name=catalogue.Name};credentials.Readers=credentials.Readers.Where(x=>x.Url!=access.Url).Append(named).ToList();browsing=named;Catalogue=catalogue;Save();};
             },"Connecting to the private store…");
         }
         catch {Error="Invalid store code. Copy the complete code and try again.";}
@@ -70,7 +71,7 @@ internal sealed class StoreService : IDisposable
         Start(async()=>
         {
             var result=await api.CreateKey(access,role,label,lifetime.Token);
-            var created=new StoreAccess(1,access.Url,result.Token,result.Role);
+            var created=new StoreAccess(1,access.Url,result.Token,result.Role,Management?.Name??access.Name);
             // Preserve newly issued code before any optional follow-up network call can fail.
             return ()=>{GeneratedCode=created.Encode();GeneratedRole=role;if(useThisPc){credentials.Publisher=created;source=null;Preview=null;Save();} RefreshManagement();};
         },"Creating private access…");

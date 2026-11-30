@@ -7,6 +7,8 @@ internal sealed partial class StorePanel
 {
     private bool peopleLoaded;
     private bool invitePc;
+    private string newStoreName="";
+    private string peopleSearch="";
     private void RefreshPeople()
     {
         if(plugin.Store.Owner==null)return;
@@ -17,33 +19,48 @@ internal sealed partial class StorePanel
     private void DrawPeople()
     {
         var service=plugin.Store;
-        TraderStyle.Section("People & PCs","Connect a store, invite friends, and choose who may request deliveries.");
+        TraderStyle.Section("People & PCs","Choose who can shop, what they can request, and which PCs supply it.");
         var connected=service.Owner!=null||service.Publisher!=null||service.Readers.Count>0;
         if(!connected||ImGui.CollapsingHeader("Connect another store or PC###StoreConnectCode"))
         {
             if(TraderStyle.BeginCard("ConnectStore"))
             {
-                ImGui.TextUnformatted("Paste an invitation or setup code");ImGui.SameLine();
+                ImGui.TextUnformatted("Join a store or create your own");ImGui.SameLine();
                 StoreHelp("AccessKinds","Which code do I need?","Friends receive a friend invitation: it lets them browse, and you can grant delivery requests below. Each of your supplying PCs needs its own publisher code. Keep your owner code private; it manages the store and its invitations. Access is saved using your operating system's credential encryption.");
                 ImGui.SetNextItemWidth(-1);
                 if(ImGui.InputTextWithHint("##storeCode","Paste your private code…",ref code,4096,ImGuiInputTextFlags.Password))
                 {try{parsed=StoreAccess.Parse(code);}catch{parsed=null;}}
-                if(parsed!=null)ImGui.TextWrapped($"{new Uri(parsed.Url).Host} · {AccessName(parsed.Role)}");
+                if(parsed!=null)ImGui.TextWrapped($"{parsed.DisplayName} · {AccessName(parsed.Role)}");
                 else if(code.Length>0)UiTone.Wrapped(UiTone.Warning,"Paste the complete code beginning with ashe-store:v1:.");
-                ImGui.BeginDisabled(service.Busy||parsed==null);
-                if(TraderStyle.PrimaryButton("Connect")){var saved=code;code="";parsed=null;shopLoadedIdentity="";plugin.QueueAction(()=>service.Import(saved));}
+                if(parsed?.Role=="setup")
+                {
+                    ImGui.TextWrapped("This invitation creates your own private store and connects this PC to supply it. No Cloudflare setup is needed.");
+                    ImGui.SetNextItemWidth(-1);ImGui.InputTextWithHint("##newStoreName","Your store name",ref newStoreName,80);
+                    if(service.Owner!=null||service.Publisher!=null)UiTone.Wrapped(UiTone.Warning,"This PC already manages or supplies a store. Use the new owner's PC to create theirs.");
+                }
+                ImGui.BeginDisabled(service.Busy||parsed==null||service.SetupPending||parsed.Role=="setup"&&(string.IsNullOrWhiteSpace(newStoreName)||service.Owner!=null||service.Publisher!=null));
+                if(TraderStyle.PrimaryButton(parsed?.Role=="setup"?"Create my store":"Connect invitation"))
+                {var saved=code;var setup=parsed?.Role=="setup";var name=newStoreName;code="";parsed=null;shopLoadedIdentity="";peopleLoaded=false;plugin.QueueAction(()=>{if(setup)service.CreateStore(saved,name);else service.Import(saved);});}
                 ImGui.EndDisabled();
+                if(!connected&&parsed==null)ImGui.TextWrapped("To shop, ask a store owner for a friend invitation. To supply your own friends, ask the hosting administrator for a store creation invitation.");
             }
             TraderStyle.EndCard();
+        }
+        if(service.SetupPending)
+        {
+            UiTone.Wrapped(UiTone.Warning,$"Setup for {service.SetupName} is saved. Retry to finish connecting the same store.");
+            ImGui.BeginDisabled(service.Busy);if(TraderStyle.PrimaryButton("Finish store setup"))plugin.QueueAction(service.ResumeStoreSetup);ImGui.EndDisabled();
         }
         if(connected)
         {
             if(TraderStyle.BeginCard("ConnectedStoreAccess"))
             {
                 TraderStyle.Section("Connected on this PC");
-                if(service.Owner is {} owner)ImGui.TextWrapped($"Store owner · {new Uri(owner.Url).Host}");
-                if(service.Publisher is {} publisher)ImGui.TextWrapped($"Supplies items · {new Uri(publisher.Url).Host}");
-                foreach(var reader in service.Readers)ImGui.TextWrapped($"Friend access · {new Uri(reader.Url).Host}");
+                if(service.Owner is {} owner)ImGui.TextWrapped($"My store · {service.Management?.Name??owner.DisplayName}");
+                if(service.Publisher is {} publisher)ImGui.TextWrapped($"Supplying from this PC · {publisher.DisplayName}");
+                foreach(var reader in service.Readers)ImGui.TextWrapped($"Shopping access · {reader.DisplayName}");
+                if(service.Publisher!=null&&TraderStyle.PrimaryButton("Choose providers & items"))OpenStorePage(StorePage.Stock);
+                if(service.Management?.Hosting is {} allowance)ImGui.TextWrapped($"Hosting: {allowance.State} · Up to {allowance.MaxPublishers} supplying PCs and {allowance.MaxReaders} friends");
                 if(service.Readers.Count>0&&TraderStyle.SecondaryButton("Open shop"))OpenStorePage(StorePage.Shop);
                 if(service.Owner!=null&&service.Publisher==null)
                 {
@@ -68,9 +85,9 @@ internal sealed partial class StorePanel
             if(TraderStyle.PrimaryButton(invitePc?"Create PC setup code":"Create friend invitation"))
             {var label=accessLabel;var role=invitePc?"publisher":"reader";plugin.QueueAction(()=>service.CreateKey(role,label,false));}
             ImGui.EndDisabled();ImGui.EndDisabled();
-            if(service.GeneratedCode.Length>0)
+            if(service.GeneratedCode.Length>0&&service.GeneratedRole!="setup")
             {
-                UiTone.Wrapped(UiTone.Good,service.GeneratedRole=="reader"?"Invitation ready. Send it privately, then set delivery access below.":"PC code ready. Connect it in People & PCs on the supplying PC.");
+                UiTone.Wrapped(UiTone.Good,service.GeneratedRole=="reader"?"Invitation ready. Choose this friend's items below, then send the code privately.":"PC code ready. Connect it in People & PCs on the supplying PC.");
                 if(TraderStyle.PrimaryButton("Copy invitation / setup code")){ImGui.SetClipboardText(service.GeneratedCode);notice="Code copied. Share it only with the intended person or PC.";}
                 ImGui.SameLine();if(ImGui.Button("Done##dismissCode"))service.DismissCode();
             }
@@ -80,26 +97,20 @@ internal sealed partial class StorePanel
         ImGui.BeginDisabled(service.Busy||plugin.Friends.Busy);
         if(ImGui.Button("Refresh people & access"))RefreshPeople();
         ImGui.EndDisabled();ImGui.SameLine();
-        StoreHelp("StorePermissions","Delivery permissions","Each friend invitation starts with catalogue viewing only. Expand a friend and allow requests from specific supplying PCs. The PC must also publish delivery stock and enable automatic deliveries in My stock. Removing permission cancels queued requests; end an active delivery safely in Activity before revoking it.");
+        StoreHelp("StorePermissions","Who sees what?","New friends see no stock until you grant access. Choose a supplying PC, then selected items or all its items. The same choices control catalogue visibility and delivery requests. Selected items never automatically include newly published items. Existing readers retain their old catalogue visibility until you edit their access. Finish active deliveries before changing item permissions.");
         if(service.Management is not {} management)return;
+        if(management.Keys.Length>5){ImGui.SetNextItemWidth(-1);ImGui.InputTextWithHint("##peopleSearch","Find a friend or PC…",ref peopleSearch,100);}
         foreach(var key in management.Keys.Where(k=>k.Role=="reader"))
         {
+            if(!key.Label.Contains(peopleSearch,StringComparison.OrdinalIgnoreCase))continue;
             ImGui.PushID(key.Id);
-            var count=plugin.Friends.Grants.Count(g=>g.ReaderId==key.Id);
-            if(ImGui.CollapsingHeader($"{key.Label} · {(count==0?"View only":$"Requests from {count} PC(s)")}###StoreFriend"))
+            if(ImGui.CollapsingHeader($"{key.Label} · {FriendAccessSummary(key,management)}###StoreFriend"))
             {
                 if(management.Sources.Length==0)ImGui.TextWrapped("Add a supplying PC before granting delivery requests.");
                 ImGui.BeginDisabled(service.Busy||plugin.Friends.Busy);
                 foreach(var source in management.Sources)
                 {
-                    var enabled=plugin.Friends.Grants.Any(g=>g.ReaderId==key.Id&&g.SourceId==source.Id);
-                    if(ImGui.Checkbox($"May request from {source.Label}##{source.Id}",ref enabled))pendingGrant=(key.Id,source.Id,enabled);
-                }
-                if(pendingGrant is {} grant&&grant.Reader==key.Id)
-                {
-                    ImGui.TextWrapped(grant.Enable?"Allow this friend to request offered stock from this PC?":"Remove delivery access? Queued requests will be cancelled. End any active delivery first.");
-                    if(TraderStyle.PrimaryButton("Save delivery access")){pendingGrant=null;plugin.QueueAction(()=>plugin.Friends.SetGrant(grant.Reader,grant.Source,grant.Enable));}
-                    ImGui.SameLine();if(ImGui.Button("Cancel permission change"))pendingGrant=null;
+                    DrawFriendItemAccess(key,source,management);
                 }
                 ImGui.EndDisabled();
                 DrawRevokeAccess(key);
@@ -108,6 +119,7 @@ internal sealed partial class StorePanel
         }
         foreach(var key in management.Keys.Where(k=>k.Role=="publisher"))
         {
+            if(!key.Label.Contains(peopleSearch,StringComparison.OrdinalIgnoreCase))continue;
             ImGui.PushID(key.Id);
             if(ImGui.CollapsingHeader($"{key.Label} · Supplying PC###StoreSupplierAccess"))
             {
@@ -117,8 +129,9 @@ internal sealed partial class StorePanel
             ImGui.PopID();
         }
         if(management.Keys.Length==0)ImGui.TextDisabled("No invitations or supplying PCs yet.");
+        if(management.HostingAdmin)DrawHosting();
     }
-    private static string AccessName(string role)=>role switch{"owner"=>"Store owner","publisher"=>"Supplying PC",_=>"Friend invitation"};
+    private static string AccessName(string role)=>role switch{"owner"=>"Store owner","publisher"=>"Supplying PC","setup"=>"Create a new store",_=>"Friend invitation"};
     private void DrawRevokeAccess(StoreKey key)
     {
         ImGui.BeginDisabled(plugin.Store.Busy||plugin.Friends.Busy);

@@ -11,6 +11,7 @@ internal sealed class StoreCredentials
     public StoreAccess? Owner { get; set; }
     public StoreAccess? Publisher { get; set; }
     public List<StoreAccess> Readers { get; set; } = [];
+    public StoreSetupPending? PendingSetup { get; set; }
 }
 
 /// <summary>Current-user Windows DPAPI (also provided by Wine), separate from ordinary settings/backups.</summary>

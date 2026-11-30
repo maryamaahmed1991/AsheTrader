@@ -44,7 +44,8 @@ public sealed class StoreApi : IDisposable
                 var changed = new InvalidOperationException("Item prices changed. Check submission, refresh the shop and review a new request.");
                 changed.Data["StoreHttpStatus"] = 412; throw changed;
             }
-            if (path.StartsWith("v1/billing/", StringComparison.Ordinal) && (int)response.StatusCode is 400 or 409)
+            if ((path.StartsWith("v1/billing/", StringComparison.Ordinal) || path.StartsWith("v1/hosting", StringComparison.Ordinal)
+                || path == "v1/keys" || path == "v1/transfers/grants") && (int)response.StatusCode is 400 or 403 or 409 or 429)
             {
                 var detail = await response.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
                 var message = detail.TryGetProperty("error", out var error) ? error.GetString() : null;

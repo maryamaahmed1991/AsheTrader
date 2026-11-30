@@ -15,6 +15,8 @@ async function fixture(){
   db.exec(readFileSync(new URL('../migrations/0003_friend_orders.sql',import.meta.url),'utf8'));
   db.exec(readFileSync(new URL('../migrations/0004_invoices.sql',import.meta.url),'utf8'));
   db.exec(readFileSync(new URL('../migrations/0005_shared_billing.sql',import.meta.url),'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0006_hosting.sql',import.meta.url),'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0007_friend_items.sql',import.meta.url),'utf8'));
   const owner=token();db.prepare('INSERT INTO store VALUES(1,?,?)').run("Ashe's store",token());
   db.prepare('INSERT INTO credentials VALUES(?,?,?,?,?,?)').run('owner',await digest(owner),'owner','Owner',null,new Date().toISOString());
   const env={DB:d1(db)};
@@ -36,6 +38,8 @@ test('authentication and role isolation; credentials never stored in plaintext',
 });
 test('offline catalogue aggregates separate PCs, with HQ separate and no owner identifiers',async()=>{
  const f=await fixture(), a=await f.key('publisher'),b=await f.key('publisher'),reader=await f.key();
+ await f.call('/v1/transfers/grants',f.owner,'PUT',{readerId:reader.id,sourceId:a.id});
+ await f.call('/v1/transfers/grants',f.owner,'PUT',{readerId:reader.id,sourceId:b.id});
  assert.equal((await f.call('/v1/source',a.token,'PUT',stock())).status,200);
  const second=stock('b'.repeat(64),8);second.owners[0].items.push({itemId:10155,name:'Ceruleum Tank',highQuality:true,quantity:3});
  assert.equal((await f.call('/v1/source',b.token,'PUT',second)).status,200);
@@ -523,4 +527,165 @@ test('trusted publisher PCs share receipts, invoices and profiles without sharin
  assert.equal((await f.call(`/v1/billing/profiles/${profile.id}`,f.p.token,'DELETE')).status,403);
  assert.equal((await f.call(`/v1/billing/invoices/${f.invoice.id}/payment`,second.token,'PUT',{paid:true,note:'',revision:1})).status,403);
  assert.equal((await f.call('/v1/billing/invoices',f.p.token)).body.items.length,1);
+});
+
+async function hostedStore(f, options={}) {
+ const invite=await f.call('/v1/hosting/invitations',f.owner,'POST',{label:'Approved owner',...options});
+ assert.equal(invite.status,201,JSON.stringify(invite.body));
+ const owner=token(),publisher=token(),identity={name:'Friend store',ownerHash:await digest(owner),publisherHash:await digest(publisher)};
+ const redeemed=await f.call('/v1/hosting/redeem',invite.body.token,'POST',identity);
+ assert.equal(redeemed.status,200,JSON.stringify(redeemed.body));
+ const base=new URL(redeemed.body.url).pathname.slice(0,-1);
+ const call=(path,secret=owner,method='GET',body)=>f.call(base+path,secret,method,body);
+ const management=(await call('/v1/manage')).body;
+ return {invite:invite.body,identity,owner,publisher,base,call,source:management.sources[0].id};
+}
+
+test('hosted store onboarding is owner-authorized, one use, recoverable and isolated from legacy stock',async()=>{
+ const f=await fixture(),reader=await f.key(),p=await f.key('publisher');
+ await f.call('/v1/source',p.token,'PUT',stock());
+ assert.equal((await f.call('/v1/hosting',reader.token)).status,403);
+ assert.equal((await f.call('/v1/hosting/invitations',p.token,'POST',{label:'bad'})).status,403);
+ const a=await hostedStore(f),b=await hostedStore(f);
+ assert.equal((await a.call('/v1/manage')).body.hostingAdmin,false);
+ assert.equal((await a.call('/v1/hosting')).status,403);
+ assert.equal((await f.call('/v1/hosting',a.owner)).status,403);
+ assert.equal((await a.call('/v1/catalogue')).body.items.length,0);
+ assert.equal((await a.call('/v1/source',a.publisher,'PUT',stock('a'.repeat(64),13))).status,200);
+ assert.equal((await b.call('/v1/source',b.publisher,'PUT',stock('a'.repeat(64),7))).status,200);
+ assert.equal((await f.call('/v1/catalogue')).body.items[0].quantity,42);
+ assert.equal((await a.call('/v1/catalogue')).body.items[0].quantity,13);
+ assert.equal((await b.call('/v1/catalogue')).body.items[0].quantity,7);
+ assert.equal((await b.call('/v1/catalogue',a.owner)).status,401);
+ assert.equal((await a.call('/v1/catalogue',f.owner)).status,401);
+ assert.equal((await f.call('/v1/hosting/redeem',a.invite.token,'POST',a.identity)).status,200);
+ assert.equal((await f.call('/v1/hosting/redeem',a.invite.token,'POST',{...a.identity,ownerHash:await digest(token())})).status,409);
+ assert.equal((await a.call('/v1/keys/'+b.source,a.owner,'DELETE')).status,404);
+ const overview=(await f.call('/v1/hosting')).body;
+ assert.equal(overview.stores.length,2);assert.ok(overview.stores.every(s=>s.requests>0));
+ assert.ok(!JSON.stringify(overview).includes(a.invite.token));assert.ok(!JSON.stringify(overview).includes(a.identity.ownerHash));
+});
+
+test('expired and revoked invitations cannot provision; simultaneous redemptions choose only one identity',async()=>{
+ const f=await fixture();
+ const invitation=(await f.call('/v1/hosting/invitations',f.owner,'POST',{label:'Expiry'})).body;
+ const body={name:'New store',ownerHash:await digest(token()),publisherHash:await digest(token())};
+ f.db.prepare('UPDATE hosted_stores SET expires_at=? WHERE id=?').run('2000-01-01',invitation.id);
+ assert.equal((await f.call('/v1/hosting/redeem',invitation.token,'POST',body)).status,403);
+ await f.call('/v1/hosting/stores/'+invitation.id,f.owner,'PUT',{state:'revoked'});
+ assert.equal((await f.call('/v1/hosting/redeem',invitation.token,'POST',body)).status,403);
+ const race=(await f.call('/v1/hosting/invitations',f.owner,'POST',{label:'Race'})).body;
+ const results=await Promise.all([f.call('/v1/hosting/redeem',race.token,'POST',body),f.call('/v1/hosting/redeem',race.token,'POST',{...body,ownerHash:await digest(token())})]);
+ assert.equal(results.filter(r=>r.status===200).length,1);assert.equal(results.filter(r=>r.status===409).length,1);
+});
+
+test('hosted quotas, suspension and per-store usage cannot be bypassed using old clients',async()=>{
+ const f=await fixture(),a=await hostedStore(f,{maxPublishers:1,maxReaders:1,dailyRequests:1000});
+ assert.equal((await a.call('/v1/keys',a.owner,'POST',{role:'publisher',label:'extra'})).status,409);
+ assert.equal((await a.call('/v1/keys',a.owner,'POST',{role:'reader',label:'friend'})).status,201);
+ assert.equal((await a.call('/v1/keys',a.owner,'POST',{role:'reader',label:'extra'})).status,409);
+ assert.equal((await f.call('/v1/hosting/stores/'+a.invite.id,f.owner,'PUT',{state:'suspended'})).status,200);
+ assert.equal((await a.call('/v1/source',a.publisher,'PUT',stock())).status,403);
+ assert.equal((await a.call('/v1/catalogue')).status,200);
+ assert.equal((await f.call('/v1/hosting/stores/'+a.invite.id,f.owner,'PUT',{state:'active',dailyRequests:1000})).status,200);
+ f.db.prepare('UPDATE hosting_usage SET requests=1000 WHERE store_id=?').run(a.invite.id);
+ assert.equal((await a.call('/v1/catalogue')).status,429);
+ assert.equal((await f.call('/v1/catalogue')).status,200);
+ // Invalid credentials cannot exhaust another store's allowance.
+ const before=f.db.prepare('SELECT requests FROM hosting_usage WHERE store_id=?').get(a.invite.id).requests;
+ await a.call('/v1/catalogue',token());await a.call('/v1/device-link',token());
+ assert.equal(f.db.prepare('SELECT requests FROM hosting_usage WHERE store_id=?').get(a.invite.id).requests,before);
+});
+
+test('store namespace covers the full migrated schema and does not rewrite data literals',async()=>{
+ const {storeSchema}=await import('../src/store-schema.mjs'),{tables,scopedSql}=await import('../src/store-scope.mjs');
+ const migrated=['0001_catalogue.sql','0002_devices.sql','0003_friend_orders.sql','0004_invoices.sql','0005_shared_billing.sql','0007_friend_items.sql'].map(p=>readFileSync(new URL('../migrations/'+p,import.meta.url),'utf8')).join('\n');
+ assert.equal(storeSchema.replace(/\r/g,''),migrated.replace(/\r/g,''));
+ const names=[...storeSchema.matchAll(/CREATE TABLE (?:IF NOT EXISTS )?(\w+)/g)].map(m=>m[1]);
+ assert.deepEqual([...tables].sort(),names.sort());
+ const id='a'.repeat(32),query="SELECT sources.id,'sources',json_extract(snapshot,'$.store') FROM sources -- sources\n";
+ assert.equal(scopedSql(query,id),`SELECT s_${id}_sources.id,'sources',json_extract(snapshot,'$.store') FROM s_${id}_sources -- sources\n`);
+ assert.throws(()=>scopedSql(query,'../bad'));
+});
+
+test('each friend sees and can request only their items from the same supplier, including catalogue and HQ',async()=>{
+ const f=await transferFixture(),b=await f.key();
+ const items=[{itemId:2,highQuality:false,name:'Coke',quantity:50},{itemId:3,highQuality:false,name:'Sap',quantity:30},{itemId:4,highQuality:false,name:'Aqueous',quantity:20},{itemId:2,highQuality:true,name:'Coke',quantity:5}];
+ await f.call('/v1/transfers/offer',f.p.token,'PUT',{...f.offer,revision:1,items});
+ await f.call('/v1/source',f.p.token,'PUT',{revision:0,owners:[{key:'a'.repeat(64),items}]});
+ const allowed=items.slice(0,2).map(({itemId,highQuality})=>({itemId,highQuality}));
+ assert.equal((await f.call('/v1/transfers/grants',f.owner,'PUT',{...f.grant,items:allowed})).status,200);
+ await f.call('/v1/transfers/grants',f.owner,'PUT',{...f.grant,readerId:b.id,items:items.slice(0,3).map(({itemId,highQuality})=>({itemId,highQuality}))});
+ assert.deepEqual((await f.call('/v1/transfers/offers',f.r.token)).body[0].items.map(i=>i.name),['Coke','Sap']);
+ assert.deepEqual((await f.call('/v1/transfers/offers',b.token)).body[0].items.map(i=>i.name),['Coke','Sap','Aqueous']);
+ assert.equal((await f.call('/v1/catalogue',f.r.token)).body.items.length,2);
+ assert.equal((await f.call('/v1/catalogue',b.token)).body.items.length,3);
+ for(const item of [items[2],items[3]])assert.equal((await f.call('/v1/transfers/orders',f.r.token,'POST',{...f.request,id:crypto.randomUUID(),items:[item]})).status,409);
+ assert.equal((await f.call('/v1/transfers/orders',b.token,'POST',{...f.request,id:crypto.randomUUID(),items:[items[2]]})).status,201);
+ assert.equal((await f.call('/v1/transfers/orders',f.r.token,'POST',{...f.request,items:[items[0]]})).status,201);
+});
+
+test('narrowing items cancels incompatible queued requests but never changes an active delivery',async()=>{
+ const f=await transferFixture();
+ await f.call('/v1/transfers/orders',f.r.token,'POST',f.request);
+ assert.equal((await f.call('/v1/transfers/grants',f.owner,'PUT',{...f.grant,items:[]})).status,200);
+ assert.equal((await f.call('/v1/transfers/orders',f.r.token)).body[0].state,'cancelled');
+ assert.equal((await f.call('/v1/transfers/offers',f.r.token)).body[0].items.length,0);
+ await f.call('/v1/transfers/grants',f.owner,'PUT',f.grant);
+ const next={...f.request,id:crypto.randomUUID()};await f.call('/v1/transfers/orders',f.r.token,'POST',next);
+ await f.call('/v1/transfers/orders/'+next.id+'/claim',f.p.token,'POST',{});
+ assert.equal((await f.call('/v1/transfers/grants',f.owner,'PUT',{...f.grant,items:[]})).status,409);
+ assert.equal((await f.call('/v1/transfers/offers',f.r.token)).body[0].items.length,1);
+});
+
+test('new friends see nothing before item access is granted; legacy readers retain previous visibility',async()=>{
+ const f=await fixture(),p=await f.key('publisher'),r=await f.key();
+ await f.call('/v1/source',p.token,'PUT',stock());
+ assert.equal((await f.call('/v1/catalogue',r.token)).body.items.length,0);
+ f.db.prepare('DELETE FROM reader_visibility WHERE reader_id=?').run(r.id); // pre-migration reader
+ assert.equal((await f.call('/v1/catalogue',r.token)).body.items.length,1);
+ await f.call('/v1/transfers/grants',f.owner,'PUT',{readerId:r.id,sourceId:p.id,items:[]});
+ assert.equal((await f.call('/v1/catalogue',r.token)).body.items.length,0);
+});
+
+test('hosted delivery, billing and device links work end to end without cross-store visibility',async()=>{
+ const f=await fixture(),a=await hostedStore(f),b=await hostedStore(f);
+ const reader=(await a.call('/v1/keys',a.owner,'POST',{role:'reader',label:'Alice'})).body;
+ const grant={readerId:reader.id,sourceId:a.source,items:[{itemId:10155,highQuality:false}]};
+ assert.equal((await a.call('/v1/transfers/grants',a.owner,'PUT',grant)).status,200);
+ const items=[{itemId:10155,highQuality:false,name:'Fuel',quantity:20}];
+ const peer=crypto.randomUUID(),guest=crypto.randomUUID();
+ assert.equal((await a.call('/v1/transfers/offer',a.publisher,'PUT',{revision:0,enabled:true,peerId:peer,label:'Main PC',items})).status,200);
+ assert.equal((await a.call('/v1/billing/prices',a.owner,'PUT',{revision:0,items:[{itemId:10155,highQuality:false,unitPrice:5}]})).status,200);
+ const request={id:crypto.randomUUID(),sourceId:a.source,guestPeer:guest,recipient:{contentId:'123',name:'Recipient',world:'Faerie'},items,priceRevision:1};
+ assert.equal((await a.call('/v1/transfers/orders',reader.token,'POST',request)).status,201);
+ assert.equal((await a.call('/v1/transfers/orders/'+request.id+'/claim',a.publisher,'POST',{})).status,200);
+ assert.equal((await b.call('/v1/transfers/orders/'+request.id,b.publisher)).status,404);
+ assert.equal((await a.call('/v1/transfers/orders/'+request.id+'/finish',a.publisher,'POST',{receipt:JSON.stringify({Items:[{ItemId:10155,HighQuality:false,Delivered:20}]})})).status,200);
+ const invoice={id:crypto.randomUUID(),requestIds:[request.id],prices:[]};
+ assert.equal((await a.call('/v1/billing/invoices',a.owner,'POST',invoice)).status,201);
+ assert.equal((await a.call('/v1/billing/invoices',a.owner)).body.items[0].total,100);
+ assert.equal((await b.call('/v1/billing/invoices',b.owner)).body.items.length,0);
+ assert.equal((await b.call('/v1/billing/invoices',b.owner,'POST',invoice)).status,403);
+ const profile={id:crypto.randomUUID(),peerId:peer,label:'Mannequin',characterId:'123',characterName:'Supplier',world:'Faerie',houseAddress:'ls-house:54:9:9:33',retainerName:'Retainer',itemId:5001,highQuality:false,position:[1,0,2],dataId:123,territoryId:1249};
+ assert.equal((await a.call('/v1/billing/profiles',a.publisher,'PUT',profile)).status,200);
+ assert.equal((await a.call('/v1/billing/listings',a.owner,'POST',{id:crypto.randomUUID(),invoiceId:invoice.id,profileId:profile.id})).status,201);
+ assert.equal((await b.call('/v1/billing/profiles',b.owner)).body.length,0);
+ const link=(await a.call('/v1/device-links',a.owner,'POST',{peerId:peer,name:'Host'})).body;
+ assert.equal((await b.call('/v1/device-links/redeem',link.invite,'POST',{peerId:guest,name:'Other PC'})).status,401);
+ assert.equal((await a.call('/v1/device-links/redeem',link.invite,'POST',{peerId:guest,name:'Other PC'})).status,201);
+ assert.equal((await a.call('/v1/billing/device',a.publisher,'POST',{deviceToken:link.token})).status,200);
+});
+
+test('store cap and concurrent reader quota are atomic, selected access excludes future items',async()=>{
+ const f=await fixture(),a=await hostedStore(f,{maxReaders:1});
+ const created=await Promise.all(Array.from({length:5},()=>a.call('/v1/keys',a.owner,'POST',{role:'reader',label:'Test'})));
+ assert.equal(created.filter(r=>r.status===201).length,1);
+ assert.ok(created.filter(r=>r.status!==201).every(r=>r.status===409));
+ for(let i=1;i<20;i++)assert.equal((await f.call('/v1/hosting/invitations',f.owner,'POST',{label:'Invite '+i})).status,201);
+ assert.equal((await f.call('/v1/hosting/invitations',f.owner,'POST',{label:'Overflow'})).status,409);
+ const g=await transferFixture();
+ await g.call('/v1/transfers/grants',g.owner,'PUT',{...g.grant,items:[{itemId:10155,highQuality:false}]});
+ await g.call('/v1/transfers/offer',g.p.token,'PUT',{...g.offer,revision:1,items:[...g.items,{itemId:2,highQuality:false,name:'New item',quantity:50}]});
+ assert.equal((await g.call('/v1/transfers/offers',g.r.token)).body[0].items.length,1);
 });

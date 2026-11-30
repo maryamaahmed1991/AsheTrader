@@ -4,7 +4,8 @@ using AsheTrader.Core.Networking;
 namespace AsheTrader.Core.Store;
 
 public sealed record FriendRecipient(string ContentId, string Name, string World);
-public sealed record FriendGrant(string ReaderId, string SourceId);
+public sealed record FriendAllowedItem(uint ItemId, bool HighQuality);
+public sealed record FriendGrant(string ReaderId, string SourceId, FriendAllowedItem[]? Items = null);
 public sealed record FriendOffer(string SourceId, string Label, long Revision, DateTimeOffset UpdatedAt, StoreStockItem[] Items, long PriceRevision = 0, ItemPrice[]? Prices = null);
 public sealed record FriendOfferState(long Revision, int Enabled, string Label, Guid PeerId, string Items);
 public sealed record FriendOrder(Guid Id, string SourceId, string ReaderId, Guid HostPeer, Guid GuestPeer,
@@ -16,7 +17,7 @@ public sealed class FriendTransferApi : IDisposable
 {
     private readonly StoreApi api = new();
     public Task<FriendGrant[]> Grants(StoreAccess a,CancellationToken ct) => api.Send<FriendGrant[]>(a,HttpMethod.Get,"v1/transfers/grants",null,ct);
-    public Task<JsonElement> Grant(StoreAccess a,string reader,string source,bool enable,CancellationToken ct) => api.Send<JsonElement>(a,enable?HttpMethod.Put:HttpMethod.Delete,"v1/transfers/grants",new {readerId=reader,sourceId=source},ct);
+    public Task<JsonElement> Grant(StoreAccess a,string reader,string source,bool enable,CancellationToken ct,FriendAllowedItem[]? items=null) => api.Send<JsonElement>(a,enable?HttpMethod.Put:HttpMethod.Delete,"v1/transfers/grants",new {readerId=reader,sourceId=source,items},ct);
     public Task<FriendOfferState?> Offer(StoreAccess a,CancellationToken ct) => api.Send<FriendOfferState?>(a,HttpMethod.Get,"v1/transfers/offer",null,ct);
     public Task<JsonElement> Publish(StoreAccess a,long revision,Guid peer,string label,StoreStockItem[] items,CancellationToken ct) => api.Send<JsonElement>(a,HttpMethod.Put,"v1/transfers/offer",new {revision,peerId=peer,label,items,enabled=true},ct);
     public Task<FriendOffer[]> Offers(StoreAccess a,CancellationToken ct) => api.Send<FriendOffer[]>(a,HttpMethod.Get,"v1/transfers/offers",null,ct);

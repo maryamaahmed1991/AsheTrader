@@ -48,6 +48,27 @@ public sealed class StoreTests
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancellationToken)=>Task.FromResult(response(request));
     }
+    [Fact] public async Task HostedStorePathsRemainIsolatedAndSetupCodesAreDistinct()
+    {
+        var address="https://catalogue.example/stores/"+new string('a',32)+"/";
+        var hosted=Access with {Url=address,Name="Alice's store"};
+        Assert.Equal(hosted,StoreAccess.Parse(hosted.Encode()));
+        Assert.Equal("Alice's store",hosted.DisplayName);
+        Assert.Throws<FormatException>(()=>(hosted with {Role="setup"}).Validate());
+        var setup=Access with {Role="setup"};Assert.Equal(setup,StoreAccess.Parse(setup.Encode()));
+        using var client=new StoreApi(new Handler(request=>
+        {
+            Assert.Equal(address+"v1/catalogue",request.RequestUri!.AbsoluteUri);
+            return new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("{\"name\":\"Alice\",\"retrievedAt\":\"2026-11-30T00:00:00Z\",\"items\":[],\"sources\":[]}",System.Text.Encoding.UTF8,"application/json")};
+        }));
+        await client.Browse(hosted,CancellationToken.None);
+    }
+    [Theory]
+    [InlineData("https://catalogue.example/stores/not-a-store/")]
+    [InlineData("https://catalogue.example/stores/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/v1/")]
+    [InlineData("https://catalogue.example/stores/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")]
+    [InlineData("https://catalogue.example/stores/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/")]
+    public void HostedStoreRejectsArbitraryOrIncompletePaths(string url)=>Assert.Throws<FormatException>(()=>(Access with {Url=url}).Validate());
     [Fact] public void CredentialFileEncryptsSecretsAndRejectsConflictingSaves()
     {
         if(!OperatingSystem.IsWindows())return;

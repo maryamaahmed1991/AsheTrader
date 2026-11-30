@@ -1,12 +1,14 @@
 # Ashe private catalogue service
 
-One Cloudflare Worker and D1 database per store. The public plugin repository contains code only; deployments, credentials, published inventory and production configuration are separate. The service has no public catalogue endpoint or public registration. `/health` exposes only the service name/version. All `/v1/*` endpoints require bearer authentication.
+One Cloudflare Worker and D1 database can host the original store plus up to 20 invitation-only stores. The public plugin repository contains code only; deployments, credentials, published inventory and production configuration are separate. The service has no public catalogue endpoint or open registration. `/health` exposes only the service name/version. All `/v1/*` endpoints require bearer authentication. See [hosted store setup, item permissions and maintenance](../../docs/hosted-stores.md).
 
 ## Local development
 
 Use Node 24 or later. Run `npm ci`, then `npm test`. Tests execute the production SQL against a real in-memory SQLite database (including JSON queries). `npx wrangler dev` provides a local Worker/D1 environment; apply migrations locally with `npx wrangler d1 migrations apply ashe-private-catalogue --local`.
 
-## Deploy a new store
+## Deploy a new hosting service
+
+Ordinary store owners do not need these steps: they redeem a host-issued store invitation inside the plugin. These instructions are for a separate service operator.
 
 1. Authenticate the official Wrangler CLI to your account. Scope access to account/user read, Worker/script write and D1 write. Keep credentials outside the repository.
 2. Create a D1 database. Copy `wrangler.jsonc` to ignored `wrangler.production.json`, set the database ID and account ID. Use a distinct Worker/database name if hosting more than one store. Keep the request rate-limit binding enabled.

@@ -11,6 +11,8 @@ async function create(role){const r=await call('/v1/keys',access.Token,'POST',{r
 try {
  assert.equal((await call('/v1/catalogue','')).status,401);
  const a=await create('publisher'), b=await create('publisher'), friend=await create('reader');
+ await call('/v1/transfers/grants',access.Token,'PUT',{readerId:friend.id,sourceId:a.id});
+ await call('/v1/transfers/grants',access.Token,'PUT',{readerId:friend.id,sourceId:b.id});
  const snapshot=(key,quantity,revision=0)=>({revision,owners:[{key:key.repeat(64),items:[{itemId:10155,name:'SAMPLE Ceruleum Tank',highQuality:false,quantity}]}]});
  assert.equal((await call('/v1/source',a.token,'PUT',snapshot('a',42))).status,200);
  assert.equal((await call('/v1/source',b.token,'PUT',snapshot('b',8))).status,200);

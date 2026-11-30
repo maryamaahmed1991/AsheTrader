@@ -14,7 +14,6 @@ internal sealed partial class StorePanel
     private readonly Dictionary<(uint, bool), int> friendCart = [];
     private bool confirmFriendRequest;
     private static readonly string[] SupplySteps = ["1  Providers", "2  Items", "3  Publish"];
-    private (string Reader, string Source, bool Enable)? pendingGrant;
     private void DrawFriendSupplier()
     {
         var service = plugin.Friends;

@@ -13,15 +13,37 @@ export async function orders(request,env,path,credential,h) {
  const view=row=>({id:row.id,sourceId:row.source_id,readerId:row.reader_id,hostPeer:row.host_peer,guestPeer:row.guest_peer,recipient:JSON.parse(row.recipient),items:JSON.parse(row.items),state:row.state,createdAt:row.created_at,receipt:row.receipt,guestSeen:row.guest_seen,prices:JSON.parse(row.prices||'[]')});
  if(path==='/v1/transfers/grants') {
   owner();
-  if(request.method==='GET')return reply((await db.prepare('SELECT reader_id AS readerId,source_id AS sourceId FROM transfer_grants').all()).results);
+  if(request.method==='GET')return reply((await db.prepare('SELECT g.reader_id AS readerId,g.source_id AS sourceId,i.items FROM transfer_grants g LEFT JOIN grant_items i ON i.reader_id=g.reader_id AND i.source_id=g.source_id').all()).results.map(r=>({...r,items:r.items==null?null:JSON.parse(r.items)})));
   if(request.method==='PUT'||request.method==='DELETE') {
    const x=await body(request),reader=uuid(x.readerId),source=uuid(x.sourceId);
    if(request.method==='DELETE') {
-    await db.batch([db.prepare('DELETE FROM transfer_grants WHERE reader_id=? AND source_id=?').bind(reader,source),
+    await db.batch([
+     db.prepare("INSERT OR REPLACE INTO reader_visibility SELECT ?,1 WHERE EXISTS(SELECT 1 FROM credentials WHERE id=?)").bind(reader,reader),
+     db.prepare('DELETE FROM grant_items WHERE reader_id=? AND source_id=?').bind(reader,source),
+     db.prepare('DELETE FROM transfer_grants WHERE reader_id=? AND source_id=?').bind(reader,source),
      db.prepare("UPDATE transfer_orders SET state='cancelled',ended_at=? WHERE reader_id=? AND source_id=? AND state='queued'").bind(now,reader,source)]);
    } else {
-    const r=await db.prepare("INSERT OR IGNORE INTO transfer_grants SELECT ?,? WHERE EXISTS(SELECT 1 FROM credentials WHERE id=? AND role='reader') AND EXISTS(SELECT 1 FROM sources WHERE id=?)").bind(reader,source,reader,source).run();
-    if(!r.meta.changes && !await db.prepare('SELECT 1 FROM transfer_grants WHERE reader_id=? AND source_id=?').bind(reader,source).first())fail(400,'Choose a current reader and publisher.');
+    if(await db.prepare("SELECT 1 FROM transfer_orders WHERE reader_id=? AND source_id=? AND state='active'").bind(reader,source).first())fail(409,'Let this friend\'s active delivery finish before changing its item access.');
+    let selected=null;
+    if(x.items!=null) {
+     if(!Array.isArray(x.items)||x.items.length>50)fail(400,'Choose at most 50 items.');
+     const seen=new Set();selected=x.items.map(i=>{if(!i||!Number.isInteger(i.itemId)||i.itemId<2||i.itemId>10000000||typeof i.highQuality!=='boolean')fail(400,'Invalid allowed item.');
+      const k=`${i.itemId}:${i.highQuality}`;if(seen.has(k))fail(400,'Duplicate allowed item.');seen.add(k);return {itemId:i.itemId,highQuality:i.highQuality};});
+    }
+    if(!await db.prepare("SELECT 1 FROM credentials WHERE id=? AND role='reader'").bind(reader).first()||!await db.prepare('SELECT 1 FROM sources WHERE id=?').bind(source).first())fail(400,'Choose a current friend and supplying PC.');
+    // Permission edits never silently remove items from an active delivery.
+    const changes=[
+     // NOT NULL is also an atomic assertion inside the batch: a concurrent claim
+     // cannot slip between the friendly precheck and the permission mutation.
+     db.prepare("INSERT OR REPLACE INTO reader_visibility SELECT ?,CASE WHEN EXISTS(SELECT 1 FROM transfer_orders WHERE reader_id=? AND source_id=? AND state='active') THEN NULL ELSE 1 END").bind(reader,reader,source),
+     db.prepare('INSERT OR IGNORE INTO transfer_grants VALUES(?,?)').bind(reader,source)];
+    changes.push(selected==null?db.prepare('DELETE FROM grant_items WHERE reader_id=? AND source_id=?').bind(reader,source)
+     :db.prepare('INSERT INTO grant_items VALUES(?,?,?) ON CONFLICT(reader_id,source_id) DO UPDATE SET items=excluded.items').bind(reader,source,JSON.stringify(selected)));
+    // Releasing incompatible queued reservations allows the friend to review a new request.
+    if(selected!=null)changes.push(db.prepare(`UPDATE transfer_orders SET state='cancelled',ended_at=? WHERE reader_id=? AND source_id=? AND state='queued'
+     AND EXISTS(SELECT 1 FROM json_each(transfer_orders.items) wanted WHERE NOT EXISTS(SELECT 1 FROM json_each(?) allowed WHERE json_extract(allowed.value,'$.itemId')=json_extract(wanted.value,'$.itemId') AND json_extract(allowed.value,'$.highQuality')=json_extract(wanted.value,'$.highQuality')))`)
+      .bind(now,reader,source,JSON.stringify(selected)));
+    try {await db.batch(changes);}catch {fail(409,'Permission changed or a delivery started. Refresh and let active deliveries finish before editing access.');}
    }
    return reply({ok:true});
   }
@@ -49,9 +71,10 @@ export async function orders(request,env,path,credential,h) {
  }
  if(path==='/v1/transfers/offers'&&request.method==='GET') {
   const prices=await priceBook(db);
-  const rows=await db.prepare(`SELECT o.* FROM transfer_offers o WHERE o.enabled=1 AND EXISTS(SELECT 1 FROM transfer_grants g WHERE g.source_id=o.source_id AND g.reader_id=?)`).bind(credential.id).all();
+  const rows=await db.prepare(`SELECT o.*,i.items AS allowed_items FROM transfer_offers o JOIN transfer_grants g ON g.source_id=o.source_id AND g.reader_id=? LEFT JOIN grant_items i ON i.reader_id=g.reader_id AND i.source_id=g.source_id WHERE o.enabled=1`).bind(credential.id).all();
   const result=[];
   for(const o of rows.results) {
+   if(o.allowed_items!=null) {const allowed=JSON.parse(o.allowed_items);o.items=JSON.stringify(JSON.parse(o.items).filter(i=>allowed.some(a=>a.itemId===i.itemId&&a.highQuality===i.highQuality)));}
    const reservations=(await db.prepare("SELECT items FROM transfer_orders WHERE source_id=? AND state IN ('queued','active')").bind(o.source_id).all()).results.flatMap(r=>JSON.parse(r.items));
    result.push({sourceId:o.source_id,label:o.label,revision:o.revision,priceRevision:prices.revision,prices:prices.items.filter(p=>JSON.parse(o.items).some(i=>i.itemId===p.itemId&&i.highQuality===p.highQuality)),updatedAt:o.updated_at,items:JSON.parse(o.items).map(i=>({...i,quantity:Math.max(0,i.quantity-reservations.filter(r=>r.itemId===i.itemId&&r.highQuality===i.highQuality).reduce((a,r)=>a+r.quantity,0))}))});
   }
@@ -77,6 +100,9 @@ export async function orders(request,env,path,credential,h) {
     SELECT ?,o.source_id,?,o.peer_id,?,?,?,'queued',?,?,? FROM transfer_offers o WHERE o.source_id=? AND o.enabled=1 AND o.peer_id!=?
     AND (SELECT revision FROM price_book WHERE id=1)=?
     AND EXISTS(SELECT 1 FROM transfer_grants WHERE reader_id=? AND source_id=o.source_id)
+    AND NOT EXISTS(SELECT 1 FROM grant_items gi,json_each(?) wanted WHERE gi.reader_id=? AND gi.source_id=o.source_id
+      AND NOT EXISTS(SELECT 1 FROM json_each(gi.items) allowed WHERE json_extract(allowed.value,'$.itemId')=json_extract(wanted.value,'$.itemId') AND json_extract(allowed.value,'$.highQuality')=json_extract(wanted.value,'$.highQuality')))
+    AND (SELECT count(*) FROM transfer_orders WHERE state IN ('queued','active'))<?
     AND (SELECT count(*) FROM transfer_orders WHERE source_id=o.source_id AND state IN ('queued','active'))<20
     AND NOT EXISTS(SELECT 1 FROM transfer_orders WHERE reader_id=? AND state IN ('queued','active'))
     AND NOT EXISTS(SELECT 1 FROM json_each(?) wanted WHERE
@@ -85,7 +111,7 @@ export async function orders(request,env,path,credential,h) {
       - COALESCE((SELECT SUM(json_extract(res.value,'$.quantity')) FROM transfer_orders reserved,json_each(reserved.items) res
        WHERE reserved.source_id=o.source_id AND reserved.state IN ('queued','active') AND json_extract(res.value,'$.itemId')=json_extract(wanted.value,'$.itemId') AND json_extract(res.value,'$.highQuality')=json_extract(wanted.value,'$.highQuality')),0)
       < json_extract(wanted.value,'$.quantity'))`)
-    .bind(id,credential.id,guest,JSON.stringify(recipient),json,now,now,JSON.stringify(prices),source,guest,book.revision,credential.id,credential.id,json).run();
+    .bind(id,credential.id,guest,JSON.stringify(recipient),json,now,now,JSON.stringify(prices),source,guest,book.revision,credential.id,json,credential.id,env.HOSTED_STORE?.max_queued??160,credential.id,json).run();
    if(!result.meta.changes)fail(409,'Stock is reserved, unavailable, or request permission changed. Refresh before requesting.');
    return reply(view(await db.prepare('SELECT * FROM transfer_orders WHERE id=?').bind(id).first()),201);
   }

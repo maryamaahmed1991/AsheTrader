@@ -81,9 +81,9 @@ internal sealed partial class StorePanel
         { DrawRequestItems(); return; }
         ImGui.BeginDisabled(plugin.Store.Busy || plugin.Friends.Busy || plugin.Friends.Active != null || plugin.Friends.HasPendingRequest);
         ImGui.SetNextItemWidth(-1);
-        if (ImGui.BeginCombo("##ShopStore", new Uri(shopAccess.Url).Host))
+        if (ImGui.BeginCombo("##ShopStore", shopAccess.DisplayName))
         {
-            foreach (var a in access) if (ImGui.Selectable(new Uri(a.Url).Host, a == shopAccess))
+            foreach (var a in access) if (ImGui.Selectable(a.DisplayName+"##"+a.Url, a == shopAccess))
             { shopAccess = a; shopCatalogue = a.Role != "reader"; friendSource = ""; friendCart.Clear(); confirmFriendRequest = false; shopLoadedIdentity = ""; browsePage = 0; }
             ImGui.EndCombo();
         }
