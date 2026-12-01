@@ -124,7 +124,9 @@ internal sealed partial class MannequinListingService : IDisposable
             {
                 if (journal.Url != access.Url) { Status = "Reconnect the original store to publish the listing result."; return; }
                 var claim = journal.Claim; var detail = journal.Detail;
-                pending = Work(async () => { await api.Send<JsonElement>(access, HttpMethod.Put, $"v1/billing/listings/{saved.Id:D}", new { state = result, detail, claimId = claim }, lifetime.Token); return () => { journal.Task = null; journal.Result = null; Save(); Status = detail; plugin.Billing.Refresh(); }; });
+                var paymentItem = result == "created" && journal.SelectedPayment is { } gear
+                    ? new PaymentItem(gear.ItemId, gear.HighQuality, NativeMannequin.ItemName(gear.ItemId)) : null;
+                pending = Work(async () => { await api.Send<JsonElement>(access, HttpMethod.Put, $"v1/billing/listings/{saved.Id:D}", new { state = result, detail, claimId = claim, paymentItem }, lifetime.Token); return () => { journal.Task = null; journal.Result = null; Save(); Status = detail; plugin.Billing.Refresh(); }; });
                 return;
             }
             if (journal.Paused || !Available) return;

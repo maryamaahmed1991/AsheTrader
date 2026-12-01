@@ -8,6 +8,8 @@ public sealed class WorkspacePreferences
     public int ConnectionPage { get; set; }
     public int FuelPage { get; set; }
     public int StorePage { get; set; } = -1;
+    public int InvoiceSide { get; set; } = -1;
+    public string InvoiceStoreUrl { get; set; } = "";
     public int Accent { get; set; }
     public bool HighContrast { get; set; }
     public ConnectionSetupProgress ConnectionSetup { get; set; } = new();
@@ -20,7 +22,8 @@ public sealed class WorkspacePreferences
         if (!WorkspaceNavigation.IsTransfer(TransferPage)) TransferPage = 1;
         if (ConnectionPage is not (0 or 12)) ConnectionPage = 0;
         FuelPage = Math.Clamp(FuelPage, 0, 2);
-        StorePage = Math.Clamp(StorePage, -1, 3);
+        StorePage = Math.Clamp(StorePage, -1, 4);
+        InvoiceSide = Math.Clamp(InvoiceSide, -1, 1);
         Accent = Math.Clamp(Accent, 0, 4);
     }
 }

@@ -44,6 +44,7 @@ public sealed class Plugin : IDalamudPlugin
     public Utilities.UtilityService Utilities { get; }
     internal Store.MannequinListingService Listings { get; }
     internal Store.BillingService Billing { get; }
+    internal Store.OwedInvoiceService OwedInvoices { get; }
     internal Store.StoreService Store { get; }
     internal Store.FriendTransferService Friends { get; }
     public string SettingsError { get; private set; } = string.Empty;
@@ -80,6 +81,7 @@ public sealed class Plugin : IDalamudPlugin
             Store = new Store.StoreService(this);
             Friends = new Store.FriendTransferService(this);
             Billing = new Store.BillingService(this);
+            OwedInvoices = new Store.OwedInvoiceService(this);
             Listings = new Store.MannequinListingService(this);
             Trader.Diagnostic = Workflow.RecordTradeDiagnostic;
             Fuel.Diagnostic = message => Workflow.RecordDiagnostic("fuel purchase " + message);
@@ -195,6 +197,7 @@ public sealed class Plugin : IDalamudPlugin
         catch (Exception ex) { StopAll(); Record($"Operation stopped: {ex.Message}"); Log.Error(ex, "Runner update failed"); }
         // Catalogue failures never interrupt gameplay automation, and credentials never enter diagnostics.
         Billing.Update();
+        OwedInvoices.Update();
         try { Store.Update(); } catch { Log.Warning("Private catalogue update failed; gameplay is unaffected."); }
         if (lastStatus != Trader.Status) { lastStatus = Trader.Status; Record(lastStatus); }
         if (lastFuelStatus != Fuel.Status) { lastFuelStatus = Fuel.Status; Record(lastFuelStatus); }
@@ -232,6 +235,7 @@ public sealed class Plugin : IDalamudPlugin
         Workflow.Dispose();
         Listings.Dispose();
         Billing.Dispose();
+        OwedInvoices.Dispose();
         Store.Dispose();
         Friends.Dispose();
         Fuel.Stop();

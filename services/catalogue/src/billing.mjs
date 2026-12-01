@@ -56,6 +56,22 @@ export async function billing(request,env,path,credential,h) {
  const permittedInvoice=async r=>credential.role==='owner'||credential.role==='reader'&&r.reader_id===credential.id||credential.role==='publisher'&&!(await db.prepare(`SELECT 1 FROM invoice_requests i WHERE i.invoice_id=? AND i.source_id NOT IN (SELECT value FROM json_each(?)) LIMIT 1`).bind(r.id,scope).first());
  const invoiceView=r=>({id:r.id,readerId:r.reader_id,friendLabel:r.friend_label,createdAt:r.created_at,lines:JSON.parse(r.lines),total:r.total,requestIds:JSON.parse(r.request_ids),paid:!!r.paid,paidAt:r.paid_at,revision:r.revision,note:r.note});
  const listingView=r=>({id:r.id,invoiceId:r.invoice_id,profileId:r.profile_id,sourceId:r.source_id,profile:JSON.parse(r.profile),amount:r.amount,state:r.state,createdAt:r.created_at,updatedAt:r.updated_at,detail:r.detail});
+ // A reader-facing projection: no publisher/peer IDs, furnishing coordinates,
+ // payment selection rules, internal progress errors or owner notes.
+ if(path==='/v1/billing/owed'&&request.method==='GET') {
+  if(credential.role!=='reader')fail(403,'Use a friend invitation to view invoices owed.');
+  const cursor=new URL(request.url).searchParams.get('before')||'~';
+  const rows=(await db.prepare(`SELECT i.*,l.state AS listing_state,l.profile AS listing_profile,l.updated_at AS listing_updated
+   FROM invoices i LEFT JOIN invoice_listings l ON l.id=(SELECT id FROM invoice_listings WHERE invoice_id=i.id AND state!='cancelled' ORDER BY created_at DESC,id DESC LIMIT 1)
+   WHERE i.reader_id=? AND i.id<? ORDER BY i.id DESC LIMIT 100`).bind(credential.id,cursor).all()).results;
+  const store=await db.prepare('SELECT name FROM store WHERE id=1').first();
+  return reply({storeName:store?.name||'Private store',items:rows.map(r=>{
+   const p=r.listing_profile?JSON.parse(r.listing_profile):null;
+   return {id:r.id,createdAt:r.created_at,lines:JSON.parse(r.lines),total:r.total,requestIds:JSON.parse(r.request_ids),paid:!!r.paid,paidAt:r.paid_at,
+    payment:p?{state:r.listing_state,updatedAt:r.listing_updated,seller:p.characterName,world:p.world,houseAddress:p.houseAddress,mannequin:p.label,retainer:p.retainerName,
+     item:p.paymentItem??(p.itemId>0?{itemId:p.itemId,highQuality:p.highQuality,name:null}:null)}:null};
+  }),next:rows.length===100?rows.at(-1).id:null});
+ }
  if(path==='/v1/billing/activity'&&request.method==='GET') {
   admin();const cursor=new URL(request.url).searchParams.get('before')||'~';
   const rows=(await db.prepare(`SELECT * FROM transfer_orders WHERE id<? AND (?='owner' OR source_id IN (SELECT value FROM json_each(?))) ORDER BY id DESC LIMIT 100`).bind(cursor,credential.role,scope).all()).results;
@@ -177,7 +193,14 @@ export async function billing(request,env,path,credential,h) {
   if(row.state==='created'||row.state==='cancelled'){if(x.state!==row.state)fail(409,'Listing task is already terminal.');return reply({ok:true});}
   if(row.state==='queued'&&x.state==='created')fail(409,'Claim the listing task before completing it.');
   if(row.state==='attention'&&x.state==='active')fail(409,'Inspect the existing listing before attempting another task.');
-  const updated=await db.prepare('UPDATE invoice_listings SET state=?,detail=?,updated_at=?,claim_id=? WHERE id=? AND state=? AND (claim_id IS NULL OR claim_id=?)').bind(x.state,x.detail,now,x.claimId,row.id,row.state,x.claimId).run();if(!updated.meta.changes)fail(409,'Listing task changed. Refresh before continuing.');return reply({ok:true});
+  const profile=JSON.parse(row.profile);
+  if(x.paymentItem!=null){
+   const item=x.paymentItem;
+   if(x.state!=='created'||!Number.isInteger(item.itemId)||item.itemId<2||item.itemId>10000000||typeof item.highQuality!=='boolean')fail(400,'Invalid listed payment item.');
+   if(profile.itemId>0&&(profile.itemId!==item.itemId||profile.highQuality!==item.highQuality))fail(400,'Listed item does not match the payment profile.');
+   profile.paymentItem={itemId:item.itemId,highQuality:item.highQuality,name:label(item.name)};
+  }
+  const updated=await db.prepare('UPDATE invoice_listings SET state=?,detail=?,updated_at=?,claim_id=?,profile=? WHERE id=? AND state=? AND (claim_id IS NULL OR claim_id=?)').bind(x.state,x.detail,now,x.claimId,JSON.stringify(profile),row.id,row.state,x.claimId).run();if(!updated.meta.changes)fail(409,'Listing task changed. Refresh before continuing.');return reply({ok:true});
  }
  fail(404,'Not found.');
 }

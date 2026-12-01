@@ -39,7 +39,7 @@ public sealed class WorkspacePreferencesTests
         Assert.Equal(1, preferences.TransferPage);
         Assert.Equal(0, preferences.ConnectionPage);
         Assert.Equal(0, preferences.FuelPage);
-        Assert.Equal(3, preferences.StorePage);
+        Assert.Equal(4, preferences.StorePage); // Invoices is the fifth store page.
         Assert.Equal(4, preferences.Accent);
     }
 

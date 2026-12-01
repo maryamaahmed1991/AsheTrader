@@ -50,9 +50,21 @@ internal sealed partial class StorePanel
     private int invoiceStateFilter;
     private int invoiceView;
     private static readonly string[] InvoiceViews = ["Issued invoices", "Create invoice", "Payment setup"];
+    private static readonly string[] InvoiceSides = ["Issued by me", "Owed by me"];
     private readonly Dictionary<string, int> requestPages = [];
 
     private void DrawInvoices()
+    {
+        var side = plugin.Config.Ui.InvoiceSide;
+        if (side < 0) side = plugin.Billing.Access == null ? 1 : 0;
+        if (TraderStyle.Tabs("InvoiceSide", InvoiceSides, ref side))
+        { plugin.Config.Ui.InvoiceSide = side; plugin.Save(); }
+        ImGui.Spacing();
+        if (side == 1) DrawOwedInvoices();
+        else DrawOwnerInvoices();
+    }
+
+    private void DrawOwnerInvoices()
     {
         var billing = plugin.Billing; billing.EnsureLoaded();
         if (billing.Access == null) { TraderStyle.EmptyState("Connect your store", "An owner or publisher credential is needed to manage invoices."); return; }

@@ -665,6 +665,10 @@ test('hosted delivery, billing and device links work end to end without cross-st
  const invoice={id:crypto.randomUUID(),requestIds:[request.id],prices:[]};
  assert.equal((await a.call('/v1/billing/invoices',a.owner,'POST',invoice)).status,201);
  assert.equal((await a.call('/v1/billing/invoices',a.owner)).body.items[0].total,100);
+ assert.equal((await a.call('/v1/billing/owed',reader.token)).body.items[0].total,100);
+ assert.equal((await b.call('/v1/billing/owed',reader.token)).status,401);
+ const otherReader=(await b.call('/v1/keys',b.owner,'POST',{role:'reader',label:'Other friend'})).body;
+ assert.equal((await b.call('/v1/billing/owed',otherReader.token)).body.items.length,0);
  assert.equal((await b.call('/v1/billing/invoices',b.owner)).body.items.length,0);
  assert.equal((await b.call('/v1/billing/invoices',b.owner,'POST',invoice)).status,403);
  const profile={id:crypto.randomUUID(),peerId:peer,label:'Mannequin',characterId:'123',characterName:'Supplier',world:'Faerie',houseAddress:'ls-house:54:9:9:33',retainerName:'Retainer',itemId:5001,highQuality:false,position:[1,0,2],dataId:123,territoryId:1249};
@@ -688,4 +692,54 @@ test('store cap and concurrent reader quota are atomic, selected access excludes
  await g.call('/v1/transfers/grants',g.owner,'PUT',{...g.grant,items:[{itemId:10155,highQuality:false}]});
  await g.call('/v1/transfers/offer',g.p.token,'PUT',{...g.offer,revision:1,items:[...g.items,{itemId:2,highQuality:false,name:'New item',quantity:50}]});
  assert.equal((await g.call('/v1/transfers/offers',g.r.token)).body[0].items.length,1);
+});
+
+test('owed invoices are reader-isolated and track listing readiness and owner-recorded payment',async()=>{
+ const f=await removableMannequinFixture(),other=await f.key();
+ for(const secret of [f.owner,f.p.token])assert.equal((await f.call('/v1/billing/owed',secret)).status,403);
+ assert.equal((await f.call('/v1/billing/owed',other.token)).body.items.length,0);
+ let item=(await f.call('/v1/billing/owed',f.r.token)).body.items[0];
+ assert.equal(item.id,f.invoice.id);assert.equal(item.payment,null);assert.equal(item.total,1500);
+ await f.call('/v1/billing/listings',f.owner,'POST',f.intent);
+ assert.equal((await f.call('/v1/billing/owed',f.r.token)).body.items[0].payment.state,'queued');
+ const path=`/v1/billing/listings/${f.intent.id}`,claimId=crypto.randomUUID();
+ const gear={itemId:f.profile.itemId,highQuality:f.profile.highQuality,name:'Copper Ring'};
+ assert.equal((await f.call(path,f.p.token,'PUT',{state:'active',claimId,detail:'',paymentItem:gear})).status,400);
+ await f.call(path,f.p.token,'PUT',{state:'active',claimId,detail:'Private internal diagnostic'});
+ assert.equal((await f.call(path,f.p.token,'PUT',{state:'created',claimId,detail:'',paymentItem:{...gear,itemId:gear.itemId+1}})).status,400);
+ assert.equal((await f.call(path,f.p.token,'PUT',{state:'created',claimId,detail:'Listed',paymentItem:gear})).status,200);
+ item=(await f.call('/v1/billing/owed',f.r.token)).body.items[0];
+ assert.equal(item.payment.state,'created');assert.deepEqual(item.payment.item,gear);
+ assert.equal(item.payment.houseAddress,f.profile.houseAddress);assert.equal(item.payment.retainer,f.profile.retainerName);
+ for(const key of ['readerId','note','sourceId','profile','peerId','characterId','position','detail','paymentPatterns'])assert.ok(!JSON.stringify(item).includes('"'+key+'":'));
+ const paid=`/v1/billing/invoices/${f.invoice.id}/payment`;
+ assert.equal((await f.call(paid,f.r.token,'PUT',{paid:true,note:'',revision:1})).status,403);
+ await f.call(paid,f.owner,'PUT',{paid:true,note:'Internal note',revision:1});
+ item=(await f.call('/v1/billing/owed',f.r.token)).body.items[0];assert.equal(item.paid,true);assert.ok(item.paidAt);
+ await f.call(`/v1/keys/${f.r.id}`,f.owner,'DELETE');
+ assert.equal((await f.call('/v1/billing/owed',f.r.token)).status,401);
+});
+
+test('owed invoices paginate beyond 100 with per-invoice listing selection and cancelled attempts excluded',async()=>{
+ const f=await removableMannequinFixture();
+ await f.call('/v1/billing/listings',f.owner,'POST',f.intent);
+ await f.call(`/v1/billing/listings/${f.intent.id}/cancel`,f.owner,'POST',{});
+ assert.equal((await f.call('/v1/billing/owed',f.r.token)).body.items[0].payment,null);
+ for(let n=0;n<105;n++){
+  const id=crypto.randomUUID();
+  f.db.prepare('INSERT INTO invoices(id,reader_id,friend_label,created_at,lines,total,request_ids,fingerprint) SELECT ?,reader_id,friend_label,created_at,lines,total,request_ids,? FROM invoices WHERE id=?').run(id,id,f.invoice.id);
+ }
+ const first=(await f.call('/v1/billing/owed',f.r.token)).body;
+ assert.equal(first.items.length,100);assert.ok(first.next);
+ const second=(await f.call('/v1/billing/owed?before='+first.next,f.r.token)).body;
+ assert.equal(second.items.length,6);assert.equal(second.next,null);
+ assert.equal(new Set([...first.items,...second.items].map(x=>x.id)).size,106);
+ assert.ok([...first.items,...second.items].every(x=>x.payment===null));
+ const intent={...f.intent,id:crypto.randomUUID()};await f.call('/v1/billing/listings',f.owner,'POST',intent);
+ const path=`/v1/billing/listings/${intent.id}`,claimId=crypto.randomUUID();
+ await f.call(path,f.p.token,'PUT',{state:'active',claimId,detail:''});
+ assert.equal((await f.call(path,f.p.token,'PUT',{state:'created',claimId,detail:''})).status,200);
+ const all=[...(await f.call('/v1/billing/owed',f.r.token)).body.items,...(await f.call('/v1/billing/owed?before='+first.next,f.r.token)).body.items];
+ assert.equal(all.filter(i=>i.payment!==null).length,1);
+ assert.equal(all.find(i=>i.id===f.invoice.id).payment.item.itemId,f.profile.itemId);
 });
