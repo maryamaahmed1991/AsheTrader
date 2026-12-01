@@ -34,7 +34,7 @@ public sealed class AllaganToolsClient
 
     /// <summary>Reads an offline character and every AR-known retainer; never initiates login or gameplay.</summary>
     public bool TryReadCharacter(ulong characterId, uint itemId, bool highQuality,
-        out AllaganCharacterInventorySnapshot? snapshot, out string error)
+        out AllaganCharacterInventorySnapshot? snapshot, out string error, bool includeRetainers = true)
     {
         snapshot = null;
         if (!IsAvailable) { error = "Allagan Tools is unavailable. Enable it on this PC, then resume the job."; return false; }
@@ -43,6 +43,13 @@ public sealed class AllaganToolsClient
             var item = Plugin.DataManager.GetExcelSheet<Item>().GetRowOrDefault(itemId);
             if (!item.HasValue || item.Value.StackSize == 0 || item.Value.IsUntradable)
                 throw new InvalidDataException("The selected item cannot be traded.");
+            var bags = ReadInventory(characterId, false, itemId, highQuality, item.Value.StackSize);
+            if (!includeRetainers)
+            {
+                snapshot = new(characterId, bags.Quantity, bags.Capacity, item.Value.StackSize, DateTimeOffset.UtcNow, []);
+                error = string.Empty;
+                return true;
+            }
             // AT only maps retainers for the active character. AR's detached offline roster supplies
             // the owner IDs for any registered character without changing its login or configuration.
             var roster = Plugin.PluginInterface.GetIpcSubscriber<ulong, CharacterRetainerWireData?>(
@@ -52,7 +59,6 @@ public sealed class AllaganToolsClient
             if (roster.RetainerData.Count > 10 || roster.RetainerData.Any(x => x.RetainerID == 0 || x.RetainerID == characterId || string.IsNullOrWhiteSpace(x.Name))
                 || roster.RetainerData.Select(x => x.RetainerID).Distinct().Count() != roster.RetainerData.Count)
                 throw new InvalidDataException("AutoRetainer's cached retainer roster is incomplete or incompatible.");
-            var bags = ReadInventory(characterId, false, itemId, highQuality, item.Value.StackSize);
             var retainers = new List<AllaganRetainerInventorySnapshot>();
             foreach (var retainer in roster.RetainerData)
             {

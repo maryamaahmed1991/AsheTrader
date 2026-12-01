@@ -129,6 +129,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
 
     private void DrawPairing()
     {
+        if (ConnectionWizardVisible) { DrawConnectionWizard(); return; }
         TraderStyle.Guide("Your game clients, connected", "Pair once. Build jobs on the coordinator and let both accounts work together.");
         DrawClientLocation();
         var coordinator = CoordinatorRole;

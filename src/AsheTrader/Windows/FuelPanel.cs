@@ -7,7 +7,7 @@ using Lumina.Excel.Sheets;
 namespace AsheTrader.Windows;
 
 /// <summary>Local fuel queues are configured around worlds and shared FC credit pools.</summary>
-internal sealed class FuelPanel(Plugin plugin)
+internal sealed partial class FuelPanel(Plugin plugin)
 {
     private string filter = "";
     private bool selectedOnly;
@@ -155,6 +155,7 @@ internal sealed class FuelPanel(Plugin plugin)
             }
             ImGui.EndDisabled();
             if (ImGui.IsItemHovered()) ImGui.SetTooltip("Copy this PC's queue state for troubleshooting. Includes character and retainer identifiers; excludes pairing keys and chat.");
+            if (!queue.HasUnfinishedRun) DrawFuelEstimate(preview);
             if (TransferLocked) UiTone.Wrapped(UiTone.Warning, "Finish the transfer job before starting fuel purchases.");
             if (!string.IsNullOrEmpty(queue.HistoryStatus)) UiTone.Wrapped(UiTone.Warning, queue.HistoryStatus);
         }

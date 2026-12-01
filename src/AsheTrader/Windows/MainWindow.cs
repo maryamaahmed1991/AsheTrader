@@ -106,8 +106,9 @@ public sealed class MainWindow : Window
             }
             else if (selectedPage is 0 or 12)
             {
+                if (workflowPanel.DrawConnectionSetupEntry()) selectedPage = 0;
                 var tab = selectedPage == 12 ? 1 : 0;
-                if (TraderStyle.Tabs("ConnectionViews", ConnectionTabs, ref tab)) selectedPage = tab == 1 ? 12 : 0;
+                if (!workflowPanel.ConnectionWizardVisible && TraderStyle.Tabs("ConnectionViews", ConnectionTabs, ref tab)) selectedPage = tab == 1 ? 12 : 0;
             }
             if (selectedPage <= 3) selectedPage = workflowPanel.Draw(selectedPage);
             else if (selectedPage == 6) itemSearchPanel.Draw();

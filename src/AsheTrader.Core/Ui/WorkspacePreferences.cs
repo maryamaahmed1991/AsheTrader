@@ -10,9 +10,12 @@ public sealed class WorkspacePreferences
     public int StorePage { get; set; } = -1;
     public int Accent { get; set; }
     public bool HighContrast { get; set; }
+    public ConnectionSetupProgress ConnectionSetup { get; set; } = new();
 
     public void Normalize()
     {
+        ConnectionSetup ??= new();
+        ConnectionSetup.Normalize();
         if (!WorkspaceNavigation.IsPage(Page)) Page = 1;
         if (!WorkspaceNavigation.IsTransfer(TransferPage)) TransferPage = 1;
         if (ConnectionPage is not (0 or 12)) ConnectionPage = 0;
