@@ -49,14 +49,17 @@ internal sealed partial class StorePanel
             ImGui.PopID();return;
         }
         UiTone.Wrapped(TraderStyle.Muted,$"What may {friend.Label} see and request from {source.Label}?");
-        if(ImGui.RadioButton("Selected items",friendItemMode==1)){friendItemMode=1;confirmItemAccess=false;}
-        if(ImGui.RadioButton("All current and future items",friendItemMode==2)){friendItemMode=2;confirmItemAccess=false;}
-        if(ImGui.RadioButton("No access",friendItemMode==0)){friendItemMode=0;confirmItemAccess=false;}
+        var inlineModes=ImGui.GetContentRegionAvail().X>=TraderStyle.Px(660);
+        if(TraderStyle.Choice("SpecificStock","Selected items",UiIcon.Items,friendItemMode==1)){friendItemMode=1;confirmItemAccess=false;}
+        if(inlineModes)ImGui.SameLine();
+        if(TraderStyle.Choice("AllStock","All current and future items",UiIcon.Store,friendItemMode==2)){friendItemMode=2;confirmItemAccess=false;}
+        if(inlineModes)ImGui.SameLine();
+        if(TraderStyle.Choice("NoStock","No access",UiIcon.Close,friendItemMode==0)){friendItemMode=0;confirmItemAccess=false;}
         if(friendItemMode==1)
         {
             ImGui.SetNextItemWidth(-1);ImGui.InputTextWithHint("##permissionSearch","Find an item…",ref friendItemFilter,100);
-            if(ImGui.SmallButton("Select all currently published")){foreach(var i in stock)allowedItems.Add(new(i.ItemId,i.HighQuality));confirmItemAccess=false;}
-            ImGui.SameLine();if(ImGui.SmallButton("Select none")){allowedItems.Clear();confirmItemAccess=false;}
+            if(TraderStyle.SmallAction("Select all currently published")){foreach(var i in stock)allowedItems.Add(new(i.ItemId,i.HighQuality));confirmItemAccess=false;}
+            ImGui.SameLine();if(TraderStyle.SmallAction("Select none")){allowedItems.Clear();confirmItemAccess=false;}
             if(stock.Length==0)ImGui.TextWrapped("Publish this PC's delivery stock in My stock first. Existing selections below are preserved.");
             var listHeight=Math.Clamp(stock.Length*ImGui.GetFrameHeightWithSpacing()+TraderStyle.Px(16),TraderStyle.Px(80),TraderStyle.Px(240));
             if(ImGui.BeginChild("AllowedItemList",new Vector2(0,listHeight),true))

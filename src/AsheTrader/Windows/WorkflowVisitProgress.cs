@@ -9,7 +9,7 @@ public sealed partial class WorkflowPanel
 {
     private void DrawVisitProgress(CoordinatorRun run)
     {
-        TraderStyle.Section(run.Job.Definition.Name, "Character visits · items share preparation, travel and trade windows");
+        TraderStyle.Guide(run.Job.Definition.Name, "Items share preparation, travel and trade windows. Each participant's current activity appears below.");
         UiTone.Status(run.Status);
         if (run.Visit is { } visit)
         {
@@ -17,18 +17,14 @@ public sealed partial class WorkflowPanel
                     ImGuiTableFlags.SizingStretchSame))
             {
                 ImGui.TableNextColumn();
-                ImGui.TextColored(TraderStyle.Text, PeerName(visit.SenderPeerId));
-                ImGui.TextWrapped(CharacterName(visit.SenderId));
-                UiTone.Wrapped(UiTone.Info, VisitStage(visit.Sender.Stage));
+                TraderStyle.Participant(CharacterName(visit.SenderId),"Sender · "+PeerName(visit.SenderPeerId),VisitStage(visit.Sender.Stage),VisitIcon(visit.Sender.Stage),visit.Sender.Stage==VisitPreparationStage.Ready);
                 ImGui.TableNextColumn();
-                ImGui.TextColored(TraderStyle.Text, PeerName(visit.ReceiverPeerId));
-                ImGui.TextWrapped(CharacterName(visit.ReceiverId));
-                UiTone.Wrapped(UiTone.Info, VisitStage(visit.Receiver.Stage));
+                TraderStyle.Participant(CharacterName(visit.ReceiverId),"Receiver · "+PeerName(visit.ReceiverPeerId),VisitStage(visit.Receiver.Stage),VisitIcon(visit.Receiver.Stage),visit.Receiver.Stage==VisitPreparationStage.Ready);
                 ImGui.EndTable();
             }
             ImGui.Spacing();
             UiTone.Wrapped(TraderStyle.Accent, "This visit: " + string.Join(", ", visit.Lines.Select(line => ItemLabel(run.VisitItems[line.ItemIndex].Definition))));
-            ImGui.TextWrapped($"Meeting on {run.MeetingWorldName} · {run.MeetingDataCenterName}");
+            TraderStyle.StatusLine($"{run.MeetingWorldName} · {run.MeetingDataCenterName}",TraderStyle.Muted,UiIcon.Pin);
             if (run.VisitBatch is { Lines.Count: > 0 } batch)
                 foreach (var line in batch.Lines)
                     ImGui.TextWrapped($"Agreed offer: {ItemLabel(run.VisitItems[line.ItemIndex].Definition)} × {line.Quantity:N0}");
@@ -38,7 +34,7 @@ public sealed partial class WorkflowPanel
         foreach (var item in run.VisitItems.Values.OrderBy(item => item.ItemIndex))
         {
             ImGui.PushID($"visitProgress{item.ItemIndex}");
-            ImGui.TextColored(TraderStyle.Text, ItemLabel(item.Definition));
+            ItemIcons.Draw(item.Definition.ItemId,item.Definition.HighQuality); ImGui.TextColored(TraderStyle.Text, ItemLabel(item.Definition));
             DrawSkipNotices(item.SkippedCharacters, item.ItemSkipReason);
             if (item.Journal != null)
             {
@@ -78,5 +74,13 @@ public sealed partial class WorkflowPanel
         VisitPreparationStage.Travel => "Travelling to the meeting point",
         VisitPreparationStage.Ready => "Ready to trade",
         _ => "Checking carried items and space",
+    };
+    private static UiIcon VisitIcon(VisitPreparationStage stage) => stage switch
+    {
+        VisitPreparationStage.Login=>UiIcon.Person,
+        VisitPreparationStage.Withdraw or VisitPreparationStage.Deposit=>UiIcon.Items,
+        VisitPreparationStage.Travel=>UiIcon.Pin,
+        VisitPreparationStage.Ready=>UiIcon.Check,
+        _=>UiIcon.Clock,
     };
 }

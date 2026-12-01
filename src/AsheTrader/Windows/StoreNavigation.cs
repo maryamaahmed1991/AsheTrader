@@ -38,7 +38,7 @@ internal sealed partial class StorePanel
             DrawDeliveryBanner();
             if (plugin.Store.Error.Length > 0) UiTone.Wrapped(UiTone.Warning, plugin.Store.Error);
             if (plugin.Friends.Error.Length > 0) UiTone.Wrapped(UiTone.Warning, plugin.Friends.Error);
-            if (notice.Length > 0) { ImGui.TextWrapped(notice); if (ImGui.SmallButton("Dismiss##storeNotice")) notice = ""; }
+            if (notice.Length > 0) { ImGui.TextWrapped(notice); if (TraderStyle.SmallAction("Dismiss##storeNotice")) notice = ""; }
             switch (storePage)
             {
                 case StorePage.Shop: DrawShop(); break;
@@ -71,7 +71,7 @@ internal sealed partial class StorePanel
             .Concat(plugin.Store.Publisher is { } publisher ? [publisher] : Array.Empty<StoreAccess>()).DistinctBy(a => a.Url).ToArray();
         if (access.Length == 0)
         {
-            TraderStyle.Section("Shop", "Browse a catalogue or request items for your character.");
+            TraderStyle.Guide("Shop", "Browse a catalogue or request items for your character.");
             ImGui.TextWrapped("Have an invitation? Connect it to see your friend's stock.");
             if (TraderStyle.PrimaryButton("Connect an invitation")) OpenStorePage(StorePage.People);
             return;
@@ -87,18 +87,20 @@ internal sealed partial class StorePanel
             { shopAccess = a; shopCatalogue = a.Role != "reader"; friendSource = ""; friendCart.Clear(); confirmFriendRequest = false; shopLoadedIdentity = ""; browsePage = 0; }
             ImGui.EndCombo();
         }
-        if (ImGui.Button("Refresh stock")) RefreshShop();
+        if (TraderStyle.ActionButton("Refresh stock")) RefreshShop();
         ImGui.SameLine(); StoreHelp("ShopStockHelp", "Catalogue and delivery stock", "Available to request shows only items the owner has offered for delivery from a particular PC, after reservations. The catalogue is a separate, view-only selection and can include other items. Both are published cache snapshots. Delivery needs both games running; viewing the catalogue does not.");
         ImGui.EndDisabled();
         // Fetch hosted snapshots while visible; keep review quotes stable until submitted or backed out.
         var identity = shopAccess.Url + "/" + shopAccess.Role;
         if ((shopLoadedIdentity != identity || Environment.TickCount64 >= nextShopRefresh) && !plugin.Store.Busy && !plugin.Friends.Busy && plugin.Friends.Active == null && !plugin.Friends.HasPendingRequest) RefreshShop();
-        ImGui.TextDisabled(plugin.Store.Busy || plugin.Friends.Busy ? "Refreshing stock…" : "Stock refreshes automatically every 30 seconds.");
+        if(plugin.Store.Busy || plugin.Friends.Busy) TraderStyle.Loading("Refreshing stock…");
+        else TraderStyle.Badge("Auto-refresh on",TraderStyle.Success);
+        TraderStyle.Tooltip("Stock refreshes every 30 seconds while this page is open. Counts are published snapshots, not live inventory checks.");
         if (shopAccess.Role != "reader") shopCatalogue = true;
         ImGui.BeginDisabled(shopAccess.Role != "reader");
-        if (ImGui.RadioButton("Available to request", !shopCatalogue)) shopCatalogue = false;
+        if (TraderStyle.Choice("RequestMode","Request items",UiIcon.Send,!shopCatalogue)) shopCatalogue = false;
         ImGui.EndDisabled(); ImGui.SameLine();
-        if (ImGui.RadioButton("View catalogue", shopCatalogue)) shopCatalogue = true;
+        if (TraderStyle.Choice("CatalogueMode","Browse catalogue",UiIcon.Store,shopCatalogue)) shopCatalogue = true;
         ImGui.Separator();
         if (shopCatalogue)
         {
@@ -121,7 +123,7 @@ internal sealed partial class StorePanel
     {
         if (plugin.Store.Publisher == null)
         {
-            TraderStyle.Section("Supply items from this PC", "Connect this PC before choosing what to share.");
+            TraderStyle.Guide("Supply items from this PC", "Connect this PC before choosing what to share.");
             if (TraderStyle.PrimaryButton("Set up this PC")) OpenStorePage(StorePage.People);
             return;
         }

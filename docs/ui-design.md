@@ -1,3 +1,41 @@
+# Visual interaction refresh — 0.9.2.0
+
+The audit found that repeated subtitles, text-only actions, radio lists and sentence-based totals made the product require too much reading. The information architecture and operational safeguards remain in place; this pass changes the visual interaction layer across all major areas.
+
+References revisited on 1 December 2026:
+
+- [Linear's redesign](https://linear.app/now/how-we-redesigned-the-linear-ui): clear application chrome, consistent alignment and less competing explanatory content.
+- [NN/g: Icon Usability](https://www.nngroup.com/articles/icon-usability/): icons improve recognition when familiar; retain short visible labels for actions rather than making users guess.
+- [NN/g: Progressive Disclosure](https://www.nngroup.com/articles/progressive-disclosure/): make the primary task visible and reveal instructions and advanced details on request.
+
+## Applied system
+
+`TraderVisuals` supplies a single scalable line-icon family, native-behavior action buttons, choice controls, numbered setup steps, metric summaries, participant activity, help popups, accent swatches and a loading indicator. `TraderStyle` owns the neutral/slate surface hierarchy and semantic tokens. `TraderComponents` owns tabs, search, toggles and empty states. No extra icon font or texture pack is required. Existing game item icons remain cached through `ItemIcons`.
+
+| Area | Visual changes |
+| --- | --- |
+| Shell | Compact branded sidebar, consistent icons, accent selection rail, icon page heading and connection indicator; contextual header help retained. |
+| Transfers | Numbered recipient/provider/meeting setup, icon actions throughout jobs/schedules/history/manual trading, visual sender/receiver summaries and item icons in activity. |
+| Inventory | Search affordance, compact saved-list actions, loading indicator, full-label toggle hit target, visual selected-item count and a purposeful empty state. |
+| Stores | Icon tabs/actions, request/catalogue choices, provider/item/publish steps, friend/client invitations and permission mode selectors. Existing permission confirmations and draft/published distinction remain. |
+| Invoices | Separate delivery, unpaid-invoice and gil metrics; shared action styling for billing and mannequin setup. |
+| Fuel | Buyer/purchased/stored summaries, distinct automatic/house/caretaker controls and budget modes, route help on demand, visible invalid destination warnings. |
+| Utilities | Selected-character metric, recognizable queue controls and retained eligibility/error information. |
+| Connections | Same/separate-PC choices, coordinator/worker choices, client summaries and setup instructions in help. |
+| Settings | Named accent swatches with selected checkmark; whole toggle labels are clickable. |
+
+Instructional copy moves to explicitly labeled help controls. Errors, incomplete counts, access restrictions, confirmation consequences and recovery state remain visible. Choice states use shape/border/text as well as color. Native ImGui buttons still perform hit testing, keyboard navigation and disabled handling; custom drawing is only presentation. Large data sources retain existing pagination, caches and bounded icon loading. Loading motion is confined to actual pending inventory/store reads.
+
+## Verification and limits
+
+- 1,170 core regression tests and six native dispatch checks passed; release build has no warnings/errors.
+- Native ImGui interaction checks passed for icon-action activation, disabled actions, clicking a toggle's label, and numbered step selection.
+- Rendered component/shell fixtures for eight areas at 1180×820, 880×620 and 150% scale. These use sample bodies/data and are not screenshots of live gameplay.
+- Also rendered the production local-client and store people/permission/hosting panels with fixture services at normal, narrow and 150% sizes. Checked clipping, selected states, disabled actions and readable help affordances.
+- Small layouts stack metrics/steps and use the existing compact tab selector. Long data panels remain scrollable. This is not an exhaustive in-game font/texture or workflow test; user verification in Dalamud remains necessary.
+- No changes to transfer, stock, invoice, scheduling, purchase or network services. Existing configurations and pending jobs remain compatible.
+
+---
 # Workspace UI design — 0.8.0.0
 
 ## Audit and hierarchy

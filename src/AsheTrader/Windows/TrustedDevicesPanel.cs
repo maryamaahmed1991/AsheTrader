@@ -54,10 +54,10 @@ public sealed partial class WorkflowPanel
             if (Service.DeviceInvitationCode.Length > 0)
             {
                 if (TraderStyle.PrimaryButton("Copy one-time PC invitation")) ImGui.SetClipboardText(Service.DeviceInvitationCode);
-                ImGui.SameLine(); if (ImGui.Button("Hide code")) plugin.QueueAction(Service.DismissDeviceInvitation);
+                ImGui.SameLine(); if (TraderStyle.ActionButton("Hide code")) plugin.QueueAction(Service.DismissDeviceInvitation);
             }
             if (Service.DeviceSetupStatus.Length > 0) UiTone.Status(Service.DeviceSetupStatus);
-            ImGui.TextWrapped("Private inventories sync directly between trusted PCs. Friends only see your published store selection. Live trades require a reachable local-network connection.");
+            TraderStyle.HelpText("Privacy & connectivity", "Private inventories sync directly between trusted PCs. Friends only see your published store selection. Live trades require a reachable local-network connection.");
         }
         TraderStyle.EndCard();
     }

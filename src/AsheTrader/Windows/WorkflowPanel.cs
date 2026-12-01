@@ -68,7 +68,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
                 if (TraderStyle.BeginCard("Notice"))
                 {
                     UiTone.Status(notice);
-                    if (ImGui.SmallButton("Dismiss")) notice = string.Empty;
+                    if (TraderStyle.SmallAction("Dismiss")) notice = string.Empty;
                 }
                 TraderStyle.EndCard();
             }
@@ -129,7 +129,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
 
     private void DrawPairing()
     {
-        TraderStyle.Section("Your game clients, connected", "Pair once. Build jobs on the coordinator and let both accounts work together.");
+        TraderStyle.Guide("Your game clients, connected", "Pair once. Build jobs on the coordinator and let both accounts work together.");
         DrawClientLocation();
         var coordinator = CoordinatorRole;
         if (!Settings.SameComputer || Service.HasTrustedPeer || Service.HasHostedDeviceLink) DrawTrustedDevices();
@@ -143,13 +143,11 @@ public sealed partial class WorkflowPanel(Plugin plugin)
             {
                 ImGui.TableNextRow(); ImGui.TableNextColumn();
                 ImGui.TextColored(TraderStyle.Text, Settings.SameComputer ? "THIS INSTANCE" : "THIS PC");
-                ImGui.TextWrapped(Settings.PeerName);
-                ImGui.TextWrapped($"{plugin.Config.Characters.Count} characters · {(coordinator ? "Coordinator" : "Worker")}");
+                TraderStyle.Metric(UiIcon.Clients,Settings.PeerName,$"{plugin.Config.Characters.Count} characters · {(coordinator ? "Coordinator" : "Worker")}");
                 ImGui.TableNextColumn();
                 ImGui.TextColored(TraderStyle.Text, Settings.SameComputer ? "PAIRED INSTANCE" : "PAIRED PC");
-                ImGui.TextWrapped(Service.RemoteRoster?.Name ?? "Waiting for connection");
+                TraderStyle.Metric(UiIcon.Clients,Service.RemoteRoster?.Name ?? "Not connected",Service.RemoteRoster is { } remote ? $"{remote.Characters.Count} characters · Control {(remote.ControlEnabled ? "enabled" : "disabled")}" : "Connect with the same pairing key");
                 if (!Service.Connected && Service.RemoteRoster != null) ImGui.TextDisabled("Saved roster · PC offline");
-                ImGui.TextWrapped(Service.RemoteRoster is { } remote ? $"{remote.Characters.Count} characters · Control {(remote.ControlEnabled ? "enabled" : "disabled")}" : "Connect with the same pairing key");
                 ImGui.EndTable();
             }
             if (ReadyConnection)
@@ -253,7 +251,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
         }
         if (TraderStyle.BeginCard("Readiness"))
         {
-            TraderStyle.Section("Characters & integrations", "Characters come from AutoRetainer on each PC. Refresh after adding an alt.");
+            TraderStyle.Guide("Characters & integrations", "Characters come from AutoRetainer on each PC. Refresh after adding an alt.");
             UiTone.Status(Service.RosterStatus);
             ImGui.BeginDisabled(LocalActionRunning);
             if (TraderStyle.SecondaryButton("Refresh both rosters")) plugin.QueueAction(Service.RefreshRosters);
@@ -299,14 +297,14 @@ public sealed partial class WorkflowPanel(Plugin plugin)
         if (!coordinator)
         {
             ImGui.BeginDisabled(Service.PairingEnabled || LocalActionRunning || HasUnfinishedJob || Settings.PairingKey.Length == 0 || string.IsNullOrWhiteSpace(Settings.ConnectAddress));
-            if (ImGui.Button("Connect using manual address")) plugin.QueueAction(Service.Connect);
+            if (TraderStyle.ActionButton("Connect using manual address")) plugin.QueueAction(Service.Connect);
             ImGui.EndDisabled();
         }
         if (Settings.ExpectedRemotePeerId.HasValue)
         {
             ImGui.TextWrapped("Your paired PC's identity is remembered. Disconnect both PCs before replacing it.");
             ImGui.BeginDisabled(Service.PairingEnabled || EditingLocked);
-            if (ImGui.Button("Forget paired PC"))
+            if (TraderStyle.ActionButton("Forget paired PC"))
             {
                 plugin.QueueAction(Service.ForgetTrustedPc);
             }
@@ -314,7 +312,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
         }
         ImGui.Separator();
         ImGui.TextWrapped("Both PCs need AutoRetainer for character changes, Lifestream for travel and inn access, and vnavmesh for walking. Pause AutoRetainer's multi mode before running a job.");
-        if (ImGui.Button("Check plugins on this PC")) plugin.QueueAction(CheckDependencies);
+        if (TraderStyle.ActionButton("Check plugins on this PC")) plugin.QueueAction(CheckDependencies);
         UiTone.Status(dependencies);
         ImGui.TextWrapped("This check covers this PC only. Check plugins on the other PC as well.");
     }
@@ -323,7 +321,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
 
     private void DrawJobs()
     {
-        TraderStyle.Section("Build your delivery plan", "Choose a recipient, then assign only the items that character should receive.");
+        TraderStyle.Guide("Build your delivery plan", "Choose a recipient, then assign only the items that character should receive.");
         var job = SelectedJob;
         if (job != null) selectedJob = job.Definition.Id;
         ImGui.SetNextItemWidth(Math.Max(TraderStyle.Px(150), ImGui.GetContentRegionAvail().X - TraderStyle.Px(150)));
@@ -354,7 +352,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
             return;
         }
         if (TraderStyle.PrimaryButton("Review & run")) page = 2;
-        TraderStyle.Tabs("JobSetupSteps", JobSetupSteps, ref jobSetupStep);
+        TraderStyle.Steps("JobSetupSteps", JobSetupSteps, ref jobSetupStep);
         ImGui.BeginDisabled(EditingLocked);
         if (jobSetupStep == 0) DrawRecipientSetup(job);
         var changed = false;
@@ -362,7 +360,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
         {
             if (TraderStyle.BeginCard("SourcesAndOrder"))
             {
-                TraderStyle.Section("Providers & item priority", "Characters collect their assigned items together. Each item can use a different set of providers.");
+                TraderStyle.Guide("Providers & item priority", "Characters collect their assigned items together. Each item can use a different set of providers.");
                 var lines = job.ItemDefinitions.ToArray();
                 selectedItemIndex = Math.Clamp(selectedItemIndex, 0, lines.Length - 1);
                 ImGui.SetNextItemWidth(-1);
@@ -384,11 +382,11 @@ public sealed partial class WorkflowPanel(Plugin plugin)
                     {
                         ImGui.PushID($"order{lines[index].Id}");
                         ImGui.BeginDisabled(index == 0);
-                        var moveUp = ImGui.SmallButton("Earlier");
+                        var moveUp = TraderStyle.SmallAction("Earlier");
                         ImGui.EndDisabled();
                         ImGui.SameLine();
                         ImGui.BeginDisabled(index == lines.Length - 1);
-                        var moveDown = ImGui.SmallButton("Later");
+                        var moveDown = TraderStyle.SmallAction("Later");
                         ImGui.EndDisabled();
                         ImGui.SameLine();
                         ImGui.TextWrapped($"{index + 1}. {ItemLabel(lines[index])}");
@@ -409,7 +407,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
         {
             if (TraderStyle.BeginCard("MeetingPoint"))
             {
-                TraderStyle.Section("Meeting point", "One outdoor location. The best world is chosen automatically for each delivery.");
+                TraderStyle.Guide("Meeting point", "One outdoor location. The best world is chosen automatically for each delivery.");
                 if (job.Meeting.TerritoryId != 0) DrawLocation(job.Meeting, worldIndependent: true);
                 else UiTone.Wrapped(UiTone.Warning, "Record a meeting point before starting your first transfer.");
                 if (TraderStyle.SecondaryButton(job.Meeting.TerritoryId == 0 ? "Record my current location" : "Replace with my current location"))
@@ -465,10 +463,10 @@ public sealed partial class WorkflowPanel(Plugin plugin)
     private void DrawProviderSelection(TransferJobDefinition definition, ref bool changed)
     {
         var roster = Service.AllCharacters().ToArray();
-        if (ImGui.SmallButton("All known characters"))
+        if (TraderStyle.SmallAction("All known characters"))
         { definition.Sources = roster.Select(x => x.Character.ContentId).Distinct().ToList(); changed = true; }
         ImGui.SameLine();
-        if (ImGui.SmallButton("Clear providers")) { definition.Sources.Clear(); changed = true; }
+        if (TraderStyle.SmallAction("Clear providers")) { definition.Sources.Clear(); changed = true; }
         ImGui.SetNextItemWidth(-1);
         ImGui.InputTextWithHint("##ProviderSearch", "Find a provider by character, world or PC...", ref providerSearch, 100);
         if (ImGui.BeginChild("ProviderChoices", new Vector2(0, TraderStyle.Px(230)), true))
@@ -491,12 +489,12 @@ public sealed partial class WorkflowPanel(Plugin plugin)
             foreach (var missing in definition.Sources.Where(id => roster.All(x => x.Character.ContentId != id)).ToArray())
             {
                 UiTone.Wrapped(UiTone.Warning, $"{CharacterName(missing)} · not in the current roster");
-                if (ImGui.SmallButton($"Remove##missing{missing}")) { definition.Sources.Remove(missing); changed = true; }
+                if (TraderStyle.SmallAction($"Remove##missing{missing}")) { definition.Sources.Remove(missing); changed = true; }
             }
             if (roster.Length == 0) UiTone.Wrapped(UiTone.Warning, "Connect both PCs and refresh characters on the Connection page.");
         }
         ImGui.EndChild();
-        ImGui.TextWrapped("Carried stock is used first, then retainers. Planning reads Allagan Tools without logging into every character.");
+        TraderStyle.HelpText("Stock sources", "Carried stock is used first, then retainers. Planning reads Allagan Tools without logging into every character.");
     }
     private void DrawAutomaticRelayInfo()
     {
@@ -524,7 +522,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
 
     private void DrawReview()
     {
-        TraderStyle.Section("Review & run", "See exactly who receives each item before the PCs start moving.");
+        TraderStyle.Guide("Review & run", "See exactly who receives each item before the PCs start moving.");
         var job = SelectedJob;
         if (job == null)
         {
@@ -569,7 +567,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
                 page = 3;
             }
             ImGui.EndDisabled();
-            ImGui.TextWrapped("Inventory checks use Allagan Tools and never change characters. Missing data is reported as skipped; the available work continues.");
+            TraderStyle.HelpText("Inventory checks", "Inventory checks use Allagan Tools and never change characters. Missing data is reported as skipped; the available work continues.");
             if (ImGui.CollapsingHeader("Plugin readiness"))
             {
                 if (TraderStyle.SecondaryButton("Check plugins on this PC")) plugin.QueueAction(CheckDependencies);
@@ -580,9 +578,9 @@ public sealed partial class WorkflowPanel(Plugin plugin)
         TraderStyle.EndCard();
         if (TraderStyle.BeginCard("TravelSummary"))
         {
-            TraderStyle.Section("Travel & storage", "Providers stay on their home worlds. Recipients and relays collect from them.");
+            TraderStyle.Guide("Travel & storage", "Providers stay on their home worlds. Recipients and relays collect from them.");
             DrawLocation(job.Meeting, worldIndependent: true);
-            ImGui.TextWrapped("Relay deliveries take place on the final recipient's home world, keeping repeated deposits local. Full relays deliver their load before collecting more.");
+            TraderStyle.HelpText("Relay deliveries", "Relay deliveries take place on the final recipient's home world, keeping repeated deposits local. Full relays deliver their load before collecting more.");
             if (ImGui.CollapsingHeader("Item & recipient priorities"))
             {
                 ImGui.TextWrapped("Items share character visits and trade windows. This item order breaks ties when space is limited. Within each item, recipients fill in priority order; the remainder recipient takes stock left after earlier caps.");
@@ -657,7 +655,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
             }
         }
         ImGui.EndTable();
-        ImGui.TextWrapped("Priority is per item. Only the assignments shown above receive that item.");
+        TraderStyle.HelpText("Recipient priority", "Priority is per item. Only the assignments shown above receive that item.");
     }
 
     private static string AssignmentAmount(TransferJobDefinition definition, RecipientRule rule) => definition.QuantityMode switch
@@ -763,7 +761,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
                 if (route == null) ImGui.TextUnformatted("Bell destination: home-world inn via Lifestream");
                 else DrawLocation(route);
                 ImGui.BeginDisabled(Plugin.PlayerState.ContentId != character.ContentId);
-                if (ImGui.Button("Record bell location here"))
+                if (TraderStyle.ActionButton("Record bell location here"))
                 {
                     var id = character.ContentId;
                     plugin.QueueAction(() => CaptureStorage(id));
@@ -772,7 +770,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
                 if (route != null)
                 {
                     ImGui.SameLine();
-                    if (ImGui.Button("Use inn instead")) { Settings.StorageRoutes.Remove(character.ContentId); plugin.Save(); }
+                    if (TraderStyle.ActionButton("Use inn instead")) { Settings.StorageRoutes.Remove(character.ContentId); plugin.Save(); }
                 }
                 var retainers = Service.GetKnownRetainers(character.ContentId);
                 var allowed = Settings.AllowedRetainers.GetValueOrDefault(character.ContentId) ?? [];
@@ -1085,7 +1083,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
     {
         ImGui.Spacing();
         if (!ImGui.CollapsingHeader("Recent activity", ImGuiTreeNodeFlags.DefaultOpen)) return;
-        if (ImGui.Button("Copy activity for troubleshooting"))
+        if (TraderStyle.ActionButton("Copy activity for troubleshooting"))
             ImGui.SetClipboardText($"Ashe's Trader v{typeof(Plugin).Assembly.GetName().Version}\n{Service.ConnectionStatus}\n{Service.Status}\n{dependencySummary}\n{string.Join("\n", plugin.Activity)}");
         if (plugin.Activity.Count == 0) ImGui.TextWrapped("Actions and outcomes will appear here when a job runs.");
         foreach (var entry in plugin.Activity.Reverse()) UiTone.Status(entry);

@@ -16,8 +16,11 @@ internal sealed class WorkspaceShell
     internal int Navigation(WorkspacePreferences preferences, bool connected, string state, string version)
     {
         var selected = preferences.Page;
-        ImGui.TextColored(TraderStyle.Text, "Ashe's Trader");
-        ImGui.TextDisabled("Character operations");
+        var brand = ImGui.GetCursorScreenPos();
+        ImGui.GetWindowDrawList().AddRectFilled(brand,brand+new Vector2(TraderStyle.Px(32)),ImGui.GetColorU32(TraderStyle.Elevated),TraderStyle.Px(8));
+        TraderStyle.DrawIcon(UiIcon.Transfer,brand+new Vector2(TraderStyle.Px(16)),TraderStyle.Accent,9);
+        ImGui.Dummy(new(TraderStyle.Px(32))); ImGui.SameLine();
+        ImGui.BeginGroup(); ImGui.TextColored(TraderStyle.Text,"Ashe's"); ImGui.TextDisabled("Trader"); ImGui.EndGroup();
         ImGui.Dummy(new(0, TraderStyle.Px(8)));
         if (TraderStyle.SecondaryButton("Go to…", new(-1, 32))) OpenSearch();
         TraderStyle.Tooltip("Quick navigation · Ctrl+K while this window is focused");
@@ -39,28 +42,24 @@ internal sealed class WorkspaceShell
         }
         ImGui.EndChild(); ImGui.Separator();
         TraderStyle.Badge(state, state == "Running" ? TraderStyle.Success : state == "Paused" ? TraderStyle.Gold : TraderStyle.Muted);
-        ImGui.TextDisabled(connected ? "Paired PC connected" : "Paired PC offline");
+        TraderStyle.StatusLine(connected ? "Connected" : "Offline",connected?TraderStyle.Success:TraderStyle.Muted,UiIcon.Clients);
+        TraderStyle.Tooltip(connected ? "Your paired game client is connected." : "Your paired game client is offline. Open Connections to pair or reconnect.");
         ImGui.TextDisabled(version);
         return selected;
     }
     private static bool NavigationRow(string label, int icon, bool selected)
     {
-        var p = ImGui.GetCursorScreenPos(); var size = new Vector2(ImGui.GetContentRegionAvail().X, Math.Max(TraderStyle.Px(32), ImGui.GetFrameHeight()));
-        ImGui.PushStyleColor(ImGuiCol.Button, selected ? TraderStyle.Elevated : TraderStyle.Sidebar);
+        var p = ImGui.GetCursorScreenPos(); var size = new Vector2(ImGui.GetContentRegionAvail().X, Math.Max(TraderStyle.Px(40), ImGui.GetFrameHeight()));
+        ImGui.PushStyleColor(ImGuiCol.Button, selected ? Vector4.Lerp(TraderStyle.Sidebar,TraderStyle.Accent,.15f) : TraderStyle.Sidebar);
         ImGui.PushStyleVar(ImGuiStyleVar.FrameBorderSize, 0);
         var clicked = ImGui.Button("##" + label, size); ImGui.PopStyleVar(); ImGui.PopStyleColor();
         var color = ImGui.GetColorU32(selected ? TraderStyle.Text : TraderStyle.Muted);
         var draw = ImGui.GetWindowDrawList();
         var c = p + new Vector2(TraderStyle.Px(16), size.Y * .5f); var r = TraderStyle.Px(5);
         draw.PushClipRect(p, p + size, true);
-        // A single compact line-icon family; all shapes share the same stroke and footprint.
-        if (icon == 1) { draw.AddCircle(c - new Vector2(r * .3f), r, color, 16, TraderStyle.Px(1)); draw.AddLine(c + new Vector2(r * .4f), c + new Vector2(r * 1.2f), color, TraderStyle.Px(1)); }
-        else if (icon is 2 or 4) { draw.AddRect(c - new Vector2(r), c + new Vector2(r), color, TraderStyle.Px(1)); draw.AddLine(c - new Vector2(r, 0), c + new Vector2(r, 0), color); }
-        else if (icon == 3) { draw.AddRect(c - new Vector2(r * .7f, r), c + new Vector2(r * .7f, r), color, TraderStyle.Px(1)); draw.AddLine(c + new Vector2(r * .7f, 0), c + new Vector2(r * 1.3f, r), color); }
-        else if (icon == 5) { draw.AddRect(c - new Vector2(r * 1.2f, r * .8f), c + new Vector2(r * 1.2f, r * .5f), color); draw.AddLine(c + new Vector2(-r, r), c + new Vector2(r, r), color); }
-        else if (icon == 6) { draw.AddCircle(c, r, color, 16); draw.AddCircle(c, r * .35f, color, 12); }
-        else { draw.AddLine(c + new Vector2(-r, -r * .5f), c + new Vector2(r, -r * .5f), color); draw.AddLine(c + new Vector2(r, -r * .5f), c + new Vector2(r * .4f, -r * 1.1f), color); draw.AddLine(c + new Vector2(r, r * .5f), c + new Vector2(-r, r * .5f), color); draw.AddLine(c + new Vector2(-r, r * .5f), c + new Vector2(-r * .4f, r * 1.1f), color); }
-        draw.AddText(p + new Vector2(TraderStyle.Px(32), (size.Y - ImGui.GetTextLineHeight()) * .5f), color, label);
+        TraderStyle.DrawIcon(icon switch { 1 => UiIcon.Search, 2 => UiIcon.Store, 3 => UiIcon.Fuel, 4 => UiIcon.Tools, 5 => UiIcon.Clients, 6 => UiIcon.Settings, _ => UiIcon.Transfer },c,selected?TraderStyle.Accent:TraderStyle.Muted,7);
+        if(selected) draw.AddRectFilled(p+new Vector2(0,TraderStyle.Px(10)),p+new Vector2(TraderStyle.Px(3),size.Y-TraderStyle.Px(10)),ImGui.GetColorU32(TraderStyle.Accent),TraderStyle.Px(2));
+        draw.AddText(p + new Vector2(TraderStyle.Px(36), (size.Y - ImGui.GetTextLineHeight()) * .5f), color, label);
         draw.PopClipRect();
         return clicked;
     }

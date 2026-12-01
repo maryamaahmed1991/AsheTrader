@@ -29,7 +29,7 @@ internal sealed partial class StorePanel
         if (TraderStyle.ConfirmButton("DiscardPrices", "Discard price edits", "Discard unsaved prices?", "Reload the store's current prices. Your item and provider selections are kept.", "Discard")) billing.DiscardPrices();
         ImGui.EndDisabled();
         ImGui.SameLine();
-        if (ImGui.Button("Refresh prices")) billing.Refresh();
+        if (TraderStyle.ActionButton("Refresh prices")) billing.Refresh();
         ImGui.EndDisabled();
     }
     private void DrawUnitPrice(uint item, bool hq)
@@ -56,14 +56,14 @@ internal sealed partial class StorePanel
     {
         var billing = plugin.Billing; billing.EnsureLoaded();
         if (billing.Access == null) { TraderStyle.EmptyState("Connect your store", "An owner or publisher credential is needed to manage invoices."); return; }
-        TraderStyle.Section("Invoices", "Delivered stock → invoice → payment listing");
+        TraderStyle.Guide("Billing", "Select delivered requests, create an invoice, then queue a payment listing. Listing creation does not confirm that payment has been received.");
         ImGui.BeginDisabled(billing.Busy);
         if (TraderStyle.SecondaryButton(billing.Busy ? "Refreshing…" : "Refresh")) billing.Refresh();
         ImGui.EndDisabled();
         if (billing.Status.Length > 0) ImGui.TextWrapped(billing.Status);
         if (!billing.Current) { ImGui.TextDisabled("Loading this store's billing records…"); return; }
         var outstanding = billing.Invoices.Where(i => !i.Paid).ToArray();
-        ImGui.TextWrapped($"{billing.Requests.Count(r => r.InvoiceId == null):N0} deliveries to invoice   ·   {outstanding.Length:N0} unpaid invoices   ·   {outstanding.Sum(i => (decimal)i.Total):N0} gil outstanding");
+        TraderStyle.Metrics("InvoiceTotals",UiIcon.Items,$"{billing.Requests.Count(r => r.InvoiceId == null):N0}","Deliveries to invoice",UiIcon.Receipt,$"{outstanding.Length:N0}","Unpaid invoices",UiIcon.Store,$"{outstanding.Sum(i => (decimal)i.Total):N0}","Gil outstanding");
         ImGui.Spacing();
         TraderStyle.Tabs("InvoiceWorkspace", InvoiceViews, ref invoiceView);
         if (invoiceView == 0) DrawIssuedInvoices();
@@ -155,10 +155,10 @@ internal sealed partial class StorePanel
             ImGui.PushID(friend.Key);
             if (ImGui.CollapsingHeader($"{friend.First().FriendLabel} · {requests.Count(r => r.InvoiceId == null)} to invoice###FriendInvoices"))
             {
-                if (ImGui.SmallButton("Select all uninvoiced"))
+                if (TraderStyle.SmallAction("Select all uninvoiced"))
                 { invoiceFriend = friend.Key; invoiceSelection.Clear(); foreach (var r in requests.Where(r => r.InvoiceId == null).Take(100)) invoiceSelection.Add(r.Id); reviewedRequests = null; }
                 ImGui.SameLine();
-                if (ImGui.SmallButton("Select none")) { invoiceSelection.Clear(); reviewedRequests = null; }
+                if (TraderStyle.SmallAction("Select none")) { invoiceSelection.Clear(); reviewedRequests = null; }
                 var page = requestPages.GetValueOrDefault(friend.Key);
                 TraderStyle.Pagination("DeliveryPages", requests.Length, 20, ref page); requestPages[friend.Key] = page;
                 foreach (var request in requests.Skip(page * 20).Take(20))
@@ -232,7 +232,7 @@ internal sealed partial class StorePanel
             var price = Math.Max(0, checked((int)item.UnitPrice));
             ImGui.SetNextItemWidth(TraderStyle.Px(160));
             if (ImGui.InputInt("gil per unit", ref price, 0, 0)) { legacyPrices[(item.ItemId, item.HighQuality)] = Math.Clamp(price, 0, InvoicePricing.MaximumUnitPrice); reviewedRequests = null; }
-            if (item.UnitPrice < 0 && ImGui.SmallButton("Use 0 gil (free)")) { legacyPrices[(item.ItemId, item.HighQuality)] = 0; reviewedRequests = null; }
+            if (item.UnitPrice < 0 && TraderStyle.SmallAction("Use 0 gil (free)")) { legacyPrices[(item.ItemId, item.HighQuality)] = 0; reviewedRequests = null; }
             ImGui.PopID();
         }
         ImGui.TextColored(TraderStyle.Accent, $"Total: {lines.Sum(l => (decimal)l.Amount):N0} gil");

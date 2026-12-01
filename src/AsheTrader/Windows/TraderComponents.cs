@@ -12,17 +12,28 @@ internal static partial class TraderStyle
         ImGui.BeginTooltip(); ImGui.PushTextWrapPos(ImGui.GetFontSize() * 28);
         ImGui.TextUnformatted(text); ImGui.PopTextWrapPos(); ImGui.EndTooltip();
     }
-    internal static bool SearchField(string id, string hint, ref string value, int maximum = 200)
-    { ImGui.SetNextItemWidth(-1); return ImGui.InputTextWithHint(id, hint, ref value, maximum); }
+    internal static bool SearchField(string id, string hint, ref string value, int maximum = 200, ImGuiInputTextFlags flags = ImGuiInputTextFlags.None)
+    {
+        var p = ImGui.GetCursorScreenPos(); ImGui.SetNextItemWidth(-1);
+        ImGui.PushStyleVar(ImGuiStyleVar.FramePadding,new Vector2(Px(32),Px(8)));
+        var changed = ImGui.InputTextWithHint(id, hint, ref value, maximum,flags);
+        ImGui.PopStyleVar(); DrawIcon(UiIcon.Search,p+new Vector2(Px(16),ImGui.GetItemRectSize().Y*.5f),Muted);
+        return changed;
+    }
     internal static void EmptyState(string title, string description)
-    { ImGui.Dummy(new(0, Px(16))); Section(title, description); ImGui.Dummy(new(0, Px(8))); }
+    {
+        ImGui.Dummy(new(0,Px(20))); var p=ImGui.GetCursorScreenPos();
+        var d=ImGui.GetWindowDrawList(); d.AddRectFilled(p,p+new Vector2(Px(48)),ImGui.GetColorU32(Elevated),Px(12));
+        DrawIcon(UiIcon.Items,p+new Vector2(Px(24)),Accent,12); ImGui.Dummy(new(Px(48)));
+        Section(title, description); ImGui.Dummy(new(0, Px(12)));
+    }
     internal static bool Tabs(string id, IReadOnlyList<string> labels, ref int selected)
     {
         var changed = false;
         selected = Math.Clamp(selected, 0, labels.Count - 1);
         ImGui.PushID(id);
-        var required = Px(24) * labels.Count;
-        for (var i = 0; i < labels.Count; i++) required += ImGui.CalcTextSize(labels[i]).X;
+        var required = Px(4) * (labels.Count-1);
+        for (var i = 0; i < labels.Count; i++) required += ImGui.CalcTextSize(labels[i]).X + Px(IconFor(labels[i]) == UiIcon.None ? 24 : 44);
         if (required > ImGui.GetContentRegionAvail().X)
         {
             ImGui.SetNextItemWidth(-1);
@@ -40,7 +51,7 @@ internal static partial class TraderStyle
                 if (i > 0) ImGui.SameLine(0, Px(4));
                 ImGui.PushStyleColor(ImGuiCol.Button, i == selected ? Elevated : Background);
                 ImGui.PushStyleColor(ImGuiCol.Text, i == selected ? Text : Muted);
-                if (ImGui.Button(labels[i])) { selected = i; changed = true; }
+                if (ActionButton(labels[i])) { selected = i; changed = true; }
                 ImGui.PopStyleColor(2);
                 if (i == selected)
                 {
@@ -57,16 +68,18 @@ internal static partial class TraderStyle
     {
         var p = ImGui.GetCursorScreenPos();
         var height = ImGui.GetFrameHeight(); var width = Px(32);
+        var visible = label.Contains("##", StringComparison.Ordinal) ? label[..label.IndexOf("##", StringComparison.Ordinal)] : label;
+        var hitWidth = width + Px(8) + ImGui.CalcTextSize(visible).X;
         ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0));
         ImGui.PushStyleVar(ImGuiStyleVar.FrameBorderSize, 0);
-        var clicked = ImGui.Button("##" + label, new(width, height));
+        var clicked = ImGui.Button("##" + label, new(hitWidth, height));
         ImGui.PopStyleVar();
         ImGui.PopStyleColor();
         if (clicked) value = !value;
         var draw = ImGui.GetWindowDrawList(); var y = p.Y + (height - Px(18)) * .5f;
         draw.AddRectFilled(new(p.X, y), new(p.X + width, y + Px(18)), ImGui.GetColorU32(value ? Accent : Border), Px(9));
         draw.AddCircleFilled(new(p.X + Px(value ? 23 : 9), y + Px(9)), Px(6), ImGui.GetColorU32(value ? OnAccent : Text));
-        ImGui.SameLine(); ImGui.AlignTextToFramePadding(); ImGui.TextUnformatted(label.Contains("##", StringComparison.Ordinal) ? label[..label.IndexOf("##", StringComparison.Ordinal)] : label);
+        draw.AddText(p+new Vector2(width+Px(8),(height-ImGui.GetTextLineHeight())*.5f),ImGui.GetColorU32(Text),visible);
         return clicked;
     }
     internal static bool ConfirmButton(string id, string label, string title, string detail, string confirm = "Confirm")

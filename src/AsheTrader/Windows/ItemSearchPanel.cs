@@ -49,14 +49,14 @@ internal sealed class ItemSearchPanel(Plugin plugin)
                 UiTone.Wrapped(UiTone.Good, notice);
                 if (deletedSearch is { } deleted)
                 {
-                    if (ImGui.SmallButton("Undo deletion"))
+                    if (TraderStyle.SmallAction("Undo deletion"))
                     {
                         plugin.Config.ItemSearch.Saved.Add(deleted);
                         plugin.Save(); deletedSearch = null; notice = "Saved search restored.";
                     }
                     ImGui.SameLine();
                 }
-                if (ImGui.SmallButton("Dismiss##searchNotice")) { notice = ""; deletedSearch = null; }
+                if (TraderStyle.SmallAction("Dismiss##searchNotice")) { notice = ""; deletedSearch = null; }
             }
             if (!string.IsNullOrWhiteSpace(view.Error)) UiTone.Wrapped(UiTone.Warning, view.Error);
 
@@ -103,10 +103,10 @@ internal sealed class ItemSearchPanel(Plugin plugin)
         if (TraderStyle.BeginCard("ItemSearchControls"))
         {
             DrawSavedSearches();
-            ImGui.TextColored(TraderStyle.Text, "Item names");
+            TraderStyle.Guide("Find stock", "Enter comma-separated item names; partial names work. Select an item to see totals per character. Counts combine NQ and HQ and come from Allagan Tools caches.");
             ImGui.SetNextItemWidth(-1);
             var previous = query;
-            var entered = ImGui.InputTextWithHint("##itemSearchQuery", "coke, ceruleum, hardened sap", ref query, ItemSearchQuery.MaximumQueryLength,
+            var entered = TraderStyle.SearchField("##itemSearchQuery", "Search items… e.g. coke, ceruleum, hardened sap", ref query, ItemSearchQuery.MaximumQueryLength,
                 ImGuiInputTextFlags.EnterReturnsTrue);
             if (previous != query)
             {
@@ -181,7 +181,7 @@ internal sealed class ItemSearchPanel(Plugin plugin)
 
     private static void DrawIntroduction()
     {
-        ImGui.TextDisabled("Search for an item above to see cached stock.");
+        TraderStyle.EmptyState("Your stock, in one place", "Search an item or open a saved list to find it across your connected accounts.");
     }
 
     private static void DrawEmpty(ItemSearchView view)
@@ -199,17 +199,17 @@ internal sealed class ItemSearchPanel(Plugin plugin)
     private void DrawResults(ItemSearchView view, bool split)
     {
         TraderStyle.Section($"{view.Rows.Count:N0} matching item{(view.Rows.Count == 1 ? "" : "s")}");
-        if (view.Busy) TraderStyle.Badge("UPDATING COUNTS", TraderStyle.Gold);
+        if (view.Busy) TraderStyle.Loading("Updating counts…");
         if (query != view.Query) UiTone.Wrapped(TraderStyle.Gold, $"Previous results: {view.Query}");
         var partial = SourceIncomplete(view.Local) || view.Paired && SourceIncomplete(view.Remote);
         if (partial) UiTone.Wrapped(UiTone.Warning, "Partial counts: + means more may exist; - means no count is available yet.");
-        if (ImGui.Checkbox("Largest first", ref sortByQuantity))
+        if (TraderStyle.Toggle("Largest first", ref sortByQuantity))
         {
             SortRows(); resultPage = 0;
             plugin.Config.ItemSearch.LargestFirst = sortByQuantity; plugin.Save();
         }
         ImGui.SameLine();
-        if (ImGui.SmallButton("Copy results"))
+        if (TraderStyle.SmallAction("Copy results"))
         {
             CopyResults(view);
             notice = "Item names and cached quantities copied.";
@@ -255,11 +255,11 @@ internal sealed class ItemSearchPanel(Plugin plugin)
         if (pageCount > 1)
         {
             ImGui.BeginDisabled(resultPage == 0);
-            if (ImGui.SmallButton("Previous")) resultPage--;
+            if (TraderStyle.SmallAction("Previous")) resultPage--;
             ImGui.EndDisabled(); ImGui.SameLine();
             ImGui.TextUnformatted($"{start + 1:N0}-{end:N0} of {sortedRows.Count:N0}"); ImGui.SameLine();
             ImGui.BeginDisabled(resultPage + 1 >= pageCount);
-            if (ImGui.SmallButton("Next")) resultPage++;
+            if (TraderStyle.SmallAction("Next")) resultPage++;
             ImGui.EndDisabled();
         }
         else ImGui.TextDisabled("Select an item to see where it is stored. Counts combine NQ and HQ.");
@@ -270,8 +270,9 @@ internal sealed class ItemSearchPanel(Plugin plugin)
         var height = split ? Math.Max(250, ImGui.GetContentRegionAvail().Y / TraderStyle.Scale - 10) : 260;
         if (TraderStyle.BeginCard("SelectedItemLocations", height))
         {
-            if (ImGui.SmallButton("Close locations")) selectedItem = 0;
-            TraderStyle.Section(row.Name, QualitySummary(row));
+            if (TraderStyle.SmallAction("Close locations")) selectedItem = 0;
+            TraderStyle.Section(row.Name);
+            TraderStyle.Metric(UiIcon.Items,$"{row.Total:N0}",QualitySummary(row));
             // One total per character, including bags, saddlebags and all retainers.
             if (!ReferenceEquals(locationSource, row))
             {

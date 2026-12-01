@@ -98,7 +98,7 @@ public sealed class MainWindow : Window
             if (plugin.Fuel.Active) UiTone.Status(plugin.Fuel.Status);
             if (!string.IsNullOrEmpty(plugin.SettingsError)) UiTone.Wrapped(UiTone.Error, plugin.SettingsError);
             if (!string.IsNullOrEmpty(error))
-            { UiTone.Wrapped(UiTone.Error, error); if (ImGui.SmallButton("Dismiss message")) error = string.Empty; }
+            { UiTone.Wrapped(UiTone.Error, error); if (TraderStyle.SmallAction("Dismiss message")) error = string.Empty; }
             if (WorkspaceNavigation.IsTransfer(selectedPage))
             {
                 var tab = Array.IndexOf(WorkspaceNavigation.TransferPages, selectedPage);
@@ -153,9 +153,14 @@ public sealed class MainWindow : Window
         {
             ImGui.TableSetupColumn("Title", ImGuiTableColumnFlags.WidthStretch);
             ImGui.TableSetupColumn("Help", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(32));
-            ImGui.TableSetupColumn("Stop", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(88));
+            ImGui.TableSetupColumn("Stop", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(112));
             ImGui.TableNextColumn();
-            TraderStyle.Section(route.Area, route.Detail);
+            var icon = selectedPage switch { 6 => UiIcon.Search, 7 => UiIcon.Store, 4 => UiIcon.Fuel, 8 => UiIcon.Tools, 0 or 12 => UiIcon.Clients, 5 => UiIcon.Settings, _ => UiIcon.Transfer };
+            var heading = ImGui.GetCursorScreenPos();
+            TraderStyle.DrawIcon(icon,heading+new Vector2(TraderStyle.Px(15),TraderStyle.Px(16)),TraderStyle.Accent,10);
+            ImGui.Dummy(new(TraderStyle.Px(30),TraderStyle.Px(32))); ImGui.SameLine();
+            ImGui.AlignTextToFramePadding(); ImGui.TextUnformatted(route.Area);
+            TraderStyle.Tooltip(route.Detail);
             ImGui.TableNextColumn();
             var helpIndex = selectedPage is 11 or 12 ? 5 : selectedPage;
             var pose = selectedPage switch { 0 => MascotPose.Welcome, 1 or 2 => MascotPose.Parcel, 4 => MascotPose.Fuel, 7 => MascotPose.Coin, _ => MascotPose.Cozy };
@@ -171,11 +176,13 @@ public sealed class MainWindow : Window
     }
     private void DrawPreferences()
     {
-        TraderStyle.Section("Appearance", "Neutral surfaces with a single accent. Uses your Dalamud UI scale.");
+        TraderStyle.Guide("Appearance", "Neutral surfaces with a single accent. Uses your Dalamud UI scale.");
         var accent = plugin.Config.Ui.Accent;
-        ImGui.SetNextItemWidth(TraderStyle.Px(200));
-        if (ImGui.Combo("Accent", ref accent, TraderStyle.AccentNames, TraderStyle.AccentNames.Length))
-        { plugin.Config.Ui.Accent = accent; plugin.Save(); }
+        for(var i=0;i<TraderStyle.AccentNames.Length;i++)
+        {
+            if(i>0) ImGui.SameLine();
+            if(TraderStyle.AccentChoice(i,accent==i)) { plugin.Config.Ui.Accent=i; plugin.Save(); }
+        }
         var contrast = plugin.Config.Ui.HighContrast;
         if (TraderStyle.Toggle("Higher contrast borders & secondary text", ref contrast))
         { plugin.Config.Ui.HighContrast = contrast; plugin.Save(); }
@@ -190,7 +197,7 @@ public sealed class MainWindow : Window
         ImGui.TextUnformatted(target == null ? "Target one of your other characters in-game." : $"Selected partner: {target.Name}@{target.HomeWorld.Value.Name}");
         ImGui.TextWrapped("On the receiving client, target the sender and arm receive mode. On the sending client, choose a list and start. Receive mode accepts incoming items from that partner and offers nothing.");
         ImGui.BeginDisabled(plugin.Trader.IsRunning || plugin.Fuel.Active || plugin.Listings.Busy || target == null);
-        if (ImGui.Button("Arm receive from selected partner") && target != null)
+        if (TraderStyle.ActionButton("Arm receive from selected partner") && target != null)
         {
             var partner = target;
             plugin.QueueAction(() => { EnsureArIdle(); plugin.Trader.ArmReceiver(partner); });
@@ -211,7 +218,7 @@ public sealed class MainWindow : Window
                 if (ImGui.Selectable($"{candidate.Name}##{candidate.Id}", candidate.Id == selectedList)) { selectedList = candidate.Id; list = candidate; }
             ImGui.EndCombo();
         }
-        if (ImGui.Button("New list"))
+        if (TraderStyle.ActionButton("New list"))
         {
             list = new TradeList { Name = $"Trade list {plugin.Config.TradeLists.Count + 1}" };
             plugin.Config.TradeLists.Add(list); selectedList = list.Id; plugin.Save();
@@ -224,7 +231,7 @@ public sealed class MainWindow : Window
             {
                 var line = list.Items[index];
                 ImGui.PushID(index);
-                if (ImGui.SmallButton("Remove")) { list.Items.RemoveAt(index--); plugin.Save(); ImGui.PopID(); continue; }
+                if (TraderStyle.SmallAction("Remove")) { list.Items.RemoveAt(index--); plugin.Save(); ImGui.PopID(); continue; }
                 ImGui.SameLine();
                 ImGui.TextUnformatted($"{ItemName(line.ItemId)}{(line.HighQuality ? " HQ" : "")}  × {line.Quantity:N0}");
                 ImGui.PopID();
@@ -246,7 +253,7 @@ public sealed class MainWindow : Window
             ImGui.Checkbox("High quality", ref highQuality);
             ImGui.InputInt("Total quantity", ref quantity, 1, 99);
             ImGui.BeginDisabled(selectedItem == 0 || quantity < 1);
-            if (ImGui.Button("Add item"))
+            if (TraderStyle.ActionButton("Add item"))
             {
                 if (list.Items.Any(x => x.ItemId == selectedItem && x.HighQuality == highQuality)) error = "That item and quality are already in this list. Remove its old entry before replacing it.";
                 else { list.Items.Add(new TradeLine { ItemId = selectedItem, HighQuality = highQuality, Quantity = (uint)quantity }); plugin.Save(); error = string.Empty; }
@@ -276,9 +283,9 @@ public sealed class MainWindow : Window
     private void DrawCharacters()
     {
         ImGui.Spacing();
-        if (ImGui.Button("Import / refresh AutoRetainer roster")) plugin.QueueAction(ImportCharacters);
+        if (TraderStyle.ActionButton("Import / refresh AutoRetainer roster")) plugin.QueueAction(ImportCharacters);
         ImGui.SameLine();
-        if (ImGui.Button("Add current character")) plugin.QueueAction(AddCurrentCharacter);
+        if (TraderStyle.ActionButton("Add current character")) plugin.QueueAction(AddCurrentCharacter);
         UiTone.Status(importStatus);
         ImGui.TextWrapped("Account labels belong to Ashe's Trader. AutoRetainer's service-account number is retained as metadata, and is not treated as a unique login.");
         TraderStyle.SearchField("##CharacterFilter", "Find a character, world or account…", ref characterFilter);
@@ -307,7 +314,7 @@ public sealed class MainWindow : Window
             ImGui.TableNextColumn(); ImGui.TextUnformatted((character.ServiceAccount + 1).ToString());
             ImGui.TableNextColumn();
             ImGui.BeginDisabled(plugin.Trader.IsRunning || plugin.Fuel.Active);
-            if (ImGui.SmallButton("Log in via AR"))
+            if (TraderStyle.SmallAction("Log in via AR"))
             {
                 var identity = $"{character.Name}@{character.World}";
                 plugin.QueueAction(() => { if (!plugin.AutoRetainer.TryRelog(identity, out var reason)) plugin.Record(reason); });
@@ -343,7 +350,7 @@ public sealed class MainWindow : Window
         var open = plugin.Config.OpenOnLoad;
         if (TraderStyle.Toggle("Open this window when the plugin loads", ref open)) { plugin.Config.OpenOnLoad = open; plugin.Save(); }
         ImGui.TextWrapped("No run resumes automatically after reload. /ashetrader stop stops the current operation.");
-        if (ImGui.Button("Reload shared settings")) plugin.ReloadSettings();
+        if (TraderStyle.ActionButton("Reload shared settings")) plugin.ReloadSettings();
         ImGui.Separator();
         if (ImGui.CollapsingHeader("Recent local messages"))
             foreach (var entry in plugin.Activity.Reverse().Take(100)) UiTone.Status(entry);

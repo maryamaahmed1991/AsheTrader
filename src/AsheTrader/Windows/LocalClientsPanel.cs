@@ -8,9 +8,9 @@ public sealed partial class WorkflowPanel
     {
         ImGui.BeginDisabled(Service.PairingEnabled || EditingLocked || Service.HasQueuedTransfer || Service.DeviceSetupBusy);
         var same = Settings.SameComputer;
-        if (ImGui.RadioButton("Separate PCs", !same)) same = false;
+        if (TraderStyle.Choice("SeparateClients","Separate PCs",UiIcon.Clients,!same)) same = false;
         ImGui.SameLine();
-        if (ImGui.RadioButton("Same PC · multiple game instances", same)) same = true;
+        if (TraderStyle.Choice("LocalClients","Same PC",UiIcon.Clients,same)) same = true;
         if (same != Settings.SameComputer)
         {
             Settings.SameComputer = same;
@@ -19,20 +19,23 @@ public sealed partial class WorkflowPanel
         }
         ImGui.EndDisabled();
         if (Settings.SameComputer)
-            ImGui.TextWrapped("Use a separate Dalamud configuration folder and AutoRetainer roster for each game instance. Each pair has one coordinator and one worker.");
+            TraderStyle.HelpText("Instance setup", "Use a separate Dalamud configuration folder and AutoRetainer roster for each game instance. Each pair has one coordinator and one worker.");
     }
 
     private void DrawLocalPairing()
     {
-        TraderStyle.Section("Game instances on this PC", "Connect locally without an IP address. Pair once; reconnect automatically.");
+        TraderStyle.Guide("Game instances on this PC", "Connect locally without an IP address. Pair once; reconnect automatically.");
         ImGui.TextDisabled($"This game process: {Environment.ProcessId}");
         ImGui.BeginDisabled(Service.PairingEnabled || EditingLocked || Service.HasQueuedTransfer || Service.DeviceSetupBusy);
         var name = Settings.PeerName;
         if (ImGui.InputText("Instance name", ref name, 80)) { Settings.PeerName = name; plugin.Save(); }
         if (!Service.HasHostedDeviceLink)
         {
-            if (ImGui.RadioButton("Coordinator · create jobs here", CoordinatorRole)) coordinatorRole = true;
-            if (ImGui.RadioButton("Worker · follow the coordinator", !CoordinatorRole)) coordinatorRole = false;
+            if (TraderStyle.Choice("LocalCoordinator","Coordinator",UiIcon.Settings,CoordinatorRole)) coordinatorRole = true;
+            TraderStyle.Tooltip("Create and manage transfer jobs on this client.");
+            ImGui.SameLine();
+            if (TraderStyle.Choice("LocalWorker","Worker",UiIcon.Clients,!CoordinatorRole)) coordinatorRole = false;
+            TraderStyle.Tooltip("Follow transfer jobs from your coordinator.");
             var key = Settings.PairingKey;
             if (ImGui.InputText("Pairing key", ref key, 128, ImGuiInputTextFlags.Password))
             { Settings.PairingKey = key.Trim(); plugin.Save(); }
@@ -46,7 +49,7 @@ public sealed partial class WorkflowPanel
             ImGui.BeginDisabled(Settings.PairingKey.Length == 0);
             if (TraderStyle.SecondaryButton("Copy pairing key")) ImGui.SetClipboardText(Settings.PairingKey);
             ImGui.EndDisabled();
-            ImGui.TextWrapped("Paste this key into the worker once. Local connections stay on this computer and use an automatically assigned port.");
+            TraderStyle.HelpText("Connect your worker", "Paste this key into the worker once. Local connections stay on this computer and use an automatically assigned port.");
         }
         else if (!CoordinatorRole)
         {

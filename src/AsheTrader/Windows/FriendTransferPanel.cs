@@ -24,7 +24,7 @@ internal sealed partial class StorePanel
         if (service.HasPublishedSupply) { ImGui.SameLine(); ImGui.TextDisabled(service.ProfileName); TraderStyle.Tooltip(service.PublishedAt is { } at ? $"Published {at.ToLocalTime():g}" : "Published stock"); }
         if (service.Busy) ImGui.TextWrapped(service.Status);
         ImGui.BeginDisabled(service.Busy || service.Active != null || plugin.Store.Publisher == null);
-        TraderStyle.Tabs("SupplySteps", SupplySteps, ref supplyStep);
+        TraderStyle.Steps("SupplySteps", SupplySteps, ref supplyStep);
         if (supplyStep == 0)
         {
             var name = profile.Name;
@@ -33,12 +33,12 @@ internal sealed partial class StorePanel
             if (TraderStyle.BeginCard("SupplyProviders"))
             {
                 ImGui.TextDisabled($"{profile.Providers.Count} providers selected · this PC only");
-                if (ImGui.Button("Refresh AutoRetainer characters##supply")) plugin.QueueAction(plugin.Workflow.RefreshLocalRoster);
+                if (TraderStyle.ActionButton("Refresh AutoRetainer characters##supply")) plugin.QueueAction(plugin.Workflow.RefreshLocalRoster);
                 if (ImGui.CollapsingHeader("Choose provider characters###SupplyProvidersPicker", ImGuiTreeNodeFlags.DefaultOpen))
                 {
-                    if (ImGui.Button("Select All##supplyProviders")) { profile.Providers = plugin.Config.Characters.Select(c => c.ContentId).Where(id => id != 0).Distinct().ToList(); changed = true; }
+                    if (TraderStyle.ActionButton("Select All##supplyProviders")) { profile.Providers = plugin.Config.Characters.Select(c => c.ContentId).Where(id => id != 0).Distinct().ToList(); changed = true; }
                     ImGui.SameLine();
-                    if (ImGui.Button("Select None##supplyProviders")) { profile.Providers.Clear(); changed = true; }
+                    if (TraderStyle.ActionButton("Select None##supplyProviders")) { profile.Providers.Clear(); changed = true; }
                     ImGui.SetNextItemWidth(-1); ImGui.InputTextWithHint("##supplyCharacterSearch", "Filter characters or worlds…", ref supplyCharacterSearch, 100);
                     if (ImGui.BeginChild("SupplyCharacterList", new Vector2(0, TraderStyle.Px(170)), true))
                     {
@@ -55,7 +55,7 @@ internal sealed partial class StorePanel
                         foreach (var missing in profile.Providers.Where(id => !plugin.Config.Characters.Any(c => c.ContentId == id)).ToArray())
                         {
                             UiTone.Wrapped(UiTone.Warning, $"Unavailable character {missing}"); ImGui.SameLine();
-                            if (ImGui.SmallButton($"Remove##missingSupply{missing}")) { profile.Providers.Remove(missing); changed = true; }
+                            if (TraderStyle.SmallAction($"Remove##missingSupply{missing}")) { profile.Providers.Remove(missing); changed = true; }
                         }
                     }
                     ImGui.EndChild();
@@ -96,8 +96,8 @@ internal sealed partial class StorePanel
                 {
                     ImGui.PushID($"supplyItem{item.ItemId}{item.HighQuality}");
                     var itemName = catalog.FirstOrDefault(i => i.Id == item.ItemId).Name ?? $"Item {item.ItemId}";
-                    if (ImGui.SmallButton("Remove")) { profile.Items.Remove(item); changed = true; ImGui.PopID(); continue; }
-                    ImGui.SameLine(); ImGui.TextUnformatted(itemName + (item.HighQuality ? " HQ" : ""));
+                    if (TraderStyle.SmallAction("Remove")) { profile.Items.Remove(item); changed = true; ImGui.PopID(); continue; }
+                    ImGui.SameLine(); ItemIcons.Draw(item.ItemId,item.HighQuality); ImGui.TextUnformatted(itemName + (item.HighQuality ? " HQ" : ""));
                     DrawUnitPrice(item.ItemId, item.HighQuality);
                     if (ImGui.CollapsingHeader($"Providers{(item.HighQuality ? " HQ" : "")} · {(item.Providers == null ? "All selected providers" : $"{item.Providers.Count} specific providers")}###SupplyItemProviders"))
                     {
@@ -105,8 +105,8 @@ internal sealed partial class StorePanel
                         if (ImGui.Checkbox("Choose different providers for this item", ref custom)) { item.Providers = custom ? profile.Providers.ToList() : null; changed = true; }
                         if (item.Providers is { } providers)
                         {
-                            if (ImGui.SmallButton("Select All##itemProviders")) { item.Providers = profile.Providers.ToList(); providers = item.Providers; changed = true; }
-                            ImGui.SameLine(); if (ImGui.SmallButton("Select None##itemProviders")) { providers.Clear(); changed = true; }
+                            if (TraderStyle.SmallAction("Select All##itemProviders")) { item.Providers = profile.Providers.ToList(); providers = item.Providers; changed = true; }
+                            ImGui.SameLine(); if (TraderStyle.SmallAction("Select None##itemProviders")) { providers.Clear(); changed = true; }
                             foreach (var character in plugin.Config.Characters.Where(c => profile.Providers.Contains(c.ContentId)).OrderBy(c => c.World).ThenBy(c => c.Name))
                             {
                                 var selected = providers.Contains(character.ContentId);
@@ -116,7 +116,7 @@ internal sealed partial class StorePanel
                             if (providers.Any(id => !profile.Providers.Contains(id)))
                             {
                                 UiTone.Wrapped(UiTone.Warning, "Some item providers are no longer selected above. Reselect them or remove them here.");
-                                if (ImGui.SmallButton("Remove deselected providers")) { providers.RemoveAll(id => !profile.Providers.Contains(id)); changed = true; }
+                                if (TraderStyle.SmallAction("Remove deselected providers")) { providers.RemoveAll(id => !profile.Providers.Contains(id)); changed = true; }
                             }
                         }
                     }
@@ -131,13 +131,13 @@ internal sealed partial class StorePanel
             ImGui.TextWrapped($"{profile.Providers.Count} provider characters · {profile.Items.Count} item / quality selections");
             if (TraderStyle.BeginCard("SupplyMeeting"))
             {
-                TraderStyle.Section("Meeting point", "One outdoor location; the world is chosen automatically for each delivery.");
+                TraderStyle.Guide("Meeting point", "One outdoor location; the world is chosen automatically for each delivery.");
                 if (profile.Meeting.TerritoryId != 0)
                 {
                     var place = Plugin.DataManager.GetExcelSheet<TerritoryType>().GetRowOrDefault(profile.Meeting.TerritoryId)?.PlaceName.Value.Name.ToString();
                     ImGui.TextWrapped($"{place ?? profile.Meeting.TerritoryId.ToString()} · ({profile.Meeting.X:F1}, {profile.Meeting.Y:F1}, {profile.Meeting.Z:F1})");
                 }
-                if (ImGui.Button(profile.Meeting.TerritoryId == 0 ? "Record my current location##supply" : "Replace with my current location##supply")) plugin.QueueAction(service.CaptureSupplyMeeting);
+                if (TraderStyle.ActionButton(profile.Meeting.TerritoryId == 0 ? "Record my current location##supply" : "Replace with my current location##supply")) plugin.QueueAction(service.CaptureSupplyMeeting);
                 if (profile.Meeting.TerritoryId != 0 && ImGui.CollapsingHeader("Arrival aetheryte##supply"))
                 {
                     var choices = Plugin.DataManager.GetExcelSheet<Aetheryte>().Where(a => a.IsAetheryte && a.Territory.RowId == profile.Meeting.TerritoryId).ToArray();

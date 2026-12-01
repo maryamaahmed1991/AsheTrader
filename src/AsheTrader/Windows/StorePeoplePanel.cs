@@ -19,7 +19,7 @@ internal sealed partial class StorePanel
     private void DrawPeople()
     {
         var service=plugin.Store;
-        TraderStyle.Section("People & PCs","Choose who can shop, what they can request, and which PCs supply it.");
+        TraderStyle.Guide("People & PCs","Choose who can shop, what they can request, and which PCs supply it.");
         var connected=service.Owner!=null||service.Publisher!=null||service.Readers.Count>0;
         if(!connected||ImGui.CollapsingHeader("Connect another store or PC###StoreConnectCode"))
         {
@@ -78,8 +78,8 @@ internal sealed partial class StorePanel
         {
             TraderStyle.Section("Add someone");
             ImGui.BeginDisabled(service.Busy);
-            if(ImGui.RadioButton("Invite a friend",!invitePc))invitePc=false;
-            ImGui.SameLine();if(ImGui.RadioButton("Add my other PC",invitePc))invitePc=true;
+            if(TraderStyle.Choice("InviteFriend","Friend",UiIcon.Person,!invitePc))invitePc=false;
+            ImGui.SameLine();if(TraderStyle.Choice("InvitePC","My other client",UiIcon.Clients,invitePc))invitePc=true;
             ImGui.SetNextItemWidth(-1);ImGui.InputTextWithHint("##accessLabel",invitePc?"PC name, e.g. Second PC":"Friend's name",ref accessLabel,80);
             ImGui.BeginDisabled(string.IsNullOrWhiteSpace(accessLabel));
             if(TraderStyle.PrimaryButton(invitePc?"Create PC setup code":"Create friend invitation"))
@@ -89,13 +89,13 @@ internal sealed partial class StorePanel
             {
                 UiTone.Wrapped(UiTone.Good,service.GeneratedRole=="reader"?"Invitation ready. Choose this friend's items below, then send the code privately.":"PC code ready. Connect it in People & PCs on the supplying PC.");
                 if(TraderStyle.PrimaryButton("Copy invitation / setup code")){ImGui.SetClipboardText(service.GeneratedCode);notice="Code copied. Share it only with the intended person or PC.";}
-                ImGui.SameLine();if(ImGui.Button("Done##dismissCode"))service.DismissCode();
+                ImGui.SameLine();if(TraderStyle.ActionButton("Done##dismissCode"))service.DismissCode();
             }
         }
         TraderStyle.EndCard();
         TraderStyle.Section("Friends and supplying PCs");
         ImGui.BeginDisabled(service.Busy||plugin.Friends.Busy);
-        if(ImGui.Button("Refresh people & access"))RefreshPeople();
+        if(TraderStyle.ActionButton("Refresh people & access"))RefreshPeople();
         ImGui.EndDisabled();ImGui.SameLine();
         StoreHelp("StorePermissions","Who sees what?","New friends see no stock until you grant access. Choose a supplying PC, then selected items or all its items. The same choices control catalogue visibility and delivery requests. Selected items never automatically include newly published items. Existing readers retain their old catalogue visibility until you edit their access. Finish active deliveries before changing item permissions.");
         if(service.Management is not {} management)return;
@@ -135,12 +135,12 @@ internal sealed partial class StorePanel
     private void DrawRevokeAccess(StoreKey key)
     {
         ImGui.BeginDisabled(plugin.Store.Busy||plugin.Friends.Busy);
-        if(ImGui.SmallButton("Remove access…"))revoke=key.Id;
+        if(TraderStyle.SmallAction("Remove access…"))revoke=key.Id;
         if(revoke==key.Id)
         {
             UiTone.Wrapped(UiTone.Warning,key.Role=="publisher"?"Remove this PC and its published stock?":"Revoke this invitation, including catalogue and delivery access?");
             if(TraderStyle.DangerButton("Remove access now")){var id=key.Id;revoke=null;plugin.QueueAction(()=>plugin.Store.Revoke(id));}
-            ImGui.SameLine();if(ImGui.Button("Keep access"))revoke=null;
+            ImGui.SameLine();if(TraderStyle.ActionButton("Keep access"))revoke=null;
         }
         ImGui.EndDisabled();
     }

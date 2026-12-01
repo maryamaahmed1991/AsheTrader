@@ -20,7 +20,8 @@ internal sealed class UtilitiesPanel(Plugin plugin)
         {
             if (TraderStyle.BeginCard("SaddlebagUnlock"))
             {
-                TraderStyle.Section("Unlock saddlebags", "My Feisty Little Chocobo · one character at a time · this PC");
+                TraderStyle.Guide("Unlock saddlebags", "My Feisty Little Chocobo · one character at a time · this PC");
+                TraderStyle.Metric(UiIcon.Person,$"{plugin.Config.UtilityCharacters.Count}","Selected characters");
                 TraderStyle.Badge(service.Available ? "QUESTIONABLE AVAILABLE" : "QUESTIONABLE REQUIRED", service.Available ? TraderStyle.Accent : TraderStyle.Gold);
                 if (ImGui.CollapsingHeader("Requirements & setup"))
                     ImGui.TextWrapped("Requires level 30 on the active class/job and My Little Chocobo. Eligibility is checked after login. Questionable uses your existing combat and navigation setup.");
@@ -32,8 +33,8 @@ internal sealed class UtilitiesPanel(Plugin plugin)
                 if (service.HasUnfinishedRun)
                 {
                     if (service.Active)
-                    { if (ImGui.Button("Pause")) plugin.QueueAction(() => service.Pause()); }
-                    else if (ImGui.Button("Resume")) plugin.QueueAction(service.Resume);
+                    { if (TraderStyle.ActionButton("Pause")) plugin.QueueAction(() => service.Pause()); }
+                    else if (TraderStyle.ActionButton("Resume")) plugin.QueueAction(service.Resume);
                     ImGui.SameLine();
                     if (TraderStyle.ConfirmButton("EndUtility", "End queue", "End the utility queue?", "Stop remaining characters. Completed quests and progress are retained.", "End queue")) plugin.QueueAction(service.End);
                     var run = service.Run!;
@@ -46,18 +47,18 @@ internal sealed class UtilitiesPanel(Plugin plugin)
                     if (TraderStyle.PrimaryButton("Start selected characters")) plugin.QueueAction(service.Start);
                     ImGui.EndDisabled();
                 }
-                if (ImGui.Button("Copy diagnostics")) plugin.QueueAction(() => Interlocked.Exchange(ref diagnostics, plugin.Workflow.CaptureDiagnosticReport()));
+                if (TraderStyle.ActionButton("Copy diagnostics")) plugin.QueueAction(() => Interlocked.Exchange(ref diagnostics, plugin.Workflow.CaptureDiagnosticReport()));
             }
             TraderStyle.EndCard();
             if (TraderStyle.BeginCard("UtilityCharacters"))
             {
                 TraderStyle.Section("Characters", $"{plugin.Config.UtilityCharacters.Count} selected");
                 ImGui.BeginDisabled(service.HasUnfinishedRun);
-                if (ImGui.Button("Refresh AutoRetainer characters")) plugin.QueueAction(plugin.Workflow.RefreshLocalRoster);
+                if (TraderStyle.ActionButton("Refresh AutoRetainer characters")) plugin.QueueAction(plugin.Workflow.RefreshLocalRoster);
                 ImGui.SameLine();
-                if (ImGui.Button("Select All")) { plugin.Config.UtilityCharacters = plugin.Config.Characters.Select(c => c.ContentId).ToHashSet(); plugin.Save(); }
+                if (TraderStyle.ActionButton("Select All")) { plugin.Config.UtilityCharacters = plugin.Config.Characters.Select(c => c.ContentId).ToHashSet(); plugin.Save(); }
                 ImGui.SameLine();
-                if (ImGui.Button("Select None")) { plugin.Config.UtilityCharacters.Clear(); plugin.Save(); }
+                if (TraderStyle.ActionButton("Select None")) { plugin.Config.UtilityCharacters.Clear(); plugin.Save(); }
                 ImGui.EndDisabled();
                 if (TraderStyle.SearchField("##UtilitySearch", "Find a character or world…", ref filter)) characterPage = 0;
                 if (cachedFilter != filter || Environment.TickCount64 >= refreshAfter)

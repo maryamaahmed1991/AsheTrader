@@ -29,7 +29,7 @@ internal static class UiTone
                 .Any(word => text.Contains(word, StringComparison.OrdinalIgnoreCase)) ? Warning
             : GoodWords
                 .Any(word => text.Contains(word, StringComparison.OrdinalIgnoreCase)) ? Good : Info;
-        Wrapped(color, text);
+        TraderStyle.StatusLine(text,color,color==Error || color==Warning ? UiIcon.Warning : color==Good ? UiIcon.Check : UiIcon.Clock);
     }
 
     internal static void Progress(float fraction, Vector2 size, bool warning = false)
@@ -37,7 +37,7 @@ internal static class UiTone
         // Dark semantic fills keep light progress labels legible.
         var tone = warning ? Warning : fraction >= 1 ? Good : Info;
         ImGui.PushStyleColor(ImGuiCol.PlotHistogram, Vector4.Lerp(TraderStyle.Surface, tone, .32f));
-        ImGui.ProgressBar(Math.Clamp(fraction, 0, 1), size);
+        ImGui.ProgressBar(Math.Clamp(fraction, 0, 1), size, size.Y > 0 && size.Y < ImGui.GetTextLineHeight() ? "" : null);
         ImGui.PopStyleColor();
     }
 }

@@ -7,10 +7,10 @@ namespace AsheTrader.Windows;
 /// <summary>Native design tokens and scoped components. Logical dimensions scale exactly once.</summary>
 internal static partial class TraderStyle
 {
-    internal static readonly Vector4 Background = new(.078f, .082f, .094f, 1);
-    internal static readonly Vector4 Sidebar = new(.063f, .067f, .078f, 1);
-    internal static readonly Vector4 Surface = new(.100f, .106f, .122f, 1);
-    internal static readonly Vector4 Elevated = new(.137f, .145f, .165f, 1);
+    internal static readonly Vector4 Background = new(.098f, .106f, .125f, 1);
+    internal static readonly Vector4 Sidebar = new(.075f, .082f, .100f, 1);
+    internal static readonly Vector4 Surface = new(.125f, .137f, .161f, 1);
+    internal static readonly Vector4 Elevated = new(.17f, .185f, .216f, 1);
     internal static Vector4 Border => highContrast ? new(.40f, .42f, .46f, 1) : new(.23f, .245f, .275f, 1);
     internal static readonly Vector4 Text = new(.925f, .937f, .957f, 1);
     internal static Vector4 Muted => highContrast ? new(.77f, .79f, .83f, 1) : new(.65f, .68f, .73f, 1);
@@ -77,16 +77,17 @@ internal static partial class TraderStyle
     {
         ImGui.PushStyleColor(ImGuiCol.Button, normal); ImGui.PushStyleColor(ImGuiCol.ButtonHovered, hovered);
         ImGui.PushStyleColor(ImGuiCol.ButtonActive, active); ImGui.PushStyleColor(ImGuiCol.Text, text);
-        try { return ImGui.Button(label, new(size.X > 0 ? Px(size.X) : size.X, Math.Max(ImGui.GetFrameHeight(), Px(size.Y > 0 ? size.Y : ControlHeight)))); }
+        try { return VisualButton(label, new(size.X > 0 ? Px(size.X) : size.X, Math.Max(ImGui.GetFrameHeight(), Px(size.Y > 0 ? size.Y : ControlHeight))), IconFor(label)); }
         finally { ImGui.PopStyleColor(4); }
     }
     internal static void Badge(string text, Vector4 color)
     {
         var position = ImGui.GetCursorScreenPos();
-        var size = ImGui.CalcTextSize(text) + new Vector2(Px(16), Px(8));
+        var size = ImGui.CalcTextSize(text) + new Vector2(Px(28), Px(8));
         var draw = ImGui.GetWindowDrawList();
         draw.AddRectFilled(position, position + size, ImGui.GetColorU32(new Vector4(color.X, color.Y, color.Z, .10f)), Px(4));
-        draw.AddText(position + new Vector2(Px(8), Px(4)), ImGui.GetColorU32(color), text);
+        draw.AddCircleFilled(position + new Vector2(Px(9),size.Y*.5f),Px(3),ImGui.GetColorU32(color));
+        draw.AddText(position + new Vector2(Px(18), Px(4)), ImGui.GetColorU32(color), text);
         ImGui.Dummy(size);
     }
     internal static bool NavButton(string id, string label, string detail, bool selected, Vector2 size = default)

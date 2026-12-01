@@ -34,7 +34,7 @@ internal sealed partial class StorePanel(Plugin plugin)
         if (TraderStyle.BeginCard("PublishSelection"))
         {
             TraderStyle.Section("1. Choose your stock", $"{settings.Items.Count} items • {settings.Characters.Count} characters selected on this PC");
-            ImGui.TextWrapped("Only carried bags and retainer bags are included. Market listings, equipped items and shared FC storage are excluded.");
+            TraderStyle.HelpText("Included storage", "Only carried bags and retainer bags are included. Market listings, equipped items and shared FC storage are excluded.");
             ImGui.BeginDisabled(service.Busy);
             catalog ??= Plugin.DataManager.GetExcelSheet<Item>().Where(x => x.RowId > 1 && !x.Name.IsEmpty && !x.IsUntradable).Select(x => (x.RowId, x.Name.ToString())).OrderBy(x => x.Item2).ToList();
             ImGui.SetNextItemWidth(-1); ImGui.InputTextWithHint("##storeItemFilter", "Find items to share…", ref itemSearch, 200);
@@ -48,23 +48,23 @@ internal sealed partial class StorePanel(Plugin plugin)
             if (ImGui.CollapsingHeader($"Shared items ({settings.Items.Count})###StoreSharedItems"))
             {
                 foreach (var id in settings.Items.Order().ToArray())
-                { if (ImGui.SmallButton($"Remove##shared{id}")) { settings.Items.Remove(id); service.ChangedSelection(); } ImGui.SameLine(); ImGui.TextUnformatted(catalog.FirstOrDefault(x => x.Id == id).Name ?? $"Item {id}"); }
+                { if (TraderStyle.SmallAction($"Remove##shared{id}")) { settings.Items.Remove(id); service.ChangedSelection(); } ImGui.SameLine(); ImGui.TextUnformatted(catalog.FirstOrDefault(x => x.Id == id).Name ?? $"Item {id}"); }
             }
             // Keep expansion state independent of the changing selection-count caption.
             if (ImGui.CollapsingHeader($"Characters on this PC ({settings.Characters.Count} selected)###StoreCharacters"))
             {
-                if (ImGui.Button("Select All##storeCharacters"))
+                if (TraderStyle.ActionButton("Select All##storeCharacters"))
                 {
                     settings.Characters = plugin.Config.Characters.Select(x => x.ContentId).Where(id => id != 0).ToHashSet();
                     service.ChangedSelection();
                 }
                 ImGui.SameLine();
-                if (ImGui.Button("Select None##storeCharacters"))
+                if (TraderStyle.ActionButton("Select None##storeCharacters"))
                 {
                     settings.Characters.Clear();
                     service.ChangedSelection();
                 }
-                ImGui.TextWrapped("Select a different set on each PC. The server rejects overlapping inventories to prevent double counting.");
+                TraderStyle.HelpText("Multiple publishers", "Select a different set on each PC. The server rejects overlapping inventories to prevent double counting.");
                 if (plugin.Config.Characters.Count == 0) ImGui.TextWrapped("Import your AutoRetainer roster from Connection first.");
                 foreach (var world in plugin.Config.Characters.GroupBy(x => x.World).OrderBy(x => x.Key))
                 {
@@ -115,7 +115,7 @@ internal sealed partial class StorePanel(Plugin plugin)
             {
                 UiTone.Wrapped(UiTone.Warning, "Remove this PC's stock and disable automatic publishing?");
                 if (TraderStyle.DangerButton("Remove now", new(120, 30))) { clearConfirm = false; plugin.QueueAction(service.ClearPublished); }
-                ImGui.SameLine(); if (ImGui.Button("Cancel##clearStock")) clearConfirm = false;
+                ImGui.SameLine(); if (TraderStyle.ActionButton("Cancel##clearStock")) clearConfirm = false;
             }
             ImGui.EndDisabled();
         }

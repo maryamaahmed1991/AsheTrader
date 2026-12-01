@@ -83,7 +83,7 @@ internal sealed partial class StorePanel
         if (stockChanged)
         {
             UiTone.Wrapped(UiTone.Warning, "Stock changed. Adjust your quantities before continuing.");
-            if (ImGui.Button("Use available quantities"))
+            if (TraderStyle.ActionButton("Use available quantities"))
             {
                 foreach (var key in friendCart.Keys.ToArray()) friendCart[key] = (int)Math.Min((ulong)Math.Max(0, friendCart[key]), selected.Items.FirstOrDefault(i => i.ItemId == key.Item1 && i.HighQuality == key.Item2)?.Quantity ?? 0);
                 confirmFriendRequest = false;
@@ -95,7 +95,7 @@ internal sealed partial class StorePanel
             ImGui.BeginDisabled(lines.Length == 0 || stockChanged);
             if (TraderStyle.PrimaryButton("Choose recipient & review")) confirmFriendRequest = true;
             ImGui.EndDisabled(); ImGui.SameLine();
-            if (ImGui.Button("Clear quantities")) friendCart.Clear();
+            if (TraderStyle.ActionButton("Clear quantities")) friendCart.Clear();
         }
         else
         {
@@ -114,7 +114,7 @@ internal sealed partial class StorePanel
                         if (ImGui.Selectable($"{character.Name}@{character.World}##{character.ContentId}", friendRecipient == character.ContentId)) friendRecipient = character.ContentId;
                     ImGui.EndCombo();
                 }
-                if (ImGui.SmallButton("Refresh characters from AutoRetainer")) plugin.QueueAction(plugin.Workflow.RefreshLocalRoster);
+                if (TraderStyle.SmallAction("Refresh characters from AutoRetainer")) plugin.QueueAction(plugin.Workflow.RefreshLocalRoster);
                 ImGui.TextWrapped("Both games must stay running. This will log in your recipient, travel, receive and deposit these items. AR Multi pauses for delivery.");
                 ImGui.Checkbox("Enable AutoRetainer Multi Mode on this PC when finished", ref requestEnableAutoRetainer);
                 if (ImGui.IsItemHovered()) ImGui.SetTooltip("Optional. Unchecked leaves this PC's AR Multi Mode off after delivery. The supplier controls their own PC. This choice is saved with your request and survives reconnects.");
@@ -122,7 +122,7 @@ internal sealed partial class StorePanel
                 if (TraderStyle.PrimaryButton("Reserve stock & request delivery"))
                 { var recipientId = friendRecipient; var offer = selected; var enableAr = requestEnableAutoRetainer; confirmFriendRequest = false; plugin.QueueAction(() => service.Request(offer, recipientId, lines, enableAr)); storePage = StorePage.Activity; plugin.Config.Ui.StorePage = (int)storePage; plugin.Save(); incomingHistory = false; }
                 ImGui.EndDisabled(); ImGui.SameLine();
-                if (ImGui.Button("Back to items")) confirmFriendRequest = false;
+                if (TraderStyle.ActionButton("Back to items")) confirmFriendRequest = false;
                 if (!plugin.Workflow.CanStartFriendDelivery) ImGui.TextWrapped("Finish this PC's current job before requesting a delivery.");
             }
             TraderStyle.EndCard();
@@ -142,11 +142,11 @@ internal sealed partial class StorePanel
                 if(service.NeedsReconnect)
                 {
                     ImGui.BeginDisabled(service.Busy);
-                    if(ImGui.Button("Continue request"))plugin.QueueAction(service.Reconnect);
-                    ImGui.SameLine();if(ImGui.Button("Check submission"))plugin.QueueAction(service.ClearUnsubmittedRequest);
+                    if(TraderStyle.ActionButton("Continue request"))plugin.QueueAction(service.Reconnect);
+                    ImGui.SameLine();if(TraderStyle.ActionButton("Check submission"))plugin.QueueAction(service.ClearUnsubmittedRequest);
                     ImGui.EndDisabled();
                 }
-                else if(ImGui.Button("Pause request"))plugin.QueueAction(service.Pause);
+                else if(TraderStyle.ActionButton("Pause request"))plugin.QueueAction(service.Pause);
             }
             return;
         }
@@ -160,8 +160,8 @@ internal sealed partial class StorePanel
             if(recovering) ImGui.TextWrapped("Waiting for both PCs, then reconciling and continuing automatically. No button press is needed.");
             if(service.RecoveryAttention.Length>0)UiTone.Wrapped(UiTone.Warning,service.RecoveryAttention);
             ImGui.BeginDisabled(service.Busy);
-            if (service.NeedsReconnect && ImGui.Button(service.PausedByUser?"Continue delivery":"Retry after resolving issue")) plugin.QueueAction(service.Reconnect);
-            if (!service.NeedsReconnect && ImGui.Button("Pause delivery")) plugin.QueueAction(()=>{plugin.Workflow.Pause("Paused by user.");service.Pause();});
+            if (service.NeedsReconnect && TraderStyle.ActionButton(service.PausedByUser?"Continue delivery":"Retry after resolving issue")) plugin.QueueAction(service.Reconnect);
+            if (!service.NeedsReconnect && TraderStyle.ActionButton("Pause delivery")) plugin.QueueAction(()=>{plugin.Workflow.Pause("Paused by user.");service.Pause();});
             if (active.State == "queued" && TraderStyle.ConfirmButton("CancelActiveRequest", "Cancel queued request", "Cancel this request?", "Reserved stock will become available again. Completed deliveries are retained.", "Cancel request")) plugin.QueueAction(() => service.Cancel(active));
             if (active.State == "active" && service.Supplying && plugin.Workflow.FriendDeliveryConnected)
             {
@@ -186,7 +186,7 @@ internal sealed partial class StorePanel
             foreach (var a in plugin.Store.Readers) if (ImGui.Selectable(new Uri(a.Url).Host)) plugin.QueueAction(() => service.Refresh(a));
             ImGui.EndCombo();
         }
-        if (ImGui.Button("Refresh activity"))
+        if (TraderStyle.ActionButton("Refresh activity"))
         { if (incomingHistory && plugin.Store.Publisher != null) plugin.Billing.Refresh(); else plugin.QueueAction(() => service.Refresh()); }
         ImGui.EndDisabled();
         if (incomingHistory) { plugin.Billing.EnsureLoaded(); ImGui.TextDisabled(plugin.Billing.SharingStatus); }

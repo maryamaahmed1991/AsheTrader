@@ -39,7 +39,7 @@ public sealed partial class WorkflowPanel
             {
                 TraderStyle.Badge(Service.SchedulesSuspended ? "PAUSED" : "AUTOMATIC", Service.SchedulesSuspended ? UiTone.Warning : UiTone.Good);
                 ImGui.SameLine();
-                if (ImGui.Button(Service.SchedulesSuspended ? "Resume schedules" : "Pause schedules"))
+                if (TraderStyle.ActionButton(Service.SchedulesSuspended ? "Resume schedules" : "Pause schedules"))
                     plugin.QueueAction(() => { if (Service.SchedulesSuspended) Service.ResumeSchedules(); else Service.SuspendSchedules(); });
                 UiTone.Status(Service.ScheduleStatus);
                 if (Service.HasInterruptedScheduledStart && TraderStyle.ConfirmButton("DiscardStart", "Discard interrupted start…", "Discard this scheduled start?", "The interrupted start will not be retried. Existing jobs and completed history are retained.", "Discard start")) plugin.QueueAction(Service.DiscardScheduledStart);
@@ -64,8 +64,8 @@ public sealed partial class WorkflowPanel
                         ImGui.SetNextItemWidth(TraderStyle.Px(160)); ImGui.InputText("Date (YYYY-MM-DD)", ref scheduleDate, 16);
                         ImGui.SetNextItemWidth(TraderStyle.Px(100)); ImGui.InputText("Time (24-hour HH:mm)", ref scheduleTime, 8);
                         ImGui.InputText("Time zone", ref scheduleZone, 120);
-                        if (ImGui.SmallButton("Use this PC's time zone")) scheduleZone = TimeZoneInfo.Local.Id;
-                        ImGui.SameLine(); if (ImGui.SmallButton("Use UTC")) scheduleZone = TimeZoneInfo.Utc.Id;
+                        if (TraderStyle.SmallAction("Use this PC's time zone")) scheduleZone = TimeZoneInfo.Local.Id;
+                        ImGui.SameLine(); if (TraderStyle.SmallAction("Use UTC")) scheduleZone = TimeZoneInfo.Utc.Id;
                         ImGui.Combo("Repeat", ref recurrence, ScheduleRepeats, ScheduleRepeats.Length);
                         ImGui.SetNextItemWidth(TraderStyle.Px(160));
                         ImGui.InputInt("Catch-up window (minutes)", ref catchUpMinutes);
@@ -85,7 +85,7 @@ public sealed partial class WorkflowPanel
                             editSchedule = null; showScheduleEditor = false;
                         }
                         ImGui.EndDisabled();
-                        ImGui.SameLine(); if (ImGui.Button("Cancel")) { editSchedule = null; showScheduleEditor = false; }
+                        ImGui.SameLine(); if (TraderStyle.ActionButton("Cancel")) { editSchedule = null; showScheduleEditor = false; }
                     }
                     TraderStyle.EndCard();
                 }
@@ -111,19 +111,19 @@ public sealed partial class WorkflowPanel
                             UiTone.Wrapped(UiTone.Info, $"{ItemName(item.ItemId)}{(item.HighQuality ? " HQ" : "")} · {ModeName(item.QuantityMode)}");
                             foreach (var recipient in item.Recipients) ImGui.TextWrapped($"  {CharacterName(recipient.CharacterId)}: {recipient.Quantity?.ToString("N0") ?? "remaining available stock"}");
                         }
-                        if (ImGui.SmallButton("Edit timing"))
+                        if (TraderStyle.SmallAction("Edit timing"))
                         {
                             showScheduleEditor = true; ImGui.SetScrollY(0);
                             editSchedule = schedule.Id; scheduleName = schedule.Name; scheduleDate = schedule.Timing.LocalStart.ToString("yyyy-MM-dd");
                             scheduleTime = schedule.Timing.LocalStart.ToString("HH:mm"); scheduleZone = schedule.Timing.TimeZoneId;
                             recurrence = (int)schedule.Timing.Recurrence; catchUpMinutes = schedule.Timing.CatchUpMinutes;
                         }
-                        ImGui.SameLine(); if (ImGui.SmallButton("Remove schedule")) deleteSchedule = schedule.Id;
+                        ImGui.SameLine(); if (TraderStyle.SmallAction("Remove schedule")) deleteSchedule = schedule.Id;
                         if (deleteSchedule == schedule.Id)
                         {
                             ImGui.TextWrapped("Remove future starts? An existing run and its history are retained.");
-                            if (ImGui.SmallButton("Confirm removal")) { plugin.QueueAction(() => Service.RemoveSchedule(schedule.Id)); deleteSchedule = null; }
-                            ImGui.SameLine(); if (ImGui.SmallButton("Keep schedule")) deleteSchedule = null;
+                            if (TraderStyle.SmallAction("Confirm removal")) { plugin.QueueAction(() => Service.RemoveSchedule(schedule.Id)); deleteSchedule = null; }
+                            ImGui.SameLine(); if (TraderStyle.SmallAction("Keep schedule")) deleteSchedule = null;
                         }
                     }
                     ImGui.PopID();
@@ -174,7 +174,7 @@ public sealed partial class WorkflowPanel
                     ImGui.TextWrapped(receipt.Detail);
                     ImGui.TextWrapped($"Started: {receipt.StartedAt?.ToLocalTime().ToString("g") ?? "not recorded (older run)"} · Ended: {receipt.EndedAt.ToLocalTime():g}");
                     if (receipt.Schedule.Length > 0) ImGui.TextWrapped("Schedule: " + receipt.Schedule);
-                    if (ImGui.SmallButton("Copy detailed receipt")) ImGui.SetClipboardText(JsonConvert.SerializeObject(receipt, Formatting.Indented));
+                    if (TraderStyle.SmallAction("Copy detailed receipt")) ImGui.SetClipboardText(JsonConvert.SerializeObject(receipt, Formatting.Indented));
                     foreach (var item in receipt.Items)
                     {
                         ImGui.Separator();

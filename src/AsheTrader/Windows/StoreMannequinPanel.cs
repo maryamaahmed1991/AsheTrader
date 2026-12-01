@@ -30,7 +30,7 @@ internal sealed partial class StorePanel
         TraderStyle.Section("Choose who makes your payment listings");
         if (TraderStyle.SecondaryButton(addingMannequin ? "Hide registration" : "Add mannequin")) addingMannequin = !addingMannequin;
         ImGui.SameLine();
-        if (ImGui.SmallButton("i")) ImGui.OpenPopup("RegistrationHelp");
+        if (TraderStyle.SmallAction("i")) ImGui.OpenPopup("RegistrationHelp");
         if (ImGui.BeginPopup("RegistrationHelp"))
         {
             ImGui.PushTextWrapPos(ImGui.GetFontSize() * 30);
@@ -43,21 +43,21 @@ internal sealed partial class StorePanel
         if (service.Registering)
         {
             TraderStyle.Badge("REGISTERING", TraderStyle.Information);
-            if (ImGui.SmallButton("Stop registration")) plugin.QueueAction(service.CancelRegistration);
+            if (TraderStyle.SmallAction("Stop registration")) plugin.QueueAction(service.CancelRegistration);
         }
         ImGui.TextWrapped(service.Status);
         DrawRegisteredMannequins();
         if (ImGui.CollapsingHeader("Queue options & diagnostics"))
         {
             TraderStyle.Badge(service.Paused ? "QUEUE PAUSED · THIS PC" : "QUEUE ENABLED · THIS PC", service.Paused ? TraderStyle.Gold : TraderStyle.Success);
-            if (service.Paused && ImGui.Button("Allow queued mannequin listings on this PC")) service.ResumeQueue();
-            if (!service.Paused && ImGui.Button("Pause mannequin queue")) service.Stop();
+            if (service.Paused && TraderStyle.ActionButton("Allow queued mannequin listings on this PC")) service.ResumeQueue();
+            if (!service.Paused && TraderStyle.ActionButton("Pause mannequin queue")) service.Stop();
             ImGui.BeginDisabled(service.Busy);
             var enableAr = service.EnableAutoRetainerAfter;
             if (TraderStyle.Toggle("Enable AR Multi after a listing completes", ref enableAr)) service.EnableAutoRetainerAfter = enableAr;
             ImGui.EndDisabled();
             ImGui.BeginDisabled(Volatile.Read(ref mannequinCopyPending) != 0);
-            if (ImGui.Button("Copy mannequin diagnostics"))
+            if (TraderStyle.ActionButton("Copy mannequin diagnostics"))
             {
                 Interlocked.Exchange(ref mannequinCopyPending, 1);
                 mannequinCopyNotice = "Capturing diagnostics on this PC…";
@@ -84,7 +84,7 @@ internal sealed partial class StorePanel
         var targetIsMannequin = target != null && NativeMannequin.IsMannequin(target);
         ImGui.Spacing();
         TraderStyle.Section("Listing character", character == null ? "Log into the seller and refresh characters under Connections." : $"{character.Name}@{character.World} · this PC");
-        ImGui.TextWrapped("To use another seller, log into them before registering.");
+        TraderStyle.HelpText("Change seller", "To use another seller, log into them before registering.");
         TraderStyle.Section("Selected mannequin", targetIsMannequin ? target!.Name.TextValue : "Select a mannequin in the game.");
         ImGui.BeginDisabled(!service.CanRegister);
         ImGui.SetNextItemWidth(-1); ImGui.InputTextWithHint("##MannequinLabel", "Profile name", ref mannequinLabel, 80);
@@ -170,7 +170,7 @@ internal sealed partial class StorePanel
             ImGui.TextWrapped(name + (p.HighQuality ? " · HQ" : " · NQ"));
             if (p.PeerId == plugin.Config.Workflow.PeerId)
             {
-                if (ImGui.SmallButton("Edit payment rules")) { editPaymentPatterns = p.PaymentPatterns ?? name; editPaymentHq = p.HighQuality; ImGui.OpenPopup("PaymentRules"); }
+                if (TraderStyle.SmallAction("Edit payment rules")) { editPaymentPatterns = p.PaymentPatterns ?? name; editPaymentHq = p.HighQuality; ImGui.OpenPopup("PaymentRules"); }
                 if (ImGui.BeginPopup("PaymentRules"))
                 {
                     ImGui.PushTextWrapPos(ImGui.GetFontSize() * 30);

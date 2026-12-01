@@ -111,16 +111,15 @@ internal sealed class FuelPanel(Plugin plugin)
         {
             if (run != null && queue.HasUnfinishedRun)
             {
-                TraderStyle.Badge(queue.Active ? "Running" : "Paused", queue.Active ? TraderStyle.Success : TraderStyle.Gold);
-                ImGui.SameLine(); ImGui.TextUnformatted($"{run.TotalPurchased:N0} purchased · {run.TotalDeposited:N0} stored");
                 var complete = run.Entries.Count(e => e.Status is FuelQueueEntryStatus.Completed or FuelQueueEntryStatus.Skipped or FuelQueueEntryStatus.StorageFull);
+                TraderStyle.Metrics("FuelTotals", UiIcon.Person,$"{complete} / {run.Entries.Count}","Buyers processed",UiIcon.Fuel,$"{run.TotalPurchased:N0}","Tanks purchased",UiIcon.Items,$"{run.TotalDeposited:N0}","Tanks stored");
+                TraderStyle.Badge(queue.Active ? "Running" : "Paused", queue.Active ? TraderStyle.Success : TraderStyle.Gold);
                 UiTone.Progress(run.Entries.Count == 0 ? 0 : (float)complete / run.Entries.Count, new(-1, TraderStyle.Px(4)), run.Paused);
             }
             if (queue.HasUnfinishedRun || run is { Finished: true }) UiTone.Status(queue.Status);
-            else UiTone.Wrapped(TraderStyle.Muted, selected == 0 ? "Choose buyers, set their destination, then start your fuel run."
-                : $"{configured} of {selected} buyers configured · routes are verified before travel.");
+            else TraderStyle.Metrics("FuelSetupTotals",UiIcon.Person,$"{selected}","Selected buyers",UiIcon.Check,$"{configured}","Ready to run",UiIcon.Warning,$"{selected-configured}","Need setup");
 
-            if (ImGui.SmallButton("Run options")) ImGui.OpenPopup("FuelRunOptions");
+            if (TraderStyle.SmallAction("Run options")) ImGui.OpenPopup("FuelRunOptions");
             if (ImGui.BeginPopup("FuelRunOptions"))
             {
                 var enableAr = queue.HasUnfinishedRun ? queue.Run!.EnableAutoRetainerAfterCompletion : plugin.Config.FuelSettings.EnableAutoRetainerAfterCompletion;
@@ -165,7 +164,7 @@ internal sealed class FuelPanel(Plugin plugin)
     private void DrawCharacters()
     {
         ImGui.SetNextItemWidth(-1);
-        ImGui.InputTextWithHint("##FuelRosterSearch", "Find a world, company or buyer...", ref filter, 200);
+        TraderStyle.SearchField("##FuelRosterSearch", "Find a world, company or buyer…", ref filter, 200);
         ImGui.Checkbox("Companies with selected buyers", ref selectedOnly);
         if (companyQuery != filter || companySelectedOnly != selectedOnly || Environment.TickCount64 >= companyRefreshAfter)
         {
@@ -265,9 +264,9 @@ internal sealed class FuelPanel(Plugin plugin)
             ImGui.TextUnformatted("Buyers & priority");
             UiTone.Wrapped(TraderStyle.Muted, "Buyers run from top to bottom. Select a name to edit its purchase and storage settings.");
             ImGui.BeginDisabled(SettingsLocked);
-            if (ImGui.SmallButton("Select all in FC")) { foreach (var c in characters) Enable(c, true); plugin.Save(); }
+            if (TraderStyle.SmallAction("Select all in FC")) { foreach (var c in characters) Enable(c, true); plugin.Save(); }
             ImGui.SameLine();
-            if (ImGui.SmallButton("Clear FC selection")) { foreach (var c in characters) c.Fuel.Enabled = false; plugin.Save(); }
+            if (TraderStyle.SmallAction("Clear FC selection")) { foreach (var c in characters) c.Fuel.Enabled = false; plugin.Save(); }
             ImGui.EndDisabled();
             foreach (var character in characters) DrawCharacter(character, characters, rule);
             if (ImGui.TreeNode("Company display name"))
@@ -312,11 +311,11 @@ internal sealed class FuelPanel(Plugin plugin)
             var index = -1;
             for (var i = 0; i < siblings.Count; i++) if (siblings[i].ContentId == character.ContentId) { index = i; break; }
             ImGui.BeginDisabled(SettingsLocked || index <= 0);
-            if (ImGui.SmallButton("Up")) MoveCharacter(siblings, index, -1);
+            if (TraderStyle.SmallAction("Up")) MoveCharacter(siblings, index, -1);
             ImGui.EndDisabled();
             ImGui.SameLine();
             ImGui.BeginDisabled(SettingsLocked || index < 0 || index + 1 >= siblings.Count);
-            if (ImGui.SmallButton("Down")) MoveCharacter(siblings, index, 1);
+            if (TraderStyle.SmallAction("Down")) MoveCharacter(siblings, index, 1);
             ImGui.EndDisabled();
             ImGui.EndTable();
         }
@@ -356,9 +355,9 @@ internal sealed class FuelPanel(Plugin plugin)
         ImGui.TextUnformatted("Purchase plan");
         var exhaust = fuel.ExhaustCredits;
         var changed = false;
-        if (ImGui.RadioButton("Use FC budget", exhaust)) { exhaust = true; changed = true; }
+        if (TraderStyle.Choice("FuelBudget","Use FC budget",UiIcon.Fuel,exhaust)) { exhaust = true; changed = true; }
         ImGui.SameLine();
-        if (ImGui.RadioButton("Restock to an amount", !exhaust)) { exhaust = false; changed = true; }
+        if (TraderStyle.Choice("FuelTarget","Restock to amount",UiIcon.Items,!exhaust)) { exhaust = false; changed = true; }
         if (changed)
         {
             fuel.ExhaustCredits = exhaust;
@@ -647,26 +646,34 @@ internal sealed class FuelPanel(Plugin plugin)
     private void DrawCompanyDestination(string companyKey, string world, FuelCompanyRule rule)
     {
         var chosen = plugin.Config.Houses.FirstOrDefault(house => house.Id == rule.HouseId);
-        var label = rule.AutomaticDestination ? "Automatic · choose a reachable supplier per buyer"
-            : rule.UseCaretaker ? "Resident Caretaker · no house needed"
-            : chosen != null && IsSameWorld(chosen, world) ? chosen.Name : "Choose a fuel destination";
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.BeginCombo("##CompanyDestination", label))
-        {
-            if (ImGui.Selectable("Automatic · choose a reachable supplier per buyer", rule.AutomaticDestination))
-            { rule.AutomaticDestination = true; SaveRule(companyKey, rule); }
-            if (ImGui.Selectable("Resident Caretaker · no house needed", !rule.AutomaticDestination && rule.UseCaretaker))
-            { rule.AutomaticDestination = false; rule.UseCaretaker = true; rule.HouseId = null; SaveRule(companyKey, rule); }
-            foreach (var house in HousesForWorld(world))
-            {
-                if (ImGui.Selectable($"{house.Name} · {AddressLabel(house)}##{house.Id}", !rule.AutomaticDestination && !rule.UseCaretaker && rule.HouseId == house.Id))
-                { rule.AutomaticDestination = false; rule.UseCaretaker = false; rule.HouseId = house.Id; SaveRule(companyKey, rule); }
-            }
-            ImGui.EndCombo();
-        }
+        var wide = ImGui.GetContentRegionAvail().X >= TraderStyle.Px(390);
+        if (TraderStyle.Choice("AutoDestination","Automatic",UiIcon.Pin,rule.AutomaticDestination))
+        { rule.AutomaticDestination = true; SaveRule(companyKey,rule); }
+        TraderStyle.Tooltip("Choose a reachable supplier for each buyer; individual house overrides stay fixed.");
+        if (wide) ImGui.SameLine();
+        if (TraderStyle.Choice("HouseDestination","Saved house",UiIcon.Store,!rule.AutomaticDestination && !rule.UseCaretaker))
+        { rule.AutomaticDestination=false; rule.UseCaretaker=false; SaveRule(companyKey,rule); }
+        if (wide) ImGui.SameLine();
+        if (TraderStyle.Choice("CaretakerDestination","Caretaker",UiIcon.Person,!rule.AutomaticDestination && rule.UseCaretaker))
+        { rule.AutomaticDestination=false; rule.UseCaretaker=true; rule.HouseId=null; SaveRule(companyKey,rule); }
         if (rule.AutomaticDestination)
-        { UiTone.Wrapped(TraderStyle.Muted, "Prefers the current location, a previously successful supplier, then FC estate routes and verified city routes. Workshop entry is checked on arrival. Individual house overrides stay fixed."); return; }
-        if (!rule.UseCaretaker) return;
+        {
+            TraderStyle.HelpText("How routes are chosen", "Prefers the current location, a previously successful supplier, then FC estate routes and verified city routes. Workshop entry is checked on arrival. Individual house overrides stay fixed.");
+            return;
+        }
+        if (!rule.UseCaretaker)
+        {
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.BeginCombo("##CompanyDestination",chosen != null && IsSameWorld(chosen,world) ? chosen.Name : "Choose a same-world house…"))
+            {
+                foreach (var house in HousesForWorld(world))
+                    if (ImGui.Selectable($"{house.Name} · {AddressLabel(house)}##{house.Id}",rule.HouseId==house.Id))
+                    { rule.HouseId=house.Id; SaveRule(companyKey,rule); }
+                ImGui.EndCombo();
+            }
+            if (chosen==null || !IsSameWorld(chosen,world)) UiTone.Wrapped(UiTone.Warning,"Select a registered house on this buyer's world.");
+            return;
+        }
         ImGui.SetNextItemWidth(-1);
         if (ImGui.BeginCombo("##CaretakerDistrict", LifestreamClient.DistrictName(rule.CaretakerCity)))
         {
@@ -675,7 +682,7 @@ internal sealed class FuelPanel(Plugin plugin)
                 { rule.CaretakerCity = city; SaveRule(companyKey, rule); }
             ImGui.EndCombo();
         }
-        UiTone.Wrapped(TraderStyle.Muted, "The Resident Caretaker is used in this world's residential district. No company house is required; FC rank and spending permissions still apply.");
+        TraderStyle.HelpText("Caretaker access", "The Resident Caretaker is used in this world's residential district. No company house is required; FC rank and spending permissions still apply.");
     }
 
     private List<HouseProfile> HousesForWorld(string world) => plugin.Config.Houses.Where(house => IsSameWorld(house, world))
