@@ -8,6 +8,7 @@ public sealed class WorkflowSettings
 {
     public Guid PeerId { get; set; } = Guid.NewGuid();
     public string PeerName { get; set; } = Environment.MachineName;
+    public bool SameComputer { get; set; }
     public string BindAddress { get; set; } = "";
     public string ConnectAddress { get; set; } = "";
     public int Port { get; set; } = 45874;

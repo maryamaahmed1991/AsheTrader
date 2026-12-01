@@ -105,11 +105,13 @@ public sealed partial class WorkflowService : IDisposable
             plugin.Save();
         }
         scanner.Stop();
-        peer.StartHost(address, Settings.Port, EffectivePairingKey, Settings.PeerId);
+        // Each local pair receives its own OS-assigned port; no fixed-port collisions.
+        peer.StartHost(address, Settings.SameComputer ? 0 : Settings.Port, EffectivePairingKey, Settings.PeerId);
         host = true;
         error = "";
         selectedCoordinatorId = null;
         advertisementError = "";
+        UpdateLocalDirectory(Environment.TickCount64, force: true);
         if (!IPAddress.IsLoopback(address))
         {
             try { advertiser.StartAdvertising(address, peer.BoundPort, Settings.PeerId, Settings.PeerName); }
@@ -136,6 +138,8 @@ public sealed partial class WorkflowService : IDisposable
             throw new InvalidOperationException("Resume or end this PC's coordinator job before connecting as a worker.");
         if (PairingEnabled) throw new InvalidOperationException("Disconnect the current LAN session before connecting again.");
         var address = IPAddress.Parse(Settings.ConnectAddress);
+        if (Settings.SameComputer && !IPAddress.IsLoopback(address))
+            throw new InvalidOperationException("Same PC mode only connects to a local game instance. Select a local coordinator again.");
         scanner.Stop();
         advertiser.Stop();
         selectedCoordinatorId = discoveredPeerId;
@@ -157,6 +161,7 @@ public sealed partial class WorkflowService : IDisposable
         autoConnectionSuppressed = true;
         Pause("LAN connection stopped.");
         scanner.Stop(); advertiser.Stop(); peer.Stop();
+        localDirectory.Withdraw();
         selectedCoordinatorId = null; advertisementError = "";
         connectionId = null; acceptedPeerId = null;
         RemoteRoster = savedRemoteRoster; wasConnected = false;
@@ -234,6 +239,7 @@ public sealed partial class WorkflowService : IDisposable
         try
         {
             var now = Environment.TickCount64;
+            UpdateLocalDirectory(now);
             if(friendOrder!=null&&plugin.Friends.AutomaticRecoveryEnabled&&peer.TransportRecoveryFailure is {Length:>0} failure)
             {plugin.Friends.HoldRecovery(failure);Pause(failure);}
             if (friendOrder == null) UpdateTrustedPairing(now);
@@ -740,6 +746,7 @@ public sealed partial class WorkflowService : IDisposable
     {
         disposed = true; Pause("Plugin unloaded.", false); executor.Shutdown();
         scanner.Dispose(); advertiser.Dispose(); peer.Dispose();
+        localDirectory.Dispose();
         deviceLifetime.Cancel(); deviceApi.Dispose(); deviceLifetime.Dispose();
     }
 

@@ -33,7 +33,8 @@ public sealed partial class WorkflowPanel(Plugin plugin)
     private bool LocalActionRunning => Service.Busy || plugin.Trader.IsRunning || (plugin.Fuel.Active || (plugin.FuelQueue.HasUnfinishedRun || plugin.Utilities.HasUnfinishedRun));
     private bool EditingLocked => LocalActionRunning || HasUnfinishedJob;
     private bool ReadyConnection => Service.Connected && Service.RemoteRoster != null;
-    private bool CoordinatorRole => HasUnfinishedJob || (Service.PairingEnabled ? Service.IsHost : coordinatorRole ?? Settings.RememberedHost ?? !Settings.AllowRemoteControl);
+    private bool CoordinatorRole => HasUnfinishedJob || (Service.PairingEnabled ? Service.IsHost
+        : Service.HasHostedDeviceLink ? Settings.RememberedHost == true : coordinatorRole ?? Settings.RememberedHost ?? !Settings.AllowRemoteControl);
     private IEnumerable<PendingCommand> PendingStorage => Service.Run is { Paused: true, TradeOperationId: null } run
         ? run.Pending.Where(pending => StorageReconciliation.IsStorage(pending.Command)) : [];
     private bool NeedsStorageRecovery => PendingStorage.Any(pending => pending.Response is { Ambiguous: true });
@@ -128,9 +129,12 @@ public sealed partial class WorkflowPanel(Plugin plugin)
 
     private void DrawPairing()
     {
-        TraderStyle.Section("Your two PCs, connected", "Pair once. Build jobs on the coordinator and let both PCs work together.");
+        TraderStyle.Section("Your game clients, connected", "Pair once. Build jobs on the coordinator and let both accounts work together.");
+        DrawClientLocation();
         var coordinator = CoordinatorRole;
-        DrawTrustedDevices();
+        if (!Settings.SameComputer || Service.HasTrustedPeer || Service.HasHostedDeviceLink) DrawTrustedDevices();
+        if (Settings.SameComputer) DrawLocalPairing();
+        coordinator = CoordinatorRole;
         if (TraderStyle.BeginCard("ConnectionOverview"))
         {
             TraderStyle.Badge(ReadyConnection ? "CONNECTED" : Service.PairingEnabled ? "WAITING FOR PEER" : "NOT CONNECTED", ReadyConnection ? UiTone.Good : UiTone.Warning);
@@ -138,11 +142,11 @@ public sealed partial class WorkflowPanel(Plugin plugin)
             if (ImGui.BeginTable("PeerOverview", 2, ImGuiTableFlags.SizingStretchSame))
             {
                 ImGui.TableNextRow(); ImGui.TableNextColumn();
-                ImGui.TextColored(TraderStyle.Text, "THIS PC");
+                ImGui.TextColored(TraderStyle.Text, Settings.SameComputer ? "THIS INSTANCE" : "THIS PC");
                 ImGui.TextWrapped(Settings.PeerName);
                 ImGui.TextWrapped($"{plugin.Config.Characters.Count} characters · {(coordinator ? "Coordinator" : "Worker")}");
                 ImGui.TableNextColumn();
-                ImGui.TextColored(TraderStyle.Text, "PAIRED PC");
+                ImGui.TextColored(TraderStyle.Text, Settings.SameComputer ? "PAIRED INSTANCE" : "PAIRED PC");
                 ImGui.TextWrapped(Service.RemoteRoster?.Name ?? "Waiting for connection");
                 if (!Service.Connected && Service.RemoteRoster != null) ImGui.TextDisabled("Saved roster · PC offline");
                 ImGui.TextWrapped(Service.RemoteRoster is { } remote ? $"{remote.Characters.Count} characters · Control {(remote.ControlEnabled ? "enabled" : "disabled")}" : "Connect with the same pairing key");
@@ -160,7 +164,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
             if (!coordinator)
             {
                 var allow = Settings.AllowRemoteControl;
-                if (ImGui.Checkbox("Allow the coordinator to run jobs on this PC", ref allow))
+                if (ImGui.Checkbox("Allow the coordinator to run jobs on this client", ref allow))
                 {
                     Settings.AllowRemoteControl = allow; plugin.Save();
                     var enabled = allow;
@@ -176,7 +180,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
             }
         }
         TraderStyle.EndCard();
-        if (!Service.HasHostedDeviceLink && ImGui.CollapsingHeader("Manual LAN pairing (advanced)"))
+        if (!Settings.SameComputer && !Service.HasHostedDeviceLink && ImGui.CollapsingHeader("Manual LAN pairing (advanced)"))
         {
             if (TraderStyle.BeginCard("PairingSettings"))
             {
@@ -261,7 +265,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
             ImGui.TextWrapped("Check each PC. Keep AutoRetainer enabled, pause its multi mode, and let pending tasks finish.");
         }
         TraderStyle.EndCard();
-        if (ImGui.CollapsingHeader("Advanced connection settings")) DrawConnectionAdvanced(coordinator);
+        if (!Settings.SameComputer && ImGui.CollapsingHeader("Advanced connection settings")) DrawConnectionAdvanced(coordinator);
         if (ImGui.CollapsingHeader("Retainer destinations on this PC")) DrawStorage();
     }
     private void DrawConnectionAdvanced(bool coordinator)

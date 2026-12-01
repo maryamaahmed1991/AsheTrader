@@ -40,7 +40,7 @@ public sealed class MainWindow : Window
     private static readonly string Version = typeof(Plugin).Assembly.GetName().Version?.ToString() ?? "";
     private static readonly string[] PageHelp =
     [
-        "Add your other PC with a one-time invitation, or paste a code into Trusted-PC invitation. Once paired, your PCs can reconnect automatically. Live transfers need a reachable local network; friend store access is separate.",
+        "Choose Separate PCs for LAN connections or Same PC for multiple game instances. Local instances need separate Dalamud configuration folders. Start a local coordinator, copy its pairing key to the worker and select it by name, or use a trusted invitation. Both modes reconnect automatically after pairing. Friend store access is separate.",
         "Choose + New job, then add recipients and the items each one needs. Your PCs handle providers, relays and retainer storage; you decide who gets what.",
         "Review the recipient assignments and route before starting. Both PCs must be ready for live transfers. You can queue a job to wait for a trusted PC; saved jobs need you to resume them after a plugin reload.",
         "Follow the current step and confirmed deliveries here. Resume tallies inventories before continuing. If something stops unexpectedly, use Copy diagnostics on the affected PC and include the other PC's report if it was involved.",

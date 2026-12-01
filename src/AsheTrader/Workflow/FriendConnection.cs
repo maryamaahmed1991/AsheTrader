@@ -66,6 +66,7 @@ public sealed partial class WorkflowService
         remoteFriendRecoveryReady=false;friendResumeAttempts=0;friendResumeAt=Environment.TickCount64+5000;
         friendNeedsRecoveryPreparation=true;friendIdleSince=null;
         scanner.Stop();advertiser.Stop();peer.Stop();autoConnectionSuppressed=true;
+        localDirectory.Withdraw();
         CancelItemSearch();inventorySender=null;inventoryReceiver=null;
         selectedCoordinatorId=null;connectionId=null;acceptedPeerId=null;RemoteRoster=null;wasConnected=false;remoteReady=false;remoteHasUnfinishedJob=false;
         peer.StartHosted(access,order,supplying);error="";

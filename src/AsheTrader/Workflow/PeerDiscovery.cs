@@ -37,6 +37,7 @@ public sealed partial class WorkflowService
 
     private IPAddress SelectHostAddress()
     {
+        if (Settings.SameComputer) return IPAddress.Loopback;
         var addresses = LanNetwork.GetLocalAddresses();
         IPAddress.TryParse(Settings.BindAddress, out var configured);
         // Retain an explicit loopback address for local diagnostics; it is never advertised.

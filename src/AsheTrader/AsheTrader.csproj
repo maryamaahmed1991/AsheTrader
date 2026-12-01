@@ -1,11 +1,11 @@
 <Project Sdk="Dalamud.NET.Sdk/15.0.0">
   <PropertyGroup>
-    <Version>0.9.0.0</Version>
+    <Version>0.9.1.0</Version>
     <IconUrl>https://raw.githubusercontent.com/maryamaahmed1991/AsheTrader/v0.6.1.1/icon.png</IconUrl>
     <Name>Ashe's Trader</Name>
     <Author>Ashe</Author>
-    <Punchline>Coordinate character and retainer item transfers across two PCs.</Punchline>
-    <Description>LAN-coordinated item transfers, connected-account inventory search, and independent FC fuel queues with workshop or Resident Caretaker suppliers and automatic retainer deposits.</Description>
+    <Punchline>Coordinate item transfers between FFXIV clients on one PC or two.</Punchline>
+    <Description>Paired-client item transfers on the same PC or over LAN, connected-account inventory search, private stores, and independent FC fuel queues with automatic retainer deposits.</Description>
     <Tags>trade;inventory;characters;fuel</Tags>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

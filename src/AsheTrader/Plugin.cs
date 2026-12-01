@@ -56,6 +56,7 @@ public sealed class Plugin : IDalamudPlugin
     private string lastWorkflowStatus = string.Empty;
     private long nextArCheck;
     private readonly SettingsFileStore settings;
+    private readonly Core.Networking.ClientIdentityLease clientLease;
     private bool settingsReadable = true;
     private bool disposed;
 
@@ -63,33 +64,39 @@ public sealed class Plugin : IDalamudPlugin
     {
         settings = new SettingsFileStore(Path.Combine(PluginInterface.ConfigDirectory.FullName, "settings.json"));
         Config = LoadSettings();
-        Trader = new TradeRunner();
-        AutoRetainer = new AutoRetainerClient(PluginInterface, Framework, Log);
-        Lifestream = new LifestreamClient();
-        Fuel = new FuelRunner();
-        Workflow = new WorkflowService(this);
-        FuelAccess = new FuelAccessService(this);
-        FuelQueue = new FuelQueueService(this);
-        Utilities = new Utilities.UtilityService(this);
-        CompletionHandoff = new(this);
-        Store = new Store.StoreService(this);
-        Friends = new Store.FriendTransferService(this);
-        Billing = new Store.BillingService(this);
-        Listings = new Store.MannequinListingService(this);
-        Trader.Diagnostic = Workflow.RecordTradeDiagnostic;
-        Fuel.Diagnostic = message => Workflow.RecordDiagnostic("fuel purchase " + message);
-        Save();
-        mainWindow = new MainWindow(this) { IsOpen = Config.OpenOnLoad };
-        windows.AddWindow(mainWindow);
-        CommandManager.AddHandler("/ashetrader", new CommandInfo(OnCommand)
-        { HelpMessage = "Open Ashe's Trader. Use /ashetrader stop to stop the current run." });
-        PluginInterface.UiBuilder.Draw += windows.Draw;
-        PluginInterface.UiBuilder.OpenMainUi += Open;
-        PluginInterface.UiBuilder.OpenConfigUi += Open;
-        Framework.Update += Update;
-        ClientState.Logout += OnLogout;
-        ChatGui.LogMessage += OnLogMessage;
-        Record("Loaded. Unpaused friend requests recover automatically; other saved jobs remain paused.");
+        clientLease = new(Core.Networking.LocalClientDirectory.DefaultDirectory,
+            PluginInterface.ConfigDirectory.FullName, Config.Workflow.PeerId);
+        try
+        {
+            Trader = new TradeRunner();
+            AutoRetainer = new AutoRetainerClient(PluginInterface, Framework, Log);
+            Lifestream = new LifestreamClient();
+            Fuel = new FuelRunner();
+            Workflow = new WorkflowService(this);
+            FuelAccess = new FuelAccessService(this);
+            FuelQueue = new FuelQueueService(this);
+            Utilities = new Utilities.UtilityService(this);
+            CompletionHandoff = new(this);
+            Store = new Store.StoreService(this);
+            Friends = new Store.FriendTransferService(this);
+            Billing = new Store.BillingService(this);
+            Listings = new Store.MannequinListingService(this);
+            Trader.Diagnostic = Workflow.RecordTradeDiagnostic;
+            Fuel.Diagnostic = message => Workflow.RecordDiagnostic("fuel purchase " + message);
+            Save();
+            mainWindow = new MainWindow(this) { IsOpen = Config.OpenOnLoad };
+            windows.AddWindow(mainWindow);
+            CommandManager.AddHandler("/ashetrader", new CommandInfo(OnCommand)
+            { HelpMessage = "Open Ashe's Trader. Use /ashetrader stop to stop the current run." });
+            PluginInterface.UiBuilder.Draw += windows.Draw;
+            PluginInterface.UiBuilder.OpenMainUi += Open;
+            PluginInterface.UiBuilder.OpenConfigUi += Open;
+            Framework.Update += Update;
+            ClientState.Logout += OnLogout;
+            ChatGui.LogMessage += OnLogMessage;
+            Record("Loaded. Unpaused friend requests recover automatically; other saved jobs remain paused.");
+        }
+        catch { clientLease.Dispose(); throw; }
     }
 
     private Configuration LoadSettings()
@@ -229,5 +236,6 @@ public sealed class Plugin : IDalamudPlugin
         Friends.Dispose();
         Fuel.Stop();
         windows.RemoveAllWindows();
+        clientLease.Dispose();
     }
 }

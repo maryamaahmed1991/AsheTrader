@@ -170,7 +170,7 @@ public sealed partial class WorkflowService
             catch (Exception ex) { DeviceSetupStatus = ex.Message; deviceStatus = "Hosted lookup unavailable; trying local discovery."; }
         }
         if (autoConnectionSuppressed || !Settings.AutoConnect && !Connected) return;
-        if (host && PairingEnabled && !Connected && now >= nextAdapterCheck)
+        if (!Settings.SameComputer && host && PairingEnabled && !Connected && now >= nextAdapterCheck)
         {
             nextAdapterCheck = now + 10_000;
             if (TrustedDevicePolicy.IsPrivateAddress(Settings.BindAddress)
@@ -180,7 +180,7 @@ public sealed partial class WorkflowService
         if (deviceSecret?.Access is { } access && deviceTask == null && now >= nextDevicePoll)
         {
             nextDevicePoll = now + 30_000;
-            var address = host && PairingEnabled && TrustedDevicePolicy.IsPrivateAddress(Settings.BindAddress) ? Settings.BindAddress : "";
+            var address = !Settings.SameComputer && host && PairingEnabled && TrustedDevicePolicy.IsPrivateAddress(Settings.BindAddress) ? Settings.BindAddress : "";
             var port = address.Length > 0 ? peer.BoundPort : 0;
             StartDeviceTask(async () =>
             {
@@ -195,9 +195,9 @@ public sealed partial class WorkflowService
                         if (Settings.ExpectedRemotePeerId.HasValue && Settings.ExpectedRemotePeerId != remoteId) throw new InvalidDataException("The hosted link identifies a different trusted PC.");
                         if (!Settings.ExpectedRemotePeerId.HasValue) { Settings.ExpectedRemotePeerId = remoteId; plugin.Save(); DeviceInvitationCode = ""; }
                     }
-                    if (!host && TrustedDevicePolicy.UsableEndpoint(state, Settings.ExpectedRemotePeerId ?? Guid.Empty, DateTimeOffset.UtcNow))
+                    if (!Settings.SameComputer && !host && TrustedDevicePolicy.UsableEndpoint(state, Settings.ExpectedRemotePeerId ?? Guid.Empty, DateTimeOffset.UtcNow))
                     { Settings.ConnectAddress = state.Address; Settings.Port = state.Port; deviceStatus = "Found the coordinator's current local-network address."; }
-                    else deviceStatus = "Waiting for the other PC on your local network.";
+                    else deviceStatus = Settings.SameComputer ? "Using same-PC instance discovery." : "Waiting for the other PC on your local network.";
                 };
             });
         }
@@ -206,6 +206,7 @@ public sealed partial class WorkflowService
         try
         {
             if (Settings.RememberedHost == true) StartHosting();
+            else if (Settings.SameComputer) ReconnectLocal();
             else
             {
                 if (!Discovering)

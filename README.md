@@ -1,8 +1,14 @@
 # Ashe's Trader
 
-Dalamud API 15 / .NET 10 plugin for two-account item transfers across two PCs and local character queues that convert FC credits into Ceruleum Tanks.
+Dalamud API 15 / .NET 10 plugin for two-account item transfers between game instances on one PC or two PCs, and local character queues that convert FC credits into Ceruleum Tanks.
 
 This is a development build with automated coverage for planning, journals, LAN transport and coordinator behavior. The new fuel queue still needs in-game validation of supplier travel, purchases and repeated deposits. The development agent has not performed live game actions.
+
+## Version 0.9.1.0 — same-PC game instances
+
+Connections now offers **Same PC · multiple game instances**. A local coordinator uses a loopback-only, automatically assigned port; workers find it by instance name and remember the authenticated pairing. Local discovery needs no network adapter, IP address or Cloudflare account. Separate PC/LAN connections remain available.
+
+Use a separate Dalamud configuration folder for every game instance, including its AutoRetainer roster and Allagan Tools cache. Each instance retains its own jobs, credentials and journals. A process-lifetime guard rejects simultaneously shared configurations or copied peer identities. Existing transfers still use exactly two clients per pair; multiple independent pairs can run on one computer. [Setup and test guide](docs/multiboxing.md).
 
 ## Version 0.9.0.0 — invited stores and per-friend item access
 
