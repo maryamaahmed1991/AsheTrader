@@ -26,35 +26,30 @@ internal sealed partial class StorePanel
             stockView = plugin.Config.Ui.StockView; stockFilter = plugin.Config.Ui.StockFilter;
             supplyTableSearch = plugin.Config.Ui.StockSearch; stockWorkspaceInitialized = true;
         }
-        if (!service.HasPublishedSupply)
-        {
-            DrawFriendSupplier();
-            return;
-        }
         if (stockPublishedProfile == null || stockPublishedAt != service.PublishedAt)
         { stockPublishedAt = service.PublishedAt; stockPublishedProfile = service.PublishedSupply; }
-        if (Environment.TickCount64 >= nextSupplyOverview && !service.ReadingSupplyOverview)
+        if (service.HasPublishedSupply && Environment.TickCount64 >= nextSupplyOverview && !service.ReadingSupplyOverview)
         {
             nextSupplyOverview = Environment.TickCount64 + 30_000;
             plugin.QueueAction(service.RefreshSupplyOverview);
         }
         var locked = service.Busy || service.Active != null;
-        TraderStyle.Section(service.ProfileName, "Delivery stock · this client only");
-        TraderStyle.Badge(service.SupplyHasChanges ? "Unpublished changes" : "Published", service.SupplyHasChanges ? TraderStyle.Gold : TraderStyle.Success);
+        TraderStyle.Section(service.HasPublishedSupply ? service.ProfileName : "My stock", "Delivery stock · this client only");
+        TraderStyle.Badge(!service.HasPublishedSupply ? "Not published" : service.SupplyHasChanges ? "Unpublished changes" : "Published", !service.HasPublishedSupply || service.SupplyHasChanges ? TraderStyle.Gold : TraderStyle.Success);
         ImGui.SameLine(); StoreHelp("StockWorkspaceHelp", "Your stock workspace", "Counts are hosted snapshots for this supplying client, after outstanding reservations. They are not live inventory checks. Edit items and providers, then publish changes. Refresh counts reads Allagan Tools for the last published selection without applying your draft. Friends still need delivery access in People & PCs.");
-        ImGui.BeginDisabled(locked);
+        ImGui.BeginDisabled(locked || !service.HasPublishedSupply);
         var enabled = service.Enabled;
         if (TraderStyle.Toggle("Automatic deliveries", ref enabled)) { var value = enabled; plugin.QueueAction(() => service.SetEnabled(value)); }
         ImGui.EndDisabled();
-        ImGui.SameLine(); TraderStyle.Badge(!service.Enabled ? "Paused" : service.Active != null || !plugin.Workflow.CanStartFriendDelivery ? "Busy" : "Ready", !service.Enabled ? TraderStyle.Muted : TraderStyle.Success);
-        if (!service.Enabled) ImGui.TextDisabled("Stock remains visible; new deliveries wait until enabled.");
+        ImGui.SameLine(); TraderStyle.Badge(!service.HasPublishedSupply ? "Publish first" : !service.Enabled ? "Paused" : service.Active != null || !plugin.Workflow.CanStartFriendDelivery ? "Busy" : "Ready", !service.HasPublishedSupply || !service.Enabled ? TraderStyle.Muted : TraderStyle.Success);
+        if (service.HasPublishedSupply && !service.Enabled) ImGui.TextDisabled("Stock remains visible; new deliveries wait until enabled.");
 
-        ImGui.BeginDisabled(locked || !plugin.Workflow.CanStartFriendDelivery);
+        ImGui.BeginDisabled(locked || !service.HasPublishedSupply || !plugin.Workflow.CanStartFriendDelivery);
         if (TraderStyle.SecondaryButton("Refresh counts")) plugin.QueueAction(service.RefreshStockCounts);
         TraderStyle.Tooltip("Read Allagan Tools and refresh the last published items and providers. Draft edits are not published. Outstanding requests may defer this refresh.");
         ImGui.EndDisabled();
         if (ImGui.GetContentRegionAvail().X >= TraderStyle.Px(600)) ImGui.SameLine();
-        ImGui.BeginDisabled(locked || (!service.SupplyHasChanges && service.SupplyOverview?.Enabled != false));
+        ImGui.BeginDisabled(locked || (service.HasPublishedSupply && !service.SupplyHasChanges && service.SupplyOverview?.Enabled != false));
         if (TraderStyle.PrimaryButton("Review & publish changes")) stockReview = !stockReview;
         ImGui.EndDisabled();
         if (service.PublishedAt is { } published) ImGui.TextDisabled($"Inventory published {published.ToLocalTime():g}");
@@ -99,7 +94,14 @@ internal sealed partial class StorePanel
         }
         var snapshot = service.SupplyOverview;
         ImGui.TextDisabled($"{profile.Items.Count}/50 item selections · NQ and HQ are separate");
-        if (service.SupplyHasChanges) ImGui.TextDisabled("Counts still reflect the published providers. Draft changes are not live yet.");
+        if (service.HasPublishedSupply && service.SupplyHasChanges) ImGui.TextDisabled("Counts still reflect the published providers. Draft changes are not live yet.");
+        if (profile.Items.Count == 0)
+        {
+            TraderStyle.EmptyState("Choose items to supply", service.HasPublishedSupply
+                ? "Use Add items. Your published selection stays available until you publish a replacement."
+                : "Choose characters in Providers, use Add items here, and set a meeting point in Settings. Publish when ready.");
+            return;
+        }
         var visibleItems = 0;
         var wide = ImGui.GetContentRegionAvail().X >= TraderStyle.Px(720);
         var tableHeight = TraderStyle.Px(Math.Clamp(profile.Items.Count * (wide ? 46 : 68) + 34, 120, 360));
@@ -154,8 +156,7 @@ internal sealed partial class StorePanel
             }
             ImGui.EndTable();
         }
-        if (profile.Items.Count == 0) TraderStyle.EmptyState("Choose items to supply", "Use Add items. Your published selection stays available until you publish a replacement.");
-        else if (visibleItems == 0) ImGui.TextDisabled("No items match these filters.");
+        if (visibleItems == 0) ImGui.TextDisabled("No items match these filters.");
         ImGui.BeginDisabled(billing.Busy || !billing.Current || !billing.CanEditPrices || !billing.PricesDirty);
         if (TraderStyle.PrimaryButton("Save prices")) billing.SavePrices();
         ImGui.SameLine();
@@ -201,7 +202,7 @@ internal sealed partial class StorePanel
         try { _ = service.Supply.ToTemplate(plugin.Config.Characters.Select(c => c.ContentId)); }
         catch (InvalidOperationException ex) { invalid = ex.Message; }
         if (invalid != null) UiTone.Wrapped(UiTone.Warning, invalid);
-        ImGui.BeginDisabled(locked || invalid != null || (!service.SupplyHasChanges && service.SupplyOverview?.Enabled != false));
+        ImGui.BeginDisabled(locked || invalid != null || (service.HasPublishedSupply && !service.SupplyHasChanges && service.SupplyOverview?.Enabled != false));
         if (TraderStyle.PrimaryButton("Publish changes")) { plugin.QueueAction(service.PublishSupply); stockReview = false; nextSupplyOverview = 0; }
         ImGui.EndDisabled(); ImGui.SameLine();
         if (TraderStyle.SecondaryButton("Keep editing")) stockReview = false;

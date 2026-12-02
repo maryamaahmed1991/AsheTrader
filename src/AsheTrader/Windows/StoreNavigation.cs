@@ -13,7 +13,6 @@ internal sealed partial class StorePanel
     private string shopLoadedIdentity = "";
     private long nextShopRefresh;
     private bool shopCatalogue;
-    private int supplyStep;
     private bool incomingHistory;
     private static readonly string[] StoreTabs = ["Shop", "My stock", "People & PCs", "Activity", "Invoices"];
 
