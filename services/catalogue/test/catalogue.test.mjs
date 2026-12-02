@@ -17,6 +17,7 @@ async function fixture(){
   db.exec(readFileSync(new URL('../migrations/0005_shared_billing.sql',import.meta.url),'utf8'));
   db.exec(readFileSync(new URL('../migrations/0006_hosting.sql',import.meta.url),'utf8'));
   db.exec(readFileSync(new URL('../migrations/0007_friend_items.sql',import.meta.url),'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0008_supplier_status.sql',import.meta.url),'utf8'));
   const owner=token();db.prepare('INSERT INTO store VALUES(1,?,?)').run("Ashe's store",token());
   db.prepare('INSERT INTO credentials VALUES(?,?,?,?,?,?)').run('owner',await digest(owner),'owner','Owner',null,new Date().toISOString());
   const env={DB:d1(db)};
@@ -599,7 +600,7 @@ test('hosted quotas, suspension and per-store usage cannot be bypassed using old
 
 test('store namespace covers the full migrated schema and does not rewrite data literals',async()=>{
  const {storeSchema}=await import('../src/store-schema.mjs'),{tables,scopedSql}=await import('../src/store-scope.mjs');
- const migrated=['0001_catalogue.sql','0002_devices.sql','0003_friend_orders.sql','0004_invoices.sql','0005_shared_billing.sql','0007_friend_items.sql'].map(p=>readFileSync(new URL('../migrations/'+p,import.meta.url),'utf8')).join('\n');
+ const migrated=['0001_catalogue.sql','0002_devices.sql','0003_friend_orders.sql','0004_invoices.sql','0005_shared_billing.sql','0007_friend_items.sql','0008_supplier_status.sql'].map(p=>readFileSync(new URL('../migrations/'+p,import.meta.url),'utf8')).join('\n');
  assert.equal(storeSchema.replace(/\r/g,''),migrated.replace(/\r/g,''));
  const names=[...storeSchema.matchAll(/CREATE TABLE (?:IF NOT EXISTS )?(\w+)/g)].map(m=>m[1]);
  assert.deepEqual([...tables].sort(),names.sort());
@@ -742,4 +743,44 @@ test('owed invoices paginate beyond 100 with per-invoice listing selection and c
  const all=[...(await f.call('/v1/billing/owed',f.r.token)).body.items,...(await f.call('/v1/billing/owed?before='+first.next,f.r.token)).body.items];
  assert.equal(all.filter(i=>i.payment!==null).length,1);
  assert.equal(all.find(i=>i.id===f.invoice.id).payment.item.itemId,f.profile.itemId);
+});
+
+test('supplier readiness is advisory, scoped and expires; stock breakdown excludes hidden items',async()=>{
+ const f=await transferFixture(), outsider=await f.key(), other=await f.key('publisher');
+ assert.equal((await f.call('/v1/transfers/offers',f.r.token)).body[0].delivery.state,'unknown');
+ assert.equal((await f.call('/v1/transfers/supplier-status',f.r.token,'PUT',{state:'ready'})).status,403);
+ assert.equal((await f.call('/v1/transfers/supplier-status',f.p.token,'PUT',{state:'fake'})).status,400);
+ assert.equal((await f.call('/v1/transfers/supplier-status',f.p.token,'PUT',{state:'ready'})).status,200);
+ let offer=(await f.call('/v1/transfers/offers',f.r.token)).body[0];
+ assert.equal(offer.delivery.state,'ready'); assert.ok(offer.delivery.seenAt);
+ assert.deepEqual(offer.stock,[{itemId:10155,highQuality:false,published:100,reserved:0}]);
+ await f.call('/v1/transfers/orders',f.r.token,'POST',{...f.request,items:[{...f.items[0],quantity:40}]});
+ offer=(await f.call('/v1/transfers/offers',f.r.token)).body[0];
+ assert.equal(offer.items[0].quantity,60); assert.equal(offer.stock[0].reserved,40);
+ await f.call('/v1/transfers/supplier-status',other.token,'PUT',{state:'disabled'});
+ assert.equal((await f.call('/v1/transfers/offers',f.r.token)).body[0].delivery.state,'ready');
+ assert.deepEqual((await f.call('/v1/transfers/offers',outsider.token)).body,[]);
+ f.db.prepare('UPDATE supplier_status SET seen_at=? WHERE source_id=?').run(new Date(Date.now()-151000).toISOString(),f.p.id);
+ assert.equal((await f.call('/v1/transfers/offers',f.r.token)).body[0].delivery.state,'unreachable');
+ await f.call('/v1/transfers/supplier-status',f.p.token,'PUT',{state:'disabled'});
+ assert.equal((await f.call('/v1/transfers/offers',f.r.token)).body[0].delivery.state,'disabled');
+ // Availability reports never release reservations or alter an order.
+ assert.equal((await f.call('/v1/transfers/orders',f.r.token)).body[0].state,'queued');
+ await f.call('/v1/transfers/orders/'+f.request.id+'/cancel',f.r.token,'POST',{});
+ await f.call('/v1/transfers/grants',f.owner,'PUT',{...f.grant,items:[]});
+ assert.deepEqual((await f.call('/v1/transfers/offers',f.r.token)).body[0].stock,[]);
+});
+
+test('existing hosted stores upgrade readiness additively and isolate supplier reports',async()=>{
+ const f=await fixture(),a=await hostedStore(f),b=await hostedStore(f);
+ const id=a.base.split('/')[2];
+ f.db.exec(`DROP TABLE s_${id}_supplier_status`);
+ f.db.prepare('UPDATE hosted_stores SET schema_version=7 WHERE id=?').run(id);
+ const before=(await a.call('/v1/manage')).body;
+ assert.equal(f.db.prepare('SELECT schema_version FROM hosted_stores WHERE id=?').get(id).schema_version,8);
+ assert.equal((await a.call('/v1/transfers/supplier-status',a.publisher,'PUT',{state:'busy'})).status,200);
+ assert.equal((await b.call('/v1/transfers/supplier-status',a.publisher,'PUT',{state:'ready'})).status,401);
+ assert.equal(f.db.prepare(`SELECT state FROM s_${id}_supplier_status`).get().state,'busy');
+ assert.equal((await a.call('/v1/manage')).body.sources[0].id,before.sources[0].id);
+ assert.equal((await b.call('/v1/manage')).status,200);
 });

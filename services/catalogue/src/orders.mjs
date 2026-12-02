@@ -69,6 +69,13 @@ export async function orders(request,env,path,credential,h) {
    return reply({ok:true});
   }
  }
+ if(path==='/v1/transfers/supplier-status'&&request.method==='PUT') {
+  publisher();const x=await body(request);
+  if(!['ready','busy','disabled'].includes(x.state))fail(400,'Invalid supplier status.');
+  await db.prepare('INSERT INTO supplier_status(source_id,state,seen_at) VALUES(?,?,?) ON CONFLICT(source_id) DO UPDATE SET state=excluded.state,seen_at=excluded.seen_at')
+   .bind(credential.source_id,x.state,now).run();
+  return reply({ok:true});
+ }
  if(path==='/v1/transfers/offers'&&request.method==='GET') {
   const prices=await priceBook(db);
   const rows=await db.prepare(`SELECT o.*,i.items AS allowed_items FROM transfer_offers o JOIN transfer_grants g ON g.source_id=o.source_id AND g.reader_id=? LEFT JOIN grant_items i ON i.reader_id=g.reader_id AND i.source_id=g.source_id WHERE o.enabled=1`).bind(credential.id).all();
@@ -76,7 +83,10 @@ export async function orders(request,env,path,credential,h) {
   for(const o of rows.results) {
    if(o.allowed_items!=null) {const allowed=JSON.parse(o.allowed_items);o.items=JSON.stringify(JSON.parse(o.items).filter(i=>allowed.some(a=>a.itemId===i.itemId&&a.highQuality===i.highQuality)));}
    const reservations=(await db.prepare("SELECT items FROM transfer_orders WHERE source_id=? AND state IN ('queued','active')").bind(o.source_id).all()).results.flatMap(r=>JSON.parse(r.items));
-   result.push({sourceId:o.source_id,label:o.label,revision:o.revision,priceRevision:prices.revision,prices:prices.items.filter(p=>JSON.parse(o.items).some(i=>i.itemId===p.itemId&&i.highQuality===p.highQuality)),updatedAt:o.updated_at,items:JSON.parse(o.items).map(i=>({...i,quantity:Math.max(0,i.quantity-reservations.filter(r=>r.itemId===i.itemId&&r.highQuality===i.highQuality).reduce((a,r)=>a+r.quantity,0))}))});
+   const status=await db.prepare('SELECT state,seen_at FROM supplier_status WHERE source_id=?').bind(o.source_id).first();
+   const delivery={state:!status?'unknown':Date.parse(now)-Date.parse(status.seen_at)>150000?'unreachable':status.state,seenAt:status?.seen_at??null};
+   const stock=JSON.parse(o.items).map(i=>({itemId:i.itemId,highQuality:i.highQuality,published:i.quantity,reserved:reservations.filter(r=>r.itemId===i.itemId&&r.highQuality===i.highQuality).reduce((a,r)=>a+r.quantity,0)}));
+   result.push({sourceId:o.source_id,label:o.label,revision:o.revision,priceRevision:prices.revision,prices:prices.items.filter(p=>JSON.parse(o.items).some(i=>i.itemId===p.itemId&&i.highQuality===p.highQuality)),updatedAt:o.updated_at,delivery,stock,items:JSON.parse(o.items).map(i=>({...i,quantity:Math.max(0,i.quantity-stock.find(s=>s.itemId===i.itemId&&s.highQuality===i.highQuality).reserved)}))});
   }
   return reply(result);
  }

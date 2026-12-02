@@ -93,9 +93,7 @@ internal sealed partial class StorePanel
         // Fetch hosted snapshots while visible; keep review quotes stable until submitted or backed out.
         var identity = shopAccess.Url + "/" + shopAccess.Role;
         if ((shopLoadedIdentity != identity || Environment.TickCount64 >= nextShopRefresh) && !plugin.Store.Busy && !plugin.Friends.Busy && plugin.Friends.Active == null && !plugin.Friends.HasPendingRequest) RefreshShop();
-        if(plugin.Store.Busy || plugin.Friends.Busy) TraderStyle.Loading("Refreshing stock…");
-        else TraderStyle.Badge("Auto-refresh on",TraderStyle.Success);
-        TraderStyle.Tooltip("Stock refreshes every 30 seconds while this page is open. Counts are published snapshots, not live inventory checks.");
+        DrawShopRefreshState();
         if (shopAccess.Role != "reader") shopCatalogue = true;
         ImGui.BeginDisabled(shopAccess.Role != "reader");
         if (TraderStyle.Choice("RequestMode","Request items",UiIcon.Send,!shopCatalogue)) shopCatalogue = false;

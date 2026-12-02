@@ -26,6 +26,7 @@ internal sealed partial class StoreService : IDisposable
     public IReadOnlyList<StoreAccess> Readers => credentials.Readers;
     public StoreManagement? Management {get;private set;}
     public StoreCatalogue? Catalogue {get;private set;}
+    public string BrowseError { get; private set; } = "";
     public StoreAccess? SelectedAccess=>browsing;
     public StoreSnapshot? Preview {get;private set;}
     public DateTimeOffset? PreviewAt {get;private set;}
@@ -87,7 +88,8 @@ internal sealed partial class StoreService : IDisposable
         access ??= browsing ?? Readers.FirstOrDefault() ?? Owner ?? Publisher;
         if(access==null) return;
         var selected=access;
-        Start(async()=>{var result=await api.Browse(selected,lifetime.Token);return ()=>{browsing=selected;Catalogue=result;};},"Loading published stock…");
+        Start(async()=>{try {var result=await api.Browse(selected,lifetime.Token);return ()=>{browsing=selected;Catalogue=result;BrowseError="";};}
+            catch {return ()=>BrowseError="Could not refresh the catalogue. Previously loaded counts may be out of date.";}},"Loading published stock…");
     }
     public void PreviewStock(bool automatic=false)
     {

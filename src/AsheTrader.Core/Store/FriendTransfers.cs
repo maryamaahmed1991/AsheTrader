@@ -6,7 +6,10 @@ namespace AsheTrader.Core.Store;
 public sealed record FriendRecipient(string ContentId, string Name, string World);
 public sealed record FriendAllowedItem(uint ItemId, bool HighQuality);
 public sealed record FriendGrant(string ReaderId, string SourceId, FriendAllowedItem[]? Items = null);
-public sealed record FriendOffer(string SourceId, string Label, long Revision, DateTimeOffset UpdatedAt, StoreStockItem[] Items, long PriceRevision = 0, ItemPrice[]? Prices = null);
+public sealed record FriendStockCount(uint ItemId, bool HighQuality, ulong Published, ulong Reserved);
+public sealed record FriendSupplierStatus(string State, DateTimeOffset? SeenAt);
+public sealed record FriendOffer(string SourceId, string Label, long Revision, DateTimeOffset UpdatedAt, StoreStockItem[] Items, long PriceRevision = 0, ItemPrice[]? Prices = null,
+    FriendStockCount[]? Stock = null, FriendSupplierStatus? Delivery = null);
 public sealed record FriendOfferState(long Revision, int Enabled, string Label, Guid PeerId, string Items);
 public sealed record FriendOrder(Guid Id, string SourceId, string ReaderId, Guid HostPeer, Guid GuestPeer,
     FriendRecipient Recipient, StoreStockItem[] Items, string State, DateTimeOffset CreatedAt, string? Receipt,DateTimeOffset? GuestSeen=null);
@@ -21,6 +24,7 @@ public sealed class FriendTransferApi : IDisposable
     public Task<FriendOfferState?> Offer(StoreAccess a,CancellationToken ct) => api.Send<FriendOfferState?>(a,HttpMethod.Get,"v1/transfers/offer",null,ct);
     public Task<JsonElement> Publish(StoreAccess a,long revision,Guid peer,string label,StoreStockItem[] items,CancellationToken ct) => api.Send<JsonElement>(a,HttpMethod.Put,"v1/transfers/offer",new {revision,peerId=peer,label,items,enabled=true},ct);
     public Task<FriendOffer[]> Offers(StoreAccess a,CancellationToken ct) => api.Send<FriendOffer[]>(a,HttpMethod.Get,"v1/transfers/offers",null,ct);
+    public Task<JsonElement> SupplierStatus(StoreAccess a,string state,CancellationToken ct) => api.Send<JsonElement>(a,HttpMethod.Put,"v1/transfers/supplier-status",new {state},ct);
     public Task<FriendOrder[]> Orders(StoreAccess a,CancellationToken ct) => api.Send<FriendOrder[]>(a,HttpMethod.Get,"v1/transfers/orders",null,ct);
     public Task<FriendOrder> Request(StoreAccess a,Guid id,string source,Guid peer,FriendRecipient recipient,StoreStockItem[] items,CancellationToken ct,long priceRevision=0) => api.Send<FriendOrder>(a,HttpMethod.Post,"v1/transfers/orders",new {id,sourceId=source,guestPeer=peer,recipient,items,priceRevision},ct);
     public Task<FriendOrder> Claim(StoreAccess a,Guid id,CancellationToken ct) => api.Send<FriendOrder>(a,HttpMethod.Post,$"v1/transfers/orders/{id:D}/claim",new {},ct);

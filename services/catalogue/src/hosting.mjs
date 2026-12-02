@@ -95,7 +95,14 @@ export async function routeStore(request,env,h) {
  if(!match) {if(url.pathname.startsWith('/stores/'))fail(404,'Store not found.');return {env,path:url.pathname};}
  const row=await env.DB.prepare('SELECT * FROM hosted_stores WHERE id=?').bind(match[1]).first();
  if(!row||!row.redeemed_at||row.state==='revoked')fail(404,'Store not found.');
- if(row.schema_version!==7)fail(503,'This store needs a service update. Contact the host.');
+ if(row.schema_version===7) {
+  // Additive, idempotent upgrade for existing invited stores; no inventory is rewritten.
+  await env.DB.batch([
+   env.DB.prepare(scopedSql("CREATE TABLE IF NOT EXISTS supplier_status (source_id TEXT PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE,state TEXT NOT NULL CHECK(state IN ('ready','busy','disabled')),seen_at TEXT NOT NULL)",row.id)),
+   env.DB.prepare('UPDATE hosted_stores SET schema_version=8 WHERE id=? AND schema_version=7').bind(row.id)]);
+  row.schema_version=8;
+ }
+ if(row.schema_version!==8)fail(503,'This store needs a service update. Contact the host.');
  if(match[2].startsWith('/v1/hosting'))fail(403,'Hosting administrator access required.');
  const metrics={read:0,written:0};
  return {env:{...env,DB:scopedDatabase(env.DB,row.id,metrics),HOSTED_STORE:row},path:match[2],metrics};

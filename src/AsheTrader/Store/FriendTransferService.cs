@@ -39,6 +39,10 @@ internal sealed class FriendTransferService : IDisposable
     private bool pendingDeliveryOperation;
     private int serviceFailures;
     private long nextPoll;
+    private Task? statusPublication;
+    private long nextStatusPublication;
+    public DateTimeOffset? OffersUpdatedAt { get; private set; }
+    public string OffersError { get; private set; } = "";
     private long nextStockRefresh = Environment.TickCount64 + 300_000;
     private bool automaticPublication;
     private StoreAccess? publishingAccess;
@@ -98,13 +102,15 @@ internal sealed class FriendTransferService : IDisposable
         if(Busy)return;
         var previous=browsing;
         browsing=access??browsing??plugin.Store.Readers.FirstOrDefault();var selected=browsing;
-        if(previous!=selected){Offers=[];RequestedOrders=[];RequestedOrdersUrl="";}
+        if(previous!=selected){Offers=[];RequestedOrders=[];RequestedOrdersUrl="";OffersUpdatedAt=null;OffersError="";}
         Start(async()=>
         {
+            try {
             var offers=selected==null?Array.Empty<FriendOffer>():await api.Offers(selected,lifetime.Token);
             var orders=selected!=null?await api.Orders(selected,lifetime.Token):plugin.Store.Publisher is {} p?await api.Orders(p,lifetime.Token):[];
             var grants=plugin.Store.Owner is {} owner?await api.Grants(owner,lifetime.Token):[];
-            return ()=>{Offers=offers;if(selected!=null){RequestedOrders=orders;RequestedOrdersUrl=selected.Url;}else IncomingOrders=orders;Grants=grants;Status="Requestable stock refreshed. Quantities exclude existing reservations.";};
+            return ()=>{Offers=offers;OffersUpdatedAt=DateTimeOffset.UtcNow;OffersError="";if(selected!=null){RequestedOrders=orders;RequestedOrdersUrl=selected.Url;}else IncomingOrders=orders;Grants=grants;Status="Requestable stock refreshed. Quantities exclude existing reservations.";};
+            } catch { return ()=> OffersError="Could not refresh this store. Showing the last loaded stock; retry before placing a request."; }
         });
     }
     public void RefreshIncoming()
@@ -134,7 +140,7 @@ internal sealed class FriendTransferService : IDisposable
                 settings.Template=settings.PendingTemplate;settings.PendingTemplate=null;settings.PendingItems=[];settings.Enabled=generation==stopGeneration;Save();nextPoll=0;
             };});return;
         }
-        if(enabled&&settings.Template==null)throw new InvalidOperationException("Publish a delivery profile first.");settings.Enabled=enabled;Save();nextPoll=0;Status=enabled?"This PC will accept permitted requests when idle.":"Automatic friend deliveries paused. Queued stock remains reserved.";
+        if(enabled&&settings.Template==null)throw new InvalidOperationException("Publish a delivery profile first.");settings.Enabled=enabled;Save();nextPoll=0;nextStatusPublication=0;Status=enabled?"This PC will accept permitted requests when idle.":"Automatic friend deliveries paused. Queued stock remains reserved.";
     }
     public void SaveSupplyDraft()
     {
@@ -271,6 +277,7 @@ internal sealed class FriendTransferService : IDisposable
     }
     private void UpdateCore()
     {
+        UpdateSupplierStatus();
         if(pending is {IsCompleted:true} task)
         {
             pending=null;
@@ -419,6 +426,15 @@ internal sealed class FriendTransferService : IDisposable
         if(!Busy&&settings.AutoRefreshStock&&settings.Template!=null&&settings.PendingTemplate==null&&
            plugin.Store.Publisher!=null&&plugin.Workflow.CanStartFriendDelivery&&Environment.TickCount64>=nextStockRefresh)
             RefreshPublishedStock();
+    }
+    private void UpdateSupplierStatus()
+    {
+        if(statusPublication is {IsCompleted:true} finished)
+        { try { finished.GetAwaiter().GetResult(); } catch { /* Advisory only. Failure must not stop a delivery. */ } statusPublication=null; }
+        if(statusPublication!=null||Environment.TickCount64<nextStatusPublication||plugin.Store.Publisher is not {} publisher||settings.Template==null)return;
+        nextStatusPublication=Environment.TickCount64+60000;
+        var state=!healthy||!settings.Enabled?"disabled":settings.Active!=null||settings.Draft!=null||!plugin.Workflow.CanStartFriendDelivery?"busy":"ready";
+        statusPublication=api.SupplierStatus(publisher,state,lifetime.Token);
     }
     public void Dispose(){lifetime.Cancel();api.Dispose();lifetime.Dispose();}
 }

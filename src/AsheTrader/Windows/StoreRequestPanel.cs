@@ -44,32 +44,40 @@ internal sealed partial class StorePanel
         }
         var selected = service.Offers.FirstOrDefault(o => o.SourceId == friendSource);
         if (selected == null) { ImGui.TextDisabled("Choose which PC will supply this delivery."); ImGui.EndDisabled(); return; }
-        TraderStyle.Section(selected.Label, $"Available after reservations · published {selected.UpdatedAt.ToLocalTime():g}");
+        TraderStyle.Section(selected.Label);
+        DrawSupplierReadiness(selected);
+        if (DateTimeOffset.UtcNow - selected.UpdatedAt > TimeSpan.FromHours(24))
+            UiTone.Wrapped(UiTone.Warning, "Stock was published over a day ago. Delivered quantities may be lower.");
+        TraderStyle.Journey("Checkout", ["Choose items", "Review delivery", "Track order"], confirmFriendRequest ? 1 : 0);
         if (!confirmFriendRequest)
         {
-            TraderStyle.SearchField("##RequestFilter", "Find items…", ref requestFilter);
+            TraderStyle.SearchField("##RequestFilter", "Find items · comma-separated names accepted", ref requestFilter);
             ImGui.Checkbox("Largest stock first", ref requestLargest);
             if (!ReferenceEquals(requestOffer, selected) || requestQuery != requestFilter || cachedRequestLargest != requestLargest)
             {
                 if (requestOffer?.SourceId != selected.SourceId || requestQuery != requestFilter || cachedRequestLargest != requestLargest) requestPage = 0;
                 requestOffer = selected; requestQuery = requestFilter; cachedRequestLargest = requestLargest;
-                var matches = selected.Items.Where(i => i.Name.Contains(requestFilter.Trim(), StringComparison.OrdinalIgnoreCase));
+                var matches = selected.Items.Where(i => StorePresentation.MatchesItems(i.Name, requestFilter));
                 requestRows = (requestLargest ? matches.OrderByDescending(i => i.Quantity).ThenBy(i => i.Name) : matches.OrderBy(i => i.Name).ThenBy(i => i.HighQuality)).ToArray();
             }
             TraderStyle.Pagination("RequestPages", requestRows.Length, 50, ref requestPage);
             if (requestRows.Length == 0) TraderStyle.EmptyState("No matching items", "Try a different search or refresh available stock.");
-            if (ImGui.BeginTable("RequestStock", 4, TraderStyle.DataTable))
+            var wide = ImGui.GetContentRegionAvail().X >= TraderStyle.Px(680);
+            if (ImGui.BeginTable("RequestStock", wide ? 4 : 3, TraderStyle.DataTable | ImGuiTableFlags.ScrollY, new(0, TraderStyle.Px(270))))
             {
+                ImGui.TableSetupScrollFreeze(0, 1);
                 ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch, 2);
                 ImGui.TableSetupColumn("Available", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(100));
-                ImGui.TableSetupColumn("Gil / unit", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(100));
-                ImGui.TableSetupColumn("Your quantity", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(160)); ImGui.TableHeadersRow();
+                if (wide) ImGui.TableSetupColumn("Gil / unit", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(100));
+                ImGui.TableSetupColumn("Your quantity", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(125)); ImGui.TableHeadersRow();
                 foreach (var item in requestRows.Skip(requestPage * 50).Take(50))
                 {
                     var key = (item.ItemId, item.HighQuality); var amount = friendCart.GetValueOrDefault(key);
                     ImGui.TableNextRow(); ImGui.TableNextColumn(); ItemIcons.Draw(item.ItemId, item.HighQuality); ImGui.TextWrapped(item.Name + (item.HighQuality ? " HQ" : ""));
-                    ImGui.TableNextColumn(); ImGui.TextColored(item.Quantity > 0 ? TraderStyle.Accent : TraderStyle.Muted, $"{item.Quantity:N0}");
-                    ImGui.TableNextColumn(); var price = selected.Prices?.FirstOrDefault(p => p.ItemId == item.ItemId && p.HighQuality == item.HighQuality); ImGui.TextUnformatted(price == null ? "Not set" : $"{price.UnitPrice:N0}");
+                    var price = selected.Prices?.FirstOrDefault(p => p.ItemId == item.ItemId && p.HighQuality == item.HighQuality);
+                    if (!wide) ImGui.TextDisabled(price == null ? "Price not set" : $"{price.UnitPrice:N0} gil / unit");
+                    ImGui.TableNextColumn(); DrawStockCount(selected, item);
+                    if (wide) { ImGui.TableNextColumn(); ImGui.TextUnformatted(price == null ? "Not set" : $"{price.UnitPrice:N0}"); }
                     ImGui.TableNextColumn(); ImGui.SetNextItemWidth(-1); ImGui.BeginDisabled(item.Quantity == 0 && amount == 0);
                     if (ImGui.InputInt($"##request{item.ItemId}{item.HighQuality}", ref amount)) friendCart[key] = Math.Clamp(amount, 0, (int)Math.Min(item.Quantity, 1_000_000_000));
                     ImGui.EndDisabled();
@@ -91,8 +99,11 @@ internal sealed partial class StorePanel
         }
         if (!confirmFriendRequest)
         {
-            ImGui.TextUnformatted($"{lines.Length} item types · {lines.Sum(i => (long)i.Quantity):N0} items selected");
-            ImGui.BeginDisabled(lines.Length == 0 || stockChanged);
+            ImGui.Spacing();
+            var quote = InvoicePricing.Quote(lines, selected.Prices ?? []);
+            TraderStyle.Section("Your basket", $"{lines.Length} item types · {lines.Sum(i => (long)i.Quantity):N0} items");
+            ImGui.TextColored(TraderStyle.Accent, quote is {} total ? $"{total:N0} gil estimated" : "Some prices are not set");
+            ImGui.BeginDisabled(lines.Length == 0 || stockChanged || service.OffersError.Length > 0);
             if (TraderStyle.PrimaryButton("Choose recipient & review")) confirmFriendRequest = true;
             ImGui.EndDisabled(); ImGui.SameLine();
             if (TraderStyle.ActionButton("Clear quantities")) friendCart.Clear();
@@ -118,8 +129,8 @@ internal sealed partial class StorePanel
                 ImGui.TextWrapped("Both games must stay running. This will log in your recipient, travel, receive and deposit these items. AR Multi pauses for delivery.");
                 ImGui.Checkbox("Enable AutoRetainer Multi Mode on this PC when finished", ref requestEnableAutoRetainer);
                 if (ImGui.IsItemHovered()) ImGui.SetTooltip("Optional. Unchecked leaves this PC's AR Multi Mode off after delivery. The supplier controls their own PC. This choice is saved with your request and survives reconnects.");
-                ImGui.BeginDisabled(recipient == null || lines.Length == 0 || stockChanged || !plugin.Workflow.CanStartFriendDelivery);
-                if (TraderStyle.PrimaryButton("Reserve stock & request delivery"))
+                ImGui.BeginDisabled(recipient == null || lines.Length == 0 || stockChanged || service.OffersError.Length > 0 || !plugin.Workflow.CanStartFriendDelivery);
+                if (TraderStyle.PrimaryButton(StorePresentation.Readiness(selected.Delivery, DateTimeOffset.UtcNow) == "ready" ? "Request delivery" : "Reserve & join queue"))
                 { var recipientId = friendRecipient; var offer = selected; var enableAr = requestEnableAutoRetainer; confirmFriendRequest = false; plugin.QueueAction(() => service.Request(offer, recipientId, lines, enableAr)); storePage = StorePage.Activity; plugin.Config.Ui.StorePage = (int)storePage; plugin.Save(); incomingHistory = false; }
                 ImGui.EndDisabled(); ImGui.SameLine();
                 if (TraderStyle.ActionButton("Back to items")) confirmFriendRequest = false;
@@ -170,57 +181,5 @@ internal sealed partial class StorePanel
             ImGui.EndDisabled();
         }
         TraderStyle.EndCard();
-    }
-    private void DrawFriendOrders()
-    {
-        var service = plugin.Friends;
-        TraderStyle.Section("Delivery activity", "Queued requests and completed receipts.");
-        ImGui.BeginDisabled(service.Busy);
-        if (plugin.Store.Publisher != null && ImGui.RadioButton("Store deliveries · trusted PCs", incomingHistory))
-        { incomingHistory = true; plugin.Billing.Refresh(); }
-        if (plugin.Store.Publisher != null && plugin.Store.Readers.Count > 0) ImGui.SameLine();
-        if (plugin.Store.Readers.Count > 0 && ImGui.RadioButton("My requests", !incomingHistory))
-        { incomingHistory = false; plugin.QueueAction(() => service.Refresh(shopAccess?.Role == "reader" ? shopAccess : null)); }
-        if (!incomingHistory && plugin.Store.Readers.Count > 1 && ImGui.BeginCombo("##RequestHistoryStore", service.SelectedAccess == null ? "Choose store" : new Uri(service.SelectedAccess.Url).Host))
-        {
-            foreach (var a in plugin.Store.Readers) if (ImGui.Selectable(new Uri(a.Url).Host)) plugin.QueueAction(() => service.Refresh(a));
-            ImGui.EndCombo();
-        }
-        if (TraderStyle.ActionButton("Refresh activity"))
-        { if (incomingHistory && plugin.Store.Publisher != null) plugin.Billing.Refresh(); else plugin.QueueAction(() => service.Refresh()); }
-        ImGui.EndDisabled();
-        if (incomingHistory) { plugin.Billing.EnsureLoaded(); ImGui.TextDisabled(plugin.Billing.SharingStatus); }
-        var orders = incomingHistory ? plugin.Billing.Current ? plugin.Billing.Activity : [] : service.RequestedOrders;
-        if (orders.Length == 0) ImGui.TextDisabled(service.Busy ? "Loading requests…" : "No requests loaded. Refresh to check for recent deliveries.");
-        if (!ReferenceEquals(orderSource, orders))
-        { orderSource = orders; orderRows = orders.OrderByDescending(o => o.State is "queued" or "active").ThenByDescending(o => o.CreatedAt).ToArray(); }
-        TraderStyle.Pagination("OrderPages", orderRows.Length, 25, ref orderPage);
-        foreach (var order in orderRows.Skip(orderPage * 25).Take(25))
-        {
-            if (!ImGui.CollapsingHeader($"{order.Recipient.Name} · {order.State} · {order.CreatedAt.ToLocalTime():g}###{order.Id}")) continue;
-            foreach (var item in order.Items) ImGui.TextWrapped($"{item.Name}{(item.HighQuality ? " HQ" : "")} × {item.Quantity:N0} requested");
-            ImGui.BeginDisabled(service.Busy);
-            if (incomingHistory && order.HostPeer != plugin.Config.Workflow.PeerId) ImGui.TextDisabled("Delivery runs on the other supplying PC. Invoice it from Stores → Invoices once completed.");
-            if (order.State == "queued" && (!incomingHistory || order.HostPeer == plugin.Config.Workflow.PeerId) && TraderStyle.ConfirmButton(order.Id.ToString(), "Cancel request", "Cancel this request?", "Its reserved stock will be released.", "Cancel request")) plugin.QueueAction(() => service.Cancel(order));
-            ImGui.EndDisabled();
-            if (order.Receipt is not { } json) continue;
-            try
-            {
-                if (!receiptCache.TryGetValue(json, out var receipt))
-                {
-                    if (receiptCache.Count >= 100) receiptCache.Clear();
-                    receipt = Newtonsoft.Json.JsonConvert.DeserializeObject<TradeReceipt>(json, new Newtonsoft.Json.JsonSerializerSettings { MaxDepth = 32, TypeNameHandling = Newtonsoft.Json.TypeNameHandling.None });
-                    receiptCache[json] = receipt;
-                }
-                if (receipt?.Items == null) continue;
-                ImGui.TextWrapped(receipt.Outcome);
-                foreach (var item in receipt.Items.Take(50))
-                {
-                    var name = order.Items.FirstOrDefault(i => i.ItemId == item.ItemId && i.HighQuality == item.HighQuality)?.Name ?? $"Item {item.ItemId}";
-                    ImGui.TextWrapped($"{name}{(item.HighQuality ? " HQ" : "")}: {item.Delivered:N0} delivered · {item.Shortage:N0} short");
-                }
-            }
-            catch (Newtonsoft.Json.JsonException) { UiTone.Wrapped(UiTone.Warning, "This receipt could not be displayed. The supplying PC retains its local Past Trades record."); }
-        }
     }
 }

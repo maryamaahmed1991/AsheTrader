@@ -331,6 +331,13 @@ Source is hosted in [maryamaahmed1991/AsheTrader](https://github.com/maryamaahme
 See [the product specification](docs/transfer-jobs.md) and [third-party notices](THIRD-PARTY-NOTICES.md).
 ## Pricing, invoices and mannequin payment listings
 
+Version 0.9.5.0 improves the store workflow:
+
+- **Shop:** a supplier readiness badge separates recent availability from published stock. Click an Available quantity to see its published, reserved and requestable counts. Comma-separated item searches, a basket estimate, and a compact layout make selection easier. Failed refreshes are labelled as cached results and block new requests until refreshed.
+- **Activity:** searchable, filterable orders show requested versus delivered quantities and shortfalls, with a visual path from reservation to owner-recorded payment. Open the associated invoice/payment details directly, or create an invoice for a completed store delivery.
+- Suppliers report readiness about once per minute; reports expire after 150 seconds. Older clients show **Readiness unknown**. **Busy**, **Deliveries paused**, and **Supplier not responding** explain why a reservation may wait; none promises immediate execution. Readiness never changes stock, permissions, claims or payment status.
+- Deploy D1 migration `0008_supplier_status.sql` before the updated Worker. Existing hosted stores receive the same additive table upgrade on their next request. No inventory or invoice records are rewritten.
+
 Version 0.9.4.0 adds **Stores → Invoices → Issued by me / Owed by me**. Owners keep the existing invoice creation and mannequin setup tools under Issued by me. Friends choose an invited store under Owed by me to see only their own issued invoices, itemized delivered quantities and prices, unpaid totals, payment-listing status, and paid history. The selected store and invoice workspace are remembered. Records refresh every 30 seconds while the page is open; no additional pairing or credentials are needed beyond the original friend invitation used for the requests.
 
 Invoices appear after the owner issues them for completed deliveries, not when a request is merely submitted. A confirmed mannequin listing exposes its seller, retainer, house address, and payment item. **Travel to house** uses Lifestream's housing-address IPC with the current character and goes to the plot; enter the house and buy the item manually. Busy game tasks and AR Multi Mode must finish/be disabled before travel. Stale records, paid invoices and unconfirmed listings cannot start travel. The store owner still marks payment manually; neither listing creation nor travel proves that an invoice was paid. Older listings with automatic equipment rules may lack the exact item name until the owner supplies it.
