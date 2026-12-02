@@ -3,7 +3,7 @@
     "Author": "Ashe",
     "Name": "Ashe's Trader",
     "InternalName": "AsheTrader",
-    "AssemblyVersion": "0.9.6.1",
+    "AssemblyVersion": "0.9.7.0",
     "Description": "Paired-client item transfers on the same PC or over LAN, connected-account inventory search, private stores, and independent FC fuel queues with automatic retainer deposits.",
     "ApplicableVersion": "any",
     "Tags": [
@@ -21,8 +21,8 @@
     "Punchline": "Coordinate item transfers between FFXIV clients on one PC or two.",
     "AcceptsFeedback": true,
     "RepoUrl": "https://github.com/maryamaahmed1991/AsheTrader",
-    "DownloadLinkInstall": "https://github.com/maryamaahmed1991/AsheTrader/releases/download/v0.9.6.1/AsheTrader-0.9.6.1.zip",
-    "DownloadLinkUpdate": "https://github.com/maryamaahmed1991/AsheTrader/releases/download/v0.9.6.1/AsheTrader-0.9.6.1.zip",
-    "LastUpdate": 1796176250
+    "DownloadLinkInstall": "https://github.com/maryamaahmed1991/AsheTrader/releases/download/v0.9.7.0/AsheTrader-0.9.7.0.zip",
+    "DownloadLinkUpdate": "https://github.com/maryamaahmed1991/AsheTrader/releases/download/v0.9.7.0/AsheTrader-0.9.7.0.zip",
+    "LastUpdate": 1796177802
   }
 ]
