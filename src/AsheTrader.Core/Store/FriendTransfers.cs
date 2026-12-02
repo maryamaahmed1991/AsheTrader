@@ -10,7 +10,7 @@ public sealed record FriendStockCount(uint ItemId, bool HighQuality, ulong Publi
 public sealed record FriendSupplierStatus(string State, DateTimeOffset? SeenAt);
 public sealed record FriendOffer(string SourceId, string Label, long Revision, DateTimeOffset UpdatedAt, StoreStockItem[] Items, long PriceRevision = 0, ItemPrice[]? Prices = null,
     FriendStockCount[]? Stock = null, FriendSupplierStatus? Delivery = null);
-public sealed record FriendOfferState(long Revision, int Enabled, string Label, Guid PeerId, string Items);
+public sealed record FriendOfferState(long Revision, int Enabled, string Label, Guid PeerId, string Items, FriendStockCount[]? Stock = null);
 public sealed record FriendOrder(Guid Id, string SourceId, string ReaderId, Guid HostPeer, Guid GuestPeer,
     FriendRecipient Recipient, StoreStockItem[] Items, string State, DateTimeOffset CreatedAt, string? Receipt,DateTimeOffset? GuestSeen=null);
 public sealed record FriendEnvelope(long Sequence, PeerMessage Message);

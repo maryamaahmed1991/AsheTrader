@@ -45,6 +45,13 @@ internal sealed class FriendTransferService : IDisposable
     public string OffersError { get; private set; } = "";
     private long nextStockRefresh = Environment.TickCount64 + 300_000;
     private bool automaticPublication;
+    private bool manualCountRefresh;
+    private Task<Action>? supplyOverviewRead;
+    private StoreAccess? supplyOverviewAccess;
+    private SupplyStockSnapshot? supplyOverview;
+    public SupplyStockSnapshot? SupplyOverview => supplyOverviewAccess == plugin.Store.Publisher ? supplyOverview : null;
+    public bool ReadingSupplyOverview => supplyOverviewRead != null;
+    public string SupplyOverviewError { get; private set; } = "";
     private StoreAccess? publishingAccess;
     private StoreAccess? browsing;
     private StoreCacheReader? cache;
@@ -76,6 +83,35 @@ internal sealed class FriendTransferService : IDisposable
     public int StockRefreshMinutes=>Math.Clamp(settings.StockRefreshMinutes,5,10);
     public string StockRefreshStatus {get;private set;}="";
     public FriendSupplyProfile Supply => settings.Supply ??= FriendSupplyProfile.FromLegacy(settings.Template);
+    public FriendSupplyProfile? PublishedSupply => settings.Template == null ? null : FriendSupplyProfile.FromLegacy(settings.Template);
+    public void RefreshSupplyOverview()
+    {
+        if (supplyOverviewRead != null || plugin.Store.Publisher is not { } publisher) return;
+        if (supplyOverviewAccess != publisher) { supplyOverview = null; SupplyOverviewError = ""; }
+        supplyOverviewAccess = publisher;
+        supplyOverviewRead = Read();
+        async Task<Action> Read()
+        {
+            try
+            {
+                var offer = await api.Offer(publisher, lifetime.Token);
+                var snapshot = SupplyStockSnapshot.Create(offer, DateTimeOffset.UtcNow);
+                return () => { if (publisher == plugin.Store.Publisher) { supplyOverview = snapshot; SupplyOverviewError = ""; } };
+            }
+            catch (Exception)
+            {
+                return () => { if (publisher == plugin.Store.Publisher) SupplyOverviewError = "Could not load published counts. Previous counts are retained; availability may have changed."; };
+            }
+        }
+    }
+    public void RefreshStockCounts()
+    {
+        if (Busy || Active != null || !plugin.Workflow.CanStartFriendDelivery)
+            throw new InvalidOperationException("Wait for the current job before refreshing inventory counts.");
+        if (settings.PendingTemplate != null)
+            throw new InvalidOperationException("Resolve the pending publication before refreshing counts.");
+        RefreshPublishedStock(true);
+    }
     public bool NeedsReconnect=>(settings.Active!=null||settings.Draft!=null)&&!armed;
     public bool HasPendingRequest=>settings.Draft!=null;
     public StoreAccess? SelectedAccess=>browsing;
@@ -153,12 +189,13 @@ internal sealed class FriendTransferService : IDisposable
         Save();ScheduleStockRefresh();StockRefreshStatus="";
     }
     private void ScheduleStockRefresh()=>nextStockRefresh=Environment.TickCount64+StockRefreshMinutes*60_000L;
-    private void RefreshPublishedStock()
+    private void RefreshPublishedStock(bool manual = false)
     {
         // Refresh the confirmed selection only; never silently publish an edited draft.
         ScheduleStockRefresh();
         if(settings.Template==null||settings.PendingTemplate!=null||plugin.Store.Publisher is not {} publisher)return;
         automaticPublication=true;
+        manualCountRefresh=manual;
         var template=settings.Template;
         Start(async()=>
         {
@@ -171,7 +208,7 @@ internal sealed class FriendTransferService : IDisposable
             var offer=await api.Offer(publisher,lifetime.Token);
             return ()=>
             {
-                if(!settings.AutoRefreshStock||plugin.Store.Publisher!=publisher||offer is not {Enabled:1}||offer.PeerId!=plugin.Config.Workflow.PeerId)
+                if((!settings.AutoRefreshStock&&!manualCountRefresh)||plugin.Store.Publisher!=publisher||offer is not {Enabled:1}||offer.PeerId!=plugin.Config.Workflow.PeerId)
                 {automaticPublication=false;return;}
                 var local=plugin.Config.Characters.Select(c=>c.ContentId).ToHashSet();
                 if(template.ItemDefinitions.Any(d=>d.Sources.Count==0||d.Sources.Any(id=>!local.Contains(id))))
@@ -277,6 +314,8 @@ internal sealed class FriendTransferService : IDisposable
     }
     private void UpdateCore()
     {
+        if (supplyOverviewRead is { IsCompleted: true } overview)
+        { supplyOverviewRead = null; overview.GetAwaiter().GetResult()(); }
         UpdateSupplierStatus();
         if(pending is {IsCompleted:true} task)
         {
@@ -324,14 +363,15 @@ internal sealed class FriendTransferService : IDisposable
                 var snapshot=publishing;publishing=null;var items=publishItems.ToArray();var access=publishingAccess!;
                 if(automaticPublication)
                 {
-                    if(!settings.AutoRefreshStock||plugin.Store.Publisher!=access)
+                    if((!settings.AutoRefreshStock&&!manualCountRefresh)||plugin.Store.Publisher!=access)
                     {automaticPublication=false;return;}
                     // The server checks revision and reservations atomically, including requests made during this cache read.
                     // No profile change: keep delivery permission and recovery journals untouched.
                     Start(async()=>{await api.Publish(access,publishRevision,plugin.Config.Workflow.PeerId,snapshot.Definition.Name,items,lifetime.Token);return ()=>
                     {
                         settings.PublishedAt=DateTimeOffset.UtcNow;Save();automaticPublication=false;ScheduleStockRefresh();
-                        StockRefreshStatus=$"Stock refreshed automatically at {settings.PublishedAt.Value.ToLocalTime():t}.";
+                        StockRefreshStatus=$"Published counts refreshed at {settings.PublishedAt.Value.ToLocalTime():t}.";
+                        RefreshSupplyOverview();
                     };});
                     return;
                 }

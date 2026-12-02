@@ -125,7 +125,7 @@ internal sealed partial class StorePanel
             if (TraderStyle.PrimaryButton("Set up this PC")) OpenStorePage(StorePage.People);
             return;
         }
-        DrawFriendSupplier();
+        DrawStockWorkspace();
         ImGui.Spacing();
         if (ImGui.CollapsingHeader("View-only catalogue · optional###StoreViewOnly"))
         {

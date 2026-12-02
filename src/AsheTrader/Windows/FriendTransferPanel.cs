@@ -27,6 +27,79 @@ internal sealed partial class StorePanel
         TraderStyle.Steps("SupplySteps", SupplySteps, ref supplyStep);
         if (supplyStep == 0)
         {
+            changed |= DrawSupplyProviders();
+        }
+        if (supplyStep == 1)
+        {
+            if (TraderStyle.BeginCard("SupplyItems"))
+            {
+                DrawPriceToolbar();
+                ImGui.TextDisabled($"{profile.Items.Count}/50 items selected · normal and HQ stock are separate");
+                changed |= DrawSupplyItemPicker();
+                foreach (var item in profile.Items.ToArray())
+                {
+                    ImGui.PushID($"supplyItem{item.ItemId}{item.HighQuality}");
+                    var itemName = catalog?.FirstOrDefault(i => i.Id == item.ItemId).Name ?? $"Item {item.ItemId}";
+                    if (TraderStyle.SmallAction("Remove")) { profile.Items.Remove(item); changed = true; ImGui.PopID(); continue; }
+                    ImGui.SameLine(); ItemIcons.Draw(item.ItemId,item.HighQuality); ImGui.TextUnformatted(itemName + (item.HighQuality ? " HQ" : ""));
+                    DrawUnitPrice(item.ItemId, item.HighQuality);
+                    changed |= DrawSupplyItemProviders(item);
+                    ImGui.PopID();
+                }
+                if (profile.Items.Count == 0) ImGui.TextDisabled("Search above to select your first item.");
+            }
+            TraderStyle.EndCard();
+        }
+        if (supplyStep == 2)
+        {
+            ImGui.TextWrapped($"{profile.Providers.Count} provider characters · {profile.Items.Count} item / quality selections");
+            changed |= DrawSupplyMeeting();
+            string? invalid = null;
+            try { _ = profile.ToTemplate(plugin.Config.Characters.Select(c => c.ContentId)); } catch (InvalidOperationException ex) { invalid = ex.Message; }
+            if (invalid != null) UiTone.Wrapped(UiTone.Warning, invalid);
+            ImGui.BeginDisabled(invalid != null);
+            if (TraderStyle.PrimaryButton(service.HasPublishedSupply ? "Refresh & publish stock" : "Publish delivery stock")) plugin.QueueAction(service.PublishSupply);
+            ImGui.EndDisabled();
+            ImGui.TextWrapped("Publishes carried and retainer stock from Allagan Tools. Existing reservations must finish or be cancelled before replacing stock.");
+        }
+        if (changed) plugin.QueueAction(service.SaveSupplyDraft);
+        ImGui.Spacing();
+        if (supplyStep > 0 && TraderStyle.SecondaryButton("Back##supplyStep")) supplyStep--;
+        if (supplyStep < 2)
+        {
+            if (supplyStep > 0) ImGui.SameLine();
+            ImGui.BeginDisabled(supplyStep == 0 ? profile.Providers.Count == 0 : profile.Items.Count == 0);
+            if (TraderStyle.PrimaryButton(supplyStep == 0 ? "Next: choose items" : "Next: publish")) supplyStep++;
+            ImGui.EndDisabled();
+        }
+        if (service.HasPublishedSupply)
+        {
+            ImGui.Separator();
+            var autoRefresh = service.AutoRefreshStock;
+            if (ImGui.Checkbox("Automatically refresh requestable stock", ref autoRefresh))
+            { var value = autoRefresh; plugin.QueueAction(() => service.SetStockRefresh(value, service.StockRefreshMinutes)); }
+            ImGui.SameLine();
+            ImGui.SetNextItemWidth(110);
+            if (ImGui.BeginCombo("##stockRefreshInterval", $"{service.StockRefreshMinutes} minutes"))
+            {
+                for (var minutes = 5; minutes <= 10; minutes += 5)
+                    if (ImGui.Selectable($"{minutes} minutes", minutes == service.StockRefreshMinutes))
+                    { var value = minutes; plugin.QueueAction(() => service.SetStockRefresh(service.AutoRefreshStock, value)); }
+                ImGui.EndCombo();
+            }
+            StoreHelp("AutoSupplyRefresh", "Automatic stock refresh", "Reads Allagan Tools while the plugin is running, without logging into characters. Refreshes the last published providers and items, independently on each PC. Waits for outstanding requests and other jobs. Missing cache or connection errors retain the previous stock and retry later. Your friend's Shop refreshes automatically while it is open.");
+            if (service.StockRefreshStatus.Length > 0) ImGui.TextWrapped(service.StockRefreshStatus);
+            var enabled = service.Enabled;
+            if (ImGui.Checkbox("Allow deliveries while this PC is idle", ref enabled)) { var value = enabled; plugin.QueueAction(() => service.SetEnabled(value)); }
+            ImGui.TextDisabled(enabled ? "Permitted requests will start when this PC is ready." : "Automatic deliveries are off. Published stock is still visible.");
+        }
+        ImGui.EndDisabled();
+        if (plugin.Store.Owner != null && TraderStyle.SecondaryButton("Manage who can request")) OpenStorePage(StorePage.People);
+    }
+
+    private bool DrawSupplyProviders()
+    {
+        var profile = plugin.Friends.Supply; var changed = false;
             var name = profile.Name;
             ImGui.SetNextItemWidth(-1);
             if (ImGui.InputTextWithHint("##supplyName", "Name shown to friends", ref name, 81)) { profile.Name = name; changed = true; }
@@ -62,13 +135,39 @@ internal sealed partial class StorePanel
                 }
             }
             TraderStyle.EndCard();
-        }
-        if (supplyStep == 1)
-        {
-            if (TraderStyle.BeginCard("SupplyItems"))
+        return changed;
+    }
+
+    private bool DrawSupplyMeeting()
+    {
+        var service = plugin.Friends; var profile = service.Supply; var changed = false;
+            if (TraderStyle.BeginCard("SupplyMeeting"))
             {
-                DrawPriceToolbar();
-                ImGui.TextDisabled($"{profile.Items.Count}/50 items selected · normal and HQ stock are separate");
+                TraderStyle.Guide("Meeting point", "One outdoor location; the world is chosen automatically for each delivery.");
+                if (profile.Meeting.TerritoryId != 0)
+                {
+                    var place = Plugin.DataManager.GetExcelSheet<TerritoryType>().GetRowOrDefault(profile.Meeting.TerritoryId)?.PlaceName.Value.Name.ToString();
+                    ImGui.TextWrapped($"{place ?? profile.Meeting.TerritoryId.ToString()} · ({profile.Meeting.X:F1}, {profile.Meeting.Y:F1}, {profile.Meeting.Z:F1})");
+                }
+                if (TraderStyle.ActionButton(profile.Meeting.TerritoryId == 0 ? "Record my current location##supply" : "Replace with my current location##supply")) plugin.QueueAction(service.CaptureSupplyMeeting);
+                if (profile.Meeting.TerritoryId != 0 && ImGui.CollapsingHeader("Arrival aetheryte##supply"))
+                {
+                    var choices = Plugin.DataManager.GetExcelSheet<Aetheryte>().Where(a => a.IsAetheryte && a.Territory.RowId == profile.Meeting.TerritoryId).ToArray();
+                    var current = choices.FirstOrDefault(a => a.RowId == profile.Meeting.AetheryteId);
+                    if (ImGui.BeginCombo("##supplyAetheryte", current.RowId == 0 ? "Select aetheryte" : current.PlaceName.Value.Name.ToString()))
+                    {
+                        foreach (var choice in choices) if (ImGui.Selectable(choice.PlaceName.Value.Name.ToString(), choice.RowId == profile.Meeting.AetheryteId)) { profile.Meeting.AetheryteId = choice.RowId; changed = true; }
+                        ImGui.EndCombo();
+                    }
+                }
+            }
+            TraderStyle.EndCard();
+        return changed;
+    }
+
+    private bool DrawSupplyItemPicker()
+    {
+        var profile = plugin.Friends.Supply; var changed = false;
                 catalog ??= Plugin.DataManager.GetExcelSheet<Item>().Where(x => x.RowId > 1 && !x.Name.IsEmpty && !x.IsUntradable).Select(x => (x.RowId, x.Name.ToString())).OrderBy(x => x.Item2).ToList();
                 ImGui.SetNextItemWidth(-1); ImGui.InputTextWithHint("##supplyItemSearch", "Find items to provide…", ref supplyItemSearch, 200);
                 if (supplyItemSearch.Trim().Length >= 2)
@@ -92,14 +191,13 @@ internal sealed partial class StorePanel
                     }
                     ImGui.EndChild();
                 }
-                foreach (var item in profile.Items.ToArray())
-                {
-                    ImGui.PushID($"supplyItem{item.ItemId}{item.HighQuality}");
-                    var itemName = catalog.FirstOrDefault(i => i.Id == item.ItemId).Name ?? $"Item {item.ItemId}";
-                    if (TraderStyle.SmallAction("Remove")) { profile.Items.Remove(item); changed = true; ImGui.PopID(); continue; }
-                    ImGui.SameLine(); ItemIcons.Draw(item.ItemId,item.HighQuality); ImGui.TextUnformatted(itemName + (item.HighQuality ? " HQ" : ""));
-                    DrawUnitPrice(item.ItemId, item.HighQuality);
-                    if (ImGui.CollapsingHeader($"Providers{(item.HighQuality ? " HQ" : "")} · {(item.Providers == null ? "All selected providers" : $"{item.Providers.Count} specific providers")}###SupplyItemProviders"))
+        return changed;
+    }
+
+    private bool DrawSupplyItemProviders(FriendSupplyItem item, bool expanded = false)
+    {
+        var profile = plugin.Friends.Supply; var changed = false;
+                    if (ImGui.CollapsingHeader($"Providers{(item.HighQuality ? " HQ" : "")} · {(item.Providers == null ? "All selected providers" : $"{item.Providers.Count} specific providers")}###SupplyItemProviders", expanded ? ImGuiTreeNodeFlags.DefaultOpen : ImGuiTreeNodeFlags.None))
                     {
                         var custom = item.Providers != null;
                         if (ImGui.Checkbox("Choose different providers for this item", ref custom)) { item.Providers = custom ? profile.Providers.ToList() : null; changed = true; }
@@ -107,12 +205,16 @@ internal sealed partial class StorePanel
                         {
                             if (TraderStyle.SmallAction("Select All##itemProviders")) { item.Providers = profile.Providers.ToList(); providers = item.Providers; changed = true; }
                             ImGui.SameLine(); if (TraderStyle.SmallAction("Select None##itemProviders")) { providers.Clear(); changed = true; }
+                            if (ImGui.BeginChild("ItemProviderChoices", new Vector2(0, TraderStyle.Px(Math.Clamp(profile.Providers.Count * 36, 72, 200))), true))
+                            {
                             foreach (var character in plugin.Config.Characters.Where(c => profile.Providers.Contains(c.ContentId)).OrderBy(c => c.World).ThenBy(c => c.Name))
                             {
                                 var selected = providers.Contains(character.ContentId);
                                 if (ImGui.Checkbox($"{character.Name}@{character.World}##itemProvider{character.ContentId}", ref selected))
                                 { if (selected) providers.Add(character.ContentId); else providers.Remove(character.ContentId); changed = true; }
                             }
+                            }
+                            ImGui.EndChild();
                             if (providers.Any(id => !profile.Providers.Contains(id)))
                             {
                                 UiTone.Wrapped(UiTone.Warning, "Some item providers are no longer selected above. Reselect them or remove them here.");
@@ -120,76 +222,6 @@ internal sealed partial class StorePanel
                             }
                         }
                     }
-                    ImGui.PopID();
-                }
-                if (profile.Items.Count == 0) ImGui.TextDisabled("Search above to select your first item.");
-            }
-            TraderStyle.EndCard();
-        }
-        if (supplyStep == 2)
-        {
-            ImGui.TextWrapped($"{profile.Providers.Count} provider characters · {profile.Items.Count} item / quality selections");
-            if (TraderStyle.BeginCard("SupplyMeeting"))
-            {
-                TraderStyle.Guide("Meeting point", "One outdoor location; the world is chosen automatically for each delivery.");
-                if (profile.Meeting.TerritoryId != 0)
-                {
-                    var place = Plugin.DataManager.GetExcelSheet<TerritoryType>().GetRowOrDefault(profile.Meeting.TerritoryId)?.PlaceName.Value.Name.ToString();
-                    ImGui.TextWrapped($"{place ?? profile.Meeting.TerritoryId.ToString()} · ({profile.Meeting.X:F1}, {profile.Meeting.Y:F1}, {profile.Meeting.Z:F1})");
-                }
-                if (TraderStyle.ActionButton(profile.Meeting.TerritoryId == 0 ? "Record my current location##supply" : "Replace with my current location##supply")) plugin.QueueAction(service.CaptureSupplyMeeting);
-                if (profile.Meeting.TerritoryId != 0 && ImGui.CollapsingHeader("Arrival aetheryte##supply"))
-                {
-                    var choices = Plugin.DataManager.GetExcelSheet<Aetheryte>().Where(a => a.IsAetheryte && a.Territory.RowId == profile.Meeting.TerritoryId).ToArray();
-                    var current = choices.FirstOrDefault(a => a.RowId == profile.Meeting.AetheryteId);
-                    if (ImGui.BeginCombo("##supplyAetheryte", current.RowId == 0 ? "Select aetheryte" : current.PlaceName.Value.Name.ToString()))
-                    {
-                        foreach (var choice in choices) if (ImGui.Selectable(choice.PlaceName.Value.Name.ToString(), choice.RowId == profile.Meeting.AetheryteId)) { profile.Meeting.AetheryteId = choice.RowId; changed = true; }
-                        ImGui.EndCombo();
-                    }
-                }
-            }
-            TraderStyle.EndCard();
-            string? invalid = null;
-            try { _ = profile.ToTemplate(plugin.Config.Characters.Select(c => c.ContentId)); } catch (InvalidOperationException ex) { invalid = ex.Message; }
-            if (invalid != null) UiTone.Wrapped(UiTone.Warning, invalid);
-            ImGui.BeginDisabled(invalid != null);
-            if (TraderStyle.PrimaryButton(service.HasPublishedSupply ? "Refresh & publish stock" : "Publish delivery stock")) plugin.QueueAction(service.PublishSupply);
-            ImGui.EndDisabled();
-            ImGui.TextWrapped("Publishes carried and retainer stock from Allagan Tools. Existing reservations must finish or be cancelled before replacing stock.");
-        }
-        if (changed) plugin.QueueAction(service.SaveSupplyDraft);
-        ImGui.Spacing();
-        if (supplyStep > 0 && TraderStyle.SecondaryButton("Back##supplyStep")) supplyStep--;
-        if (supplyStep < 2)
-        {
-            if (supplyStep > 0) ImGui.SameLine();
-            ImGui.BeginDisabled(supplyStep == 0 ? profile.Providers.Count == 0 : profile.Items.Count == 0);
-            if (TraderStyle.PrimaryButton(supplyStep == 0 ? "Next: choose items" : "Next: publish")) supplyStep++;
-            ImGui.EndDisabled();
-        }
-        if (service.HasPublishedSupply)
-        {
-            ImGui.Separator();
-            var autoRefresh = service.AutoRefreshStock;
-            if (ImGui.Checkbox("Automatically refresh requestable stock", ref autoRefresh))
-            { var value = autoRefresh; plugin.QueueAction(() => service.SetStockRefresh(value, service.StockRefreshMinutes)); }
-            ImGui.SameLine();
-            ImGui.SetNextItemWidth(110);
-            if (ImGui.BeginCombo("##stockRefreshInterval", $"{service.StockRefreshMinutes} minutes"))
-            {
-                for (var minutes = 5; minutes <= 10; minutes += 5)
-                    if (ImGui.Selectable($"{minutes} minutes", minutes == service.StockRefreshMinutes))
-                    { var value = minutes; plugin.QueueAction(() => service.SetStockRefresh(service.AutoRefreshStock, value)); }
-                ImGui.EndCombo();
-            }
-            StoreHelp("AutoSupplyRefresh", "Automatic stock refresh", "Reads Allagan Tools while the plugin is running, without logging into characters. Refreshes the last published providers and items, independently on each PC. Waits for outstanding requests and other jobs. Missing cache or connection errors retain the previous stock and retry later. Your friend's Shop may need Refresh stock to display the latest snapshot.");
-            if (service.StockRefreshStatus.Length > 0) ImGui.TextWrapped(service.StockRefreshStatus);
-            var enabled = service.Enabled;
-            if (ImGui.Checkbox("Allow deliveries while this PC is idle", ref enabled)) { var value = enabled; plugin.QueueAction(() => service.SetEnabled(value)); }
-            ImGui.TextDisabled(enabled ? "Permitted requests will start when this PC is ready." : "Automatic deliveries are off. Published stock is still visible.");
-        }
-        ImGui.EndDisabled();
-        if (plugin.Store.Owner != null && TraderStyle.SecondaryButton("Manage who can request")) OpenStorePage(StorePage.People);
+        return changed;
     }
 }

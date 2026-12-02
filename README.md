@@ -4,6 +4,14 @@ Dalamud API 15 / .NET 10 plugin for two-account item transfers between game inst
 
 This is a development build with automated coverage for planning, journals, LAN transport and coordinator behavior. The new fuel queue still needs in-game validation of supplier travel, purchases and repeated deposits. The development agent has not performed live game actions.
 
+## Version 0.9.6.0 — My Stock workspace
+
+Established suppliers now open a stock table with available/reserved counts, inline unit prices, per-item provider editing, and separate Providers and Settings views. First-time publishing keeps the guided setup. Search, filters and the selected stock view persist between sessions. Draft additions show unknown quantities until published; changing providers does not relabel existing counts as live draft stock.
+
+**Refresh counts** refreshes only the last published selection, even with automatic refresh disabled. **Review & publish changes** applies the draft selection and retains the existing delivery-pause safeguard. Prices have a separate Save action; existing request quotes and invoices are unchanged. The optional view-only catalogue remains separate.
+
+The publisher overview now reads all outstanding reservations in the same database statement as its offered stock, rather than inferring availability from the capped recent-order history. It refreshes while My Stock is open and retains clearly marked cached counts after a fetch failure. No database migration or new permissions are required.
+
 ## Version 0.9.1.0 — same-PC game instances
 
 Connections now offers **Same PC · multiple game instances**. A local coordinator uses a loopback-only, automatically assigned port; workers find it by instance name and remember the authenticated pairing. Local discovery needs no network adapter, IP address or Cloudflare account. Separate PC/LAN connections remain available.

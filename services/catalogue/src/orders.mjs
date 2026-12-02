@@ -50,7 +50,17 @@ export async function orders(request,env,path,credential,h) {
  }
  if(path==='/v1/transfers/offer') {
   publisher();
-  if(request.method==='GET')return reply(await db.prepare('SELECT revision,enabled,label,peer_id AS peerId,items,updated_at AS updatedAt FROM transfer_offers WHERE source_id=?').bind(credential.source_id).first()||{revision:0,enabled:0,label:'',peerId:'00000000-0000-0000-0000-000000000000',items:'[]'});
+  if(request.method==='GET') {
+   // Read stock and every outstanding reservation together. The recent order list is capped
+   // at 100 entries and must not be used to calculate the owner's available stock.
+   const row=await db.prepare(`SELECT revision,enabled,label,peer_id AS peerId,items,updated_at AS updatedAt,
+    (SELECT json_group_array(json(r.items)) FROM transfer_orders r WHERE r.source_id=transfer_offers.source_id AND r.state IN ('queued','active')) AS reservations
+    FROM transfer_offers WHERE source_id=?`).bind(credential.source_id).first();
+   if(!row)return reply({revision:0,enabled:0,label:'',peerId:'00000000-0000-0000-0000-000000000000',items:'[]',stock:[]});
+   const {reservations,...offer}=row, reserved=JSON.parse(reservations).flat();
+   return reply({...offer,stock:JSON.parse(row.items).map(i=>({itemId:i.itemId,highQuality:i.highQuality,published:i.quantity,
+    reserved:reserved.filter(r=>r.itemId===i.itemId&&r.highQuality===i.highQuality).reduce((a,r)=>a+r.quantity,0)}))});
+  }
   if(request.method==='PUT') {
    const x=await body(request),items=lines(x.items,true),peer=uuid(x.peerId),name=label(x.label);
    if(!Number.isInteger(x.revision)||x.revision<0||typeof x.enabled!=='boolean')fail(400,'Invalid offer.');

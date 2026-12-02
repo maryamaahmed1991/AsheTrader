@@ -745,6 +745,27 @@ test('owed invoices paginate beyond 100 with per-invoice listing selection and c
  assert.equal(all.find(i=>i.id===f.invoice.id).payment.item.itemId,f.profile.itemId);
 });
 
+test('owner stock includes reservations older than the recent-order limit and remains publisher scoped',async()=>{
+ const f=await transferFixture(), other=await f.key('publisher');
+ const requested={...f.request,items:[{...f.items[0],quantity:40}]};
+ assert.equal((await f.call('/v1/transfers/orders',f.r.token,'POST',requested)).status,201);
+ f.db.prepare('UPDATE transfer_orders SET created_at=? WHERE id=?').run('2000-01-01T00:00:00Z',requested.id);
+ // Fill history with cancelled requests newer than the outstanding reservation.
+ for(let n=0;n<101;n++) {
+  f.db.prepare(`INSERT INTO transfer_orders(id,source_id,reader_id,host_peer,guest_peer,recipient,items,state,created_at)
+   SELECT ?,source_id,reader_id,host_peer,guest_peer,recipient,items,'cancelled',? FROM transfer_orders WHERE id=?`)
+   .run(crypto.randomUUID(),new Date().toISOString(),requested.id);
+ }
+ assert.equal((await f.call('/v1/transfers/orders',f.p.token)).body.length,100);
+ const own=(await f.call('/v1/transfers/offer',f.p.token)).body;
+ assert.deepEqual(own.stock,[{itemId:10155,highQuality:false,published:100,reserved:40}]);
+ assert.equal(Object.hasOwn(own,'reservations'),false);
+ assert.deepEqual((await f.call('/v1/transfers/offer',other.token)).body.stock,[]);
+ assert.equal((await f.call('/v1/transfers/offer',f.r.token)).status,403);
+ await f.call(`/v1/transfers/orders/${requested.id}/claim`,f.p.token,'POST',{});
+ assert.deepEqual((await f.call('/v1/transfers/offer',f.p.token)).body.stock,own.stock);
+});
+
 test('supplier readiness is advisory, scoped and expires; stock breakdown excludes hidden items',async()=>{
  const f=await transferFixture(), outsider=await f.key(), other=await f.key('publisher');
  assert.equal((await f.call('/v1/transfers/offers',f.r.token)).body[0].delivery.state,'unknown');
