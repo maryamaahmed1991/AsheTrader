@@ -9,7 +9,7 @@ internal sealed partial class StorePanel
 {
     private int stockView, stockFilter;
     private string supplyTableSearch = "";
-    private bool stockSetup, stockAddItems, stockReview;
+    private bool stockAddItems, stockReview;
     private bool stockWorkspaceInitialized;
     private (uint Id, bool Hq)? selectedSupplyItem;
     private long nextSupplyOverview;
@@ -26,9 +26,8 @@ internal sealed partial class StorePanel
             stockView = plugin.Config.Ui.StockView; stockFilter = plugin.Config.Ui.StockFilter;
             supplyTableSearch = plugin.Config.Ui.StockSearch; stockWorkspaceInitialized = true;
         }
-        if (!service.HasPublishedSupply || stockSetup)
+        if (!service.HasPublishedSupply)
         {
-            if (service.HasPublishedSupply && TraderStyle.SecondaryButton("Back to stock")) stockSetup = false;
             DrawFriendSupplier();
             return;
         }
@@ -225,7 +224,6 @@ internal sealed partial class StorePanel
             ImGui.EndCombo();
         }
         ImGui.TextWrapped("Refresh uses the last published selection. Unpublished edits stay private until you publish them.");
-        if (TraderStyle.SecondaryButton("Open setup guide")) { stockSetup = true; supplyStep = 0; }
         if (plugin.Store.Owner != null && TraderStyle.SecondaryButton("Manage friend access")) OpenStorePage(StorePage.People);
     }
 }
