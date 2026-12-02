@@ -18,6 +18,16 @@ public sealed partial class WorkflowPanel(Plugin plugin)
     private bool? coordinatorRole;
     private string itemSearch = string.Empty;
     private string providerSearch = string.Empty;
+    private int providerFilter;
+    private int providerPage;
+    private long providerRosterAfter;
+    private (Guid PeerId, CharacterProfile Character)[] providerRoster = [];
+    private string activitySearch = "";
+    private int connectionSection = plugin.Config.Ui.ConnectionSection;
+    private ulong storageCharacter;
+    private string storageSearch = "";
+    private int assignmentPage;
+    private static readonly string[] ConnectionSections = ["Pairing", "Plugins & roster", "Storage", "Advanced"];
     private bool confirmDeleteJob;
     private bool revealKey;
     private string dependencies = "Dependency state has not been checked on this PC.";
@@ -131,6 +141,11 @@ public sealed partial class WorkflowPanel(Plugin plugin)
     {
         if (ConnectionWizardVisible) { DrawConnectionWizard(); return; }
         TraderStyle.Guide("Your game clients, connected", "Pair once. Build jobs on the coordinator and let both accounts work together.");
+        if (TraderStyle.Tabs("ConnectionSections", ConnectionSections, ref connectionSection))
+        { plugin.Config.Ui.ConnectionSection = connectionSection; plugin.Save(); }
+        if (connectionSection == 1) { DrawConnectionReadiness(); return; }
+        if (connectionSection == 2) { DrawStorage(); return; }
+        if (connectionSection == 3) { DrawConnectionAdvanced(CoordinatorRole); return; }
         DrawClientLocation();
         var coordinator = CoordinatorRole;
         if (!Settings.SameComputer || Service.HasTrustedPeer || Service.HasHostedDeviceLink) DrawTrustedDevices();
@@ -250,6 +265,10 @@ public sealed partial class WorkflowPanel(Plugin plugin)
             }
             TraderStyle.EndCard();
         }
+    }
+
+    private void DrawConnectionReadiness()
+    {
         if (TraderStyle.BeginCard("Readiness"))
         {
             TraderStyle.Guide("Characters & integrations", "Characters come from AutoRetainer on each PC. Refresh after adding an alt.");
@@ -264,8 +283,6 @@ public sealed partial class WorkflowPanel(Plugin plugin)
             ImGui.TextWrapped("Check each PC. Keep AutoRetainer enabled, pause its multi mode, and let pending tasks finish.");
         }
         TraderStyle.EndCard();
-        if (!Settings.SameComputer && ImGui.CollapsingHeader("Advanced connection settings")) DrawConnectionAdvanced(coordinator);
-        if (ImGui.CollapsingHeader("Retainer destinations on this PC")) DrawStorage();
     }
     private void DrawConnectionAdvanced(bool coordinator)
     {
@@ -352,7 +369,11 @@ public sealed partial class WorkflowPanel(Plugin plugin)
             ImGui.TextWrapped("No saved jobs. Choose + New job above to get started.");
             return;
         }
-        if (TraderStyle.PrimaryButton("Review & run")) page = 2;
+        var name = job.Definition.Name;
+        TraderStyle.FieldLabel("Job name");
+        ImGui.BeginDisabled(EditingLocked);
+        if (ImGui.InputText("##JobTitle", ref name, 100)) { job.Definition.Name = name; plugin.Save(); }
+        ImGui.EndDisabled();
         TraderStyle.Steps("JobSetupSteps", JobSetupSteps, ref jobSetupStep);
         ImGui.BeginDisabled(EditingLocked);
         if (jobSetupStep == 0) DrawRecipientSetup(job);
@@ -375,8 +396,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
                 var definition = lines[selectedItemIndex];
                 ImGui.PushID(definition.Id.ToString());
                 ImGui.TextWrapped($"{definition.Sources.Count} providers selected for {ItemLabel(definition)}");
-                if (ImGui.CollapsingHeader("Choose providers", definition.Sources.Count == 0 ? ImGuiTreeNodeFlags.DefaultOpen : ImGuiTreeNodeFlags.None))
-                    DrawProviderSelection(definition, ref changed);
+                DrawProviderSelection(definition, ref changed);
                 if (ImGui.CollapsingHeader("Item priority when space is limited"))
                 {
                     for (var index = 0; index < lines.Length; index++)
@@ -432,8 +452,6 @@ public sealed partial class WorkflowPanel(Plugin plugin)
             TraderStyle.EndCard();
             if (ImGui.CollapsingHeader("Job settings"))
             {
-                var name = job.Definition.Name;
-                if (ImGui.InputText("Job name", ref name, 100)) { job.Definition.Name = name; changed = true; }
                 if (!confirmDeleteJob)
                 {
                     if (TraderStyle.DangerButton("Delete this saved setup")) confirmDeleteJob = true;
@@ -457,44 +475,55 @@ public sealed partial class WorkflowPanel(Plugin plugin)
         if (jobSetupStep == 1 && ImGui.CollapsingHeader("How automatic relays work")) DrawAutomaticRelayInfo();
         ImGui.Spacing();
         if (jobSetupStep > 0 && TraderStyle.SecondaryButton("Back")) jobSetupStep--;
-        if (jobSetupStep > 0) ImGui.SameLine();
-        if (jobSetupStep < 2 && TraderStyle.SecondaryButton(jobSetupStep == 0 ? "Next: providers" : "Next: meeting & options")) jobSetupStep++;
+        if (jobSetupStep > 0) TraderStyle.NextAction(250);
+        if (jobSetupStep < 2 && TraderStyle.PrimaryButton(jobSetupStep == 0 ? "Next: providers" : "Next: meeting & options")) jobSetupStep++;
+        if (jobSetupStep == 2 && TraderStyle.PrimaryButton("Review & run")) page = 2;
     }
 
     private void DrawProviderSelection(TransferJobDefinition definition, ref bool changed)
     {
-        var roster = Service.AllCharacters().ToArray();
-        if (TraderStyle.SmallAction("All known characters"))
-        { definition.Sources = roster.Select(x => x.Character.ContentId).Distinct().ToList(); changed = true; }
-        ImGui.SameLine();
-        if (TraderStyle.SmallAction("Clear providers")) { definition.Sources.Clear(); changed = true; }
-        ImGui.SetNextItemWidth(-1);
-        ImGui.InputTextWithHint("##ProviderSearch", "Find a provider by character, world or PC...", ref providerSearch, 100);
-        if (ImGui.BeginChild("ProviderChoices", new Vector2(0, TraderStyle.Px(230)), true))
+        if (Environment.TickCount64 >= providerRosterAfter)
         {
-            foreach (var group in roster.GroupBy(x => x.PeerId))
-            {
-                ImGui.TextColored(TraderStyle.Text, PeerName(group.Key));
-                foreach (var entry in group)
-                {
-                    var label = CharacterName(entry.Character);
-                    if (providerSearch.Length > 0 && !(label + " " + PeerName(entry.PeerId)).Contains(providerSearch, StringComparison.OrdinalIgnoreCase)) continue;
-                    var selected = definition.Sources.Contains(entry.Character.ContentId);
-                    if (ImGui.Checkbox($"{label}##source{entry.PeerId}{entry.Character.ContentId}", ref selected))
-                    {
-                        if (selected) definition.Sources.Add(entry.Character.ContentId); else definition.Sources.Remove(entry.Character.ContentId);
-                        changed = true;
-                    }
-                }
-            }
-            foreach (var missing in definition.Sources.Where(id => roster.All(x => x.Character.ContentId != id)).ToArray())
-            {
-                UiTone.Wrapped(UiTone.Warning, $"{CharacterName(missing)} · not in the current roster");
-                if (TraderStyle.SmallAction($"Remove##missing{missing}")) { definition.Sources.Remove(missing); changed = true; }
-            }
-            if (roster.Length == 0) UiTone.Wrapped(UiTone.Warning, "Connect both PCs and refresh characters on the Connection page.");
+            providerRoster = Service.AllCharacters().OrderBy(x => x.Character.World).ThenBy(x => x.Character.Name).ToArray();
+            providerRosterAfter = Environment.TickCount64 + 1000;
         }
-        ImGui.EndChild();
+        var roster = providerRoster;
+        var selectedIds = definition.Sources.ToHashSet();
+        if (TraderStyle.SearchField("##ProviderSearch", "Find a character, world or client…", ref providerSearch)) providerPage = 0;
+        ImGui.SetNextItemWidth(TraderStyle.Px(190));
+        if (ImGui.Combo("##ProviderScope", ref providerFilter, "All characters\0Selected only\0Not selected\0")) providerPage = 0;
+        var matches = roster.Where(x => (CharacterName(x.Character) + " " + PeerName(x.PeerId)).Contains(providerSearch, StringComparison.OrdinalIgnoreCase)
+            && (providerFilter == 0 || selectedIds.Contains(x.Character.ContentId) == (providerFilter == 1))).ToArray();
+        if (TraderStyle.SmallAction("Select matching"))
+        { definition.Sources = definition.Sources.Concat(matches.Select(x => x.Character.ContentId)).Distinct().ToList(); changed = true; }
+        TraderStyle.NextAction("Clear matching");
+        if (TraderStyle.SmallAction("Clear matching"))
+        { var ids = matches.Select(x => x.Character.ContentId).ToHashSet(); definition.Sources.RemoveAll(ids.Contains); changed = true; }
+        TraderStyle.Tooltip("Affects only the filtered characters. Hidden selections are kept.");
+        TraderStyle.NextAction(160); ImGui.TextDisabled($"{definition.Sources.Count} selected · {matches.Length} shown");
+        TraderStyle.Pagination("Providers", matches.Length, 50, ref providerPage);
+        if (matches.Length == 0) TraderStyle.EmptyState("No matching providers", roster.Length == 0 ? "Import characters in Connections and connect the other client." : "Clear the search or change the selection filter.");
+        else if (ImGui.BeginTable("ProviderChoices", 3, TraderStyle.DataTable | ImGuiTableFlags.ScrollY, new(0, TraderStyle.ListHeight(140, 200, 420))))
+        {
+            ImGui.TableSetupScrollFreeze(0, 1);
+            ImGui.TableSetupColumn("Character", ImGuiTableColumnFlags.WidthStretch, 2);
+            ImGui.TableSetupColumn("World"); ImGui.TableSetupColumn("Client"); ImGui.TableHeadersRow();
+            foreach (var entry in matches.Skip(providerPage * 50).Take(50))
+            {
+                ImGui.TableNextRow(); ImGui.TableNextColumn();
+                var selected = definition.Sources.Contains(entry.Character.ContentId);
+                if (ImGui.Checkbox($"{entry.Character.Name}##source{entry.PeerId}{entry.Character.ContentId}", ref selected))
+                { if (selected) definition.Sources.Add(entry.Character.ContentId); else definition.Sources.Remove(entry.Character.ContentId); changed = true; }
+                ImGui.TableNextColumn(); ImGui.TextUnformatted(entry.Character.World);
+                ImGui.TableNextColumn(); ImGui.TextWrapped(PeerName(entry.PeerId));
+            }
+            ImGui.EndTable();
+        }
+        foreach (var missing in definition.Sources.Where(id => roster.All(x => x.Character.ContentId != id)).ToArray())
+        {
+            UiTone.Wrapped(UiTone.Warning, $"{CharacterName(missing)} · not in the current roster");
+            if (TraderStyle.SmallAction($"Remove##missing{missing}")) { definition.Sources.Remove(missing); changed = true; }
+        }
         TraderStyle.HelpText("Stock sources", "Carried stock is used first, then retainers. Planning reads Allagan Tools without logging into every character.");
     }
     private void DrawAutomaticRelayInfo()
@@ -634,13 +663,15 @@ public sealed partial class WorkflowPanel(Plugin plugin)
             UiTone.Wrapped(UiTone.Warning, "No recipient assignments yet. Add a character and their items on the Jobs page.");
             return;
         }
-        if (!ImGui.BeginTable("DeliveryAssignments", 4, ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.SizingStretchProp)) return;
+        TraderStyle.Pagination("AssignmentPages", recipients.Length, 20, ref assignmentPage);
+        if (!ImGui.BeginTable("DeliveryAssignments", 4, TraderStyle.DataTable | ImGuiTableFlags.ScrollY, new(0, TraderStyle.Px(240)))) return;
+        ImGui.TableSetupScrollFreeze(0, 1);
         ImGui.TableSetupColumn("Recipient", ImGuiTableColumnFlags.WidthStretch, 1.4f);
         ImGui.TableSetupColumn("Receives", ImGuiTableColumnFlags.WidthStretch, 1.0f);
         ImGui.TableSetupColumn("Amount", ImGuiTableColumnFlags.WidthStretch, 1.1f);
         ImGui.TableSetupColumn("Priority", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(68));
         ImGui.TableHeadersRow();
-        foreach (var characterId in recipients)
+        foreach (var characterId in recipients.Skip(assignmentPage * 20).Take(20))
         {
             var first = true;
             foreach (var definition in definitions)
@@ -747,63 +778,71 @@ public sealed partial class WorkflowPanel(Plugin plugin)
     private void DrawStorage()
     {
         ImGui.Spacing();
-        ImGui.TextWrapped("Configure these settings separately on each PC. With no saved bell location, the worker returns home and uses Lifestream's inn shortcut. A saved location must be near a reachable outdoor summoning bell on that character's home world.");
-        ImGui.BeginDisabled(EditingLocked);
-        foreach (var character in plugin.Config.Characters)
+        TraderStyle.Guide("Storage preferences", "Per-character settings on this client. Default: use the home-world inn and all retainers.");
+        if (plugin.Config.Characters.Count == 0) { TraderStyle.EmptyState("No characters yet", "Import your AutoRetainer roster in Connections → Characters."); return; }
+        if (!plugin.Config.Characters.Any(c => c.ContentId == storageCharacter)) storageCharacter = plugin.Config.Characters[0].ContentId;
+        TraderStyle.FieldLabel("Character");
+        if (ImGui.BeginCombo("##StorageCharacter", CharacterName(storageCharacter)))
         {
-            ImGui.PushID($"storage{character.ContentId}");
-            if (ImGui.CollapsingHeader(CharacterName(character)))
+            TraderStyle.SearchField("##StorageSearch", "Find a character or world…", ref storageSearch);
+            foreach (var candidate in plugin.Config.Characters.OrderBy(c => c.World).ThenBy(c => c.Name))
+                if (CharacterName(candidate).Contains(storageSearch, StringComparison.OrdinalIgnoreCase)
+                    && ImGui.Selectable(CharacterName(candidate), candidate.ContentId == storageCharacter)) storageCharacter = candidate.ContentId;
+            ImGui.EndCombo();
+        }
+        var character = plugin.Config.Characters.First(c => c.ContentId == storageCharacter);
+        ImGui.BeginDisabled(EditingLocked);
+        ImGui.PushID($"storage{character.ContentId}");
+
+        var saddlebags = character.UseSaddlebags;
+        if (ImGui.Checkbox("Use spare saddlebag space for trade cargo", ref saddlebags))
+        { character.UseSaddlebags = saddlebags; plugin.Save(); }
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip("Uses unlocked normal and premium bags between trades. Existing unrelated items stay in place. Update both PCs for saddlebag cargo support.");
+        var route = Settings.StorageRoutes.GetValueOrDefault(character.ContentId);
+        if (route == null) ImGui.TextUnformatted("Bell destination: home-world inn via Lifestream");
+        else DrawLocation(route);
+        ImGui.BeginDisabled(Plugin.PlayerState.ContentId != character.ContentId);
+        if (TraderStyle.ActionButton("Record bell location here"))
+        {
+            var id = character.ContentId;
+            plugin.QueueAction(() => CaptureStorage(id));
+        }
+        ImGui.EndDisabled();
+        if (route != null)
+        {
+            TraderStyle.NextAction("Use inn instead");
+            if (TraderStyle.ActionButton("Use inn instead")) { Settings.StorageRoutes.Remove(character.ContentId); plugin.Save(); }
+        }
+        TraderStyle.HelpText("Bell destinations", "A saved destination must be beside an accessible outdoor summoning bell on this character's home world. Log into the selected character to record it. Without one, storage trips use Lifestream's home-world inn.");
+        var retainers = Service.GetKnownRetainers(character.ContentId);
+        var allowed = Settings.AllowedRetainers.GetValueOrDefault(character.ContentId) ?? [];
+        var useAll = allowed.Length == 0;
+        ImGui.BeginDisabled(retainers.Count == 0 && useAll);
+        if (ImGui.Checkbox("Allow deposits into all retainers", ref useAll))
+        {
+            Settings.AllowedRetainers[character.ContentId] = useAll ? [] : retainers.Select(x => x.RetainerId).ToArray();
+            plugin.Save();
+            allowed = Settings.AllowedRetainers[character.ContentId];
+        }
+        ImGui.EndDisabled();
+        if (retainers.Count == 0) ImGui.TextWrapped("Retainer choices appear after an inventory lookup or live scan. All retainers are permitted by default.");
+        if (!useAll)
+        {
+            foreach (var retainer in retainers)
             {
-                var saddlebags = character.UseSaddlebags;
-                if (ImGui.Checkbox("Use spare saddlebag space for trade cargo", ref saddlebags))
-                { character.UseSaddlebags = saddlebags; plugin.Save(); }
-                if (ImGui.IsItemHovered()) ImGui.SetTooltip("Uses unlocked normal and premium bags between trades. Existing unrelated items stay in place. Update both PCs for saddlebag cargo support.");
-                var route = Settings.StorageRoutes.GetValueOrDefault(character.ContentId);
-                if (route == null) ImGui.TextUnformatted("Bell destination: home-world inn via Lifestream");
-                else DrawLocation(route);
-                ImGui.BeginDisabled(Plugin.PlayerState.ContentId != character.ContentId);
-                if (TraderStyle.ActionButton("Record bell location here"))
+                var enabled = allowed.Contains(retainer.RetainerId);
+                if (ImGui.Checkbox($"{retainer.Name}##{retainer.RetainerId}", ref enabled))
                 {
-                    var id = character.ContentId;
-                    plugin.QueueAction(() => CaptureStorage(id));
-                }
-                ImGui.EndDisabled();
-                if (route != null)
-                {
-                    ImGui.SameLine();
-                    if (TraderStyle.ActionButton("Use inn instead")) { Settings.StorageRoutes.Remove(character.ContentId); plugin.Save(); }
-                }
-                var retainers = Service.GetKnownRetainers(character.ContentId);
-                var allowed = Settings.AllowedRetainers.GetValueOrDefault(character.ContentId) ?? [];
-                var useAll = allowed.Length == 0;
-                ImGui.BeginDisabled(retainers.Count == 0 && useAll);
-                if (ImGui.Checkbox("Allow deposits into all retainers", ref useAll))
-                {
-                    Settings.AllowedRetainers[character.ContentId] = useAll ? [] : retainers.Select(x => x.RetainerId).ToArray();
-                    plugin.Save();
-                    allowed = Settings.AllowedRetainers[character.ContentId];
-                }
-                ImGui.EndDisabled();
-                if (retainers.Count == 0) ImGui.TextWrapped("Retainer choices appear after an inventory lookup or live scan. All retainers are permitted by default.");
-                if (!useAll)
-                {
-                    foreach (var retainer in retainers)
-                    {
-                        var enabled = allowed.Contains(retainer.RetainerId);
-                        if (ImGui.Checkbox($"{retainer.Name}##{retainer.RetainerId}", ref enabled))
-                        {
-                            var next = allowed.ToHashSet();
-                            if (enabled) next.Add(retainer.RetainerId); else next.Remove(retainer.RetainerId);
-                            if (next.Count == 0) notice = "Keep at least one permitted retainer, or enable all retainers.";
-                            else { allowed = next.ToArray(); Settings.AllowedRetainers[character.ContentId] = allowed; plugin.Save(); }
-                        }
-                    }
-                    foreach (var unknown in allowed.Where(id => retainers.All(x => x.RetainerId != id)))
-                        ImGui.TextWrapped($"Saved retainer {unknown} has not been rediscovered yet.");
+                    var next = allowed.ToHashSet();
+                    if (enabled) next.Add(retainer.RetainerId); else next.Remove(retainer.RetainerId);
+                    if (next.Count == 0) notice = "Keep at least one permitted retainer, or enable all retainers.";
+                    else { allowed = next.ToArray(); Settings.AllowedRetainers[character.ContentId] = allowed; plugin.Save(); }
                 }
             }
-            ImGui.PopID();
+            foreach (var unknown in allowed.Where(id => retainers.All(x => x.RetainerId != id)))
+                ImGui.TextWrapped($"Saved retainer {unknown} has not been rediscovered yet.");
         }
+        ImGui.PopID();
         ImGui.EndDisabled();
     }
 
@@ -1087,7 +1126,12 @@ public sealed partial class WorkflowPanel(Plugin plugin)
         if (TraderStyle.ActionButton("Copy activity for troubleshooting"))
             ImGui.SetClipboardText($"Ashe's Trader v{typeof(Plugin).Assembly.GetName().Version}\n{Service.ConnectionStatus}\n{Service.Status}\n{dependencySummary}\n{string.Join("\n", plugin.Activity)}");
         if (plugin.Activity.Count == 0) ImGui.TextWrapped("Actions and outcomes will appear here when a job runs.");
-        foreach (var entry in plugin.Activity.Reverse()) UiTone.Status(entry);
+        TraderStyle.SearchField("##ActivitySearch", "Filter recent messages…", ref activitySearch);
+        if (ImGui.BeginChild("ActivityMessages", new(0, TraderStyle.ListHeight(48, 160, 380))))
+        {
+            foreach (var entry in plugin.Activity.Reverse().Where(e => e.Contains(activitySearch, StringComparison.OrdinalIgnoreCase)).Take(100)) UiTone.Status(entry);
+        }
+        ImGui.EndChild();
         DrawHints();
     }
 

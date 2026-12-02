@@ -88,8 +88,10 @@ internal sealed class ItemSearchPanel(Plugin plugin)
                 }
                 else
                 {
-                    DrawResults(view, false);
-                    if (view.Rows.FirstOrDefault(row => row.ItemId == selectedItem) is { } current) DrawLocations(current, view.Paired, false);
+                    // On narrow windows the drill-down gets the entire result area.
+                    // Going back retains the search, sorting and result page.
+                    if (selected != null) DrawLocations(selected, view.Paired, true);
+                    else DrawResults(view, false);
                 }
             }
         }
@@ -103,7 +105,7 @@ internal sealed class ItemSearchPanel(Plugin plugin)
         if (TraderStyle.BeginCard("ItemSearchControls"))
         {
             DrawSavedSearches();
-            TraderStyle.Guide("Find stock", "Enter comma-separated item names; partial names work. Select an item to see totals per character. Counts combine NQ and HQ and come from Allagan Tools caches.");
+            TraderStyle.Guide("Find stock", "Search comma-separated names. Select a result for totals per character.");
             ImGui.SetNextItemWidth(-1);
             var previous = query;
             var entered = TraderStyle.SearchField("##itemSearchQuery", "Search items… e.g. coke, ceruleum, hardened sap", ref query, ItemSearchQuery.MaximumQueryLength,
@@ -139,11 +141,16 @@ internal sealed class ItemSearchPanel(Plugin plugin)
             }
             if (ImGui.GetContentRegionAvail().X >= TraderStyle.Px(690)) ImGui.SameLine();
             TraderStyle.Badge(view.Paired ? plugin.Workflow.Connected ? "BOTH PC CACHES" : "INCLUDES OFFLINE PC" : "THIS PC'S CACHE", view.Paired ? TraderStyle.Accent : UiTone.Info);
-            if (ImGui.TreeNode("Sources & cache details"))
+            TraderStyle.NextAction("Cache details");
+            if (TraderStyle.SmallAction("Cache details")) ImGui.OpenPopup("SearchSources");
+            TraderStyle.DialogSize(540, 380);
+            if (ImGui.BeginPopup("SearchSources"))
             {
+                ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X);
+                TraderStyle.Section("Inventory sources", "Cached quantities · NQ and HQ combined");
                 DrawSourceStatus(view.Local, "This PC", view.Busy);
                 if (view.Paired) DrawSourceStatus(view.Remote, "Paired PC", view.Busy);
-                ImGui.TreePop();
+                ImGui.PopTextWrapPos(); ImGui.EndPopup();
             }
             DrawSavePopup();
         }
@@ -270,7 +277,7 @@ internal sealed class ItemSearchPanel(Plugin plugin)
         var height = split ? Math.Max(250, ImGui.GetContentRegionAvail().Y / TraderStyle.Scale - 10) : 260;
         if (TraderStyle.BeginCard("SelectedItemLocations", height))
         {
-            if (TraderStyle.SmallAction("Close locations")) selectedItem = 0;
+            if (TraderStyle.SecondaryButton("Back to results")) selectedItem = 0;
             TraderStyle.Section(row.Name);
             TraderStyle.Metric(UiIcon.Items,$"{row.Total:N0}",QualitySummary(row));
             // One total per character, including bags, saddlebags and all retainers.

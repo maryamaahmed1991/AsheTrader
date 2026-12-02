@@ -4,6 +4,14 @@ Dalamud API 15 / .NET 10 plugin for two-account item transfers between game inst
 
 This is a development build with automated coverage for planning, journals, LAN transport and coordinator behavior. The new fuel queue still needs in-game validation of supplier travel, purchases and repeated deposits. The development agent has not performed live game actions.
 
+## Version 0.9.9.0 — Workspace usability pass
+
+Transfers use a larger searchable provider table, explicit matching-only selection, visible job names, focused schedule dialogs and selectable history receipts. Inventory gives character locations their own view in narrow windows. Fuel separates history from activity and keeps run controls on the relevant pages. Utilities gives its roster the available space and explains blocked starts.
+
+Connections separates pairing, integration checks, storage preferences and advanced controls. Storage settings use one searchable character selector. Settings separates appearance, behavior and local messages; Manual trade separates sending and receiving. Stores improves delivery selection for invoices, bounded list/detail layouts and mannequin registration. Recent My Stock and People & PCs flows remain in place. New subsection choices are remembered.
+
+This update changes presentation and local UI preferences; no Worker or database deployment is needed. See [the workspace review](docs/workspace-usability-review.md) for coverage and validation limits.
+
 ## Version 0.9.8.1 — People & PCs workspace
 
 People & PCs separates **Friends**, **Supplying clients**, **Store connections**, and host-only **Hosting**. Friends use a searchable, filtered list with a dedicated access pane; narrow windows use a compact selector. Each supplier shows its exact permission and item scope, including mixed access. Invitation creation is a focused dialog with the recipient's name, private copy action and a shortcut to their access settings.

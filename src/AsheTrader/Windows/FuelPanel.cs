@@ -12,7 +12,7 @@ internal sealed partial class FuelPanel(Plugin plugin)
     private string filter = "";
     private bool selectedOnly;
     private int page = plugin.Config.Ui.FuelPage;
-    private static readonly string[] FuelTabs = ["Buyers", "Destinations", "Activity"];
+    private static readonly string[] FuelTabs = ["Buyers", "Destinations", "Activity", "History"];
     private IReadOnlyList<FuelQueueEntry> previewRows = [];
     private long previewAfter;
     private IReadOnlyList<FuelQueueEntry> CachedPreview()
@@ -48,7 +48,7 @@ internal sealed partial class FuelPanel(Plugin plugin)
     private int housePlot = 1;
     private bool addingHouse;
     private bool showLastRun;
-    private bool showHistory;
+    private string fuelHistorySearch = "";
     private Guid selectedReceipt;
     private string? diagnosticsToCopy;
     private int diagnosticCopyPending;
@@ -63,15 +63,16 @@ internal sealed partial class FuelPanel(Plugin plugin)
         if (Interlocked.Exchange(ref diagnosticsToCopy, null) is { } report)
         { ImGui.SetClipboardText(report); diagnosticsCopied = true; }
         if (!SettingsLocked && (!requestedRefresh || Environment.TickCount64 >= refreshAfter)) Refresh();
-        if (plugin.FuelQueue.Active && !wasRunning) { page = 2; showHistory = false; }
+        if (plugin.FuelQueue.Active && !wasRunning) { page = 2; }
         wasRunning = plugin.FuelQueue.Active;
         ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(TraderStyle.Px(8), TraderStyle.Px(8)));
-        DrawRunControls();
         if (TraderStyle.Tabs("FuelViews", FuelTabs, ref page)) { plugin.Config.Ui.FuelPage = page; plugin.Save(); }
         ImGui.PushID(page);
         if (ImGui.BeginChild("FuelViewContent", new Vector2(0, 0)))
         {
-            if (page == 2) DrawRunOverview();
+            if (page is 0 or 2) DrawRunControls();
+            if (page == 3) DrawHistory();
+            else if (page == 2) DrawQueueProgress();
             else
             {
                 if (SettingsLocked)
@@ -80,7 +81,7 @@ internal sealed partial class FuelPanel(Plugin plugin)
                 { ImGui.BeginDisabled(SettingsLocked); DrawHouses(); ImGui.EndDisabled(); }
                 else DrawCharacters();
             }
-            if (ImGui.CollapsingHeader("Setup details & refresh"))
+            if (page is 0 or 1 && ImGui.CollapsingHeader("Setup details & refresh"))
             {
                 UiTone.Wrapped(TraderStyle.Muted, plugin.FuelQueue.SetupStatus);
                 ImGui.BeginDisabled(SettingsLocked);
@@ -119,14 +120,6 @@ internal sealed partial class FuelPanel(Plugin plugin)
             if (queue.HasUnfinishedRun || run is { Finished: true }) UiTone.Status(queue.Status);
             else TraderStyle.Metrics("FuelSetupTotals",UiIcon.Person,$"{selected}","Selected buyers",UiIcon.Check,$"{configured}","Ready to run",UiIcon.Warning,$"{selected-configured}","Need setup");
 
-            if (TraderStyle.SmallAction("Run options")) ImGui.OpenPopup("FuelRunOptions");
-            if (ImGui.BeginPopup("FuelRunOptions"))
-            {
-                var enableAr = queue.HasUnfinishedRun ? queue.Run!.EnableAutoRetainerAfterCompletion : plugin.Config.FuelSettings.EnableAutoRetainerAfterCompletion;
-                if (CompletionOption.Draw(ref enableAr, queue.HasUnfinishedRun, false)) { plugin.Config.FuelSettings.EnableAutoRetainerAfterCompletion = enableAr; plugin.Save(); }
-                CompletionOption.Status(plugin);
-                ImGui.EndPopup();
-            }
             if (queue.HasUnfinishedRun)
             {
                 ImGui.BeginDisabled(TransferLocked || plugin.Trader.IsRunning);
@@ -141,7 +134,18 @@ internal sealed partial class FuelPanel(Plugin plugin)
                 if (TraderStyle.PrimaryButton("Start fuel run", new(150, 32))) plugin.QueueAction(queue.Start);
                 ImGui.EndDisabled();
             }
-            ImGui.SameLine();
+            TraderStyle.NextAction("Run options");
+            if (TraderStyle.SmallAction("Run options")) ImGui.OpenPopup("FuelRunOptions");
+            if (ImGui.BeginPopup("FuelRunOptions"))
+            {
+                var enableAr = queue.HasUnfinishedRun ? queue.Run!.EnableAutoRetainerAfterCompletion : plugin.Config.FuelSettings.EnableAutoRetainerAfterCompletion;
+                if (CompletionOption.Draw(ref enableAr, queue.HasUnfinishedRun, false)) { plugin.Config.FuelSettings.EnableAutoRetainerAfterCompletion = enableAr; plugin.Save(); }
+                CompletionOption.Status(plugin);
+                ImGui.EndPopup();
+            }
+            if (page == 2)
+            {
+                TraderStyle.NextAction("Copy diagnostics");
             ImGui.BeginDisabled(Volatile.Read(ref diagnosticCopyPending) != 0);
             if (TraderStyle.SecondaryButton(diagnosticsCopied ? "Diagnostics copied" : "Copy diagnostics", new(165, 32)))
             {
@@ -155,6 +159,7 @@ internal sealed partial class FuelPanel(Plugin plugin)
             }
             ImGui.EndDisabled();
             if (ImGui.IsItemHovered()) ImGui.SetTooltip("Copy this PC's queue state for troubleshooting. Includes character and retainer identifiers; excludes pairing keys and chat.");
+            }
             if (!queue.HasUnfinishedRun) DrawFuelEstimate(preview);
             if (TransferLocked) UiTone.Wrapped(UiTone.Warning, "Finish the transfer job before starting fuel purchases.");
             if (!string.IsNullOrEmpty(queue.HistoryStatus)) UiTone.Wrapped(UiTone.Warning, queue.HistoryStatus);
@@ -433,20 +438,14 @@ internal sealed partial class FuelPanel(Plugin plugin)
         ImGui.Spacing();
     }
 
-    private void DrawRunOverview()
-    {
-        if (TraderStyle.SecondaryButton("Queue & progress", new(165, 32))) showHistory = false;
-        ImGui.SameLine();
-        if (TraderStyle.SecondaryButton($"Run history ({plugin.FuelQueue.History.Count})", new(180, 32))) showHistory = true;
-        if (showHistory) DrawHistory(); else DrawQueueProgress();
-    }
-
     private void DrawHistory()
     {
         var receipts = plugin.FuelQueue.History;
-        TraderStyle.Section("Fuel run history", "The latest 100 finished or ended runs on this PC. Receipts stay available after restarting.");
+        TraderStyle.Section("Fuel run history", "Finished and ended runs on this client");
+        TraderStyle.SearchField("##FuelHistorySearch", "Find a buyer, company or world…", ref fuelHistorySearch);
+        receipts = receipts.Where(r => r.Buyers.Any(b => (b.CharacterName + " " + b.World + " " + b.CompanyName).Contains(fuelHistorySearch, StringComparison.OrdinalIgnoreCase))).ToArray();
         if (receipts.Count == 0)
-        { UiTone.Wrapped(TraderStyle.Muted, "Your first receipt appears when a fuel queue finishes or is ended after reconciliation."); return; }
+        { UiTone.Wrapped(TraderStyle.Muted, fuelHistorySearch.Length > 0 ? "No matching runs. Try another buyer, company or world." : "Your first receipt appears when a fuel queue finishes or is ended after reconciliation."); return; }
         if (!receipts.Any(r => r.Id == selectedReceipt)) selectedReceipt = receipts[0].Id;
         var receipt = receipts.First(r => r.Id == selectedReceipt);
         ImGui.SetNextItemWidth(-1);
@@ -456,6 +455,7 @@ internal sealed partial class FuelPanel(Plugin plugin)
                 if (ImGui.Selectable($"{row.FinishedAtUtc.ToLocalTime():g} · {row.Purchased:N0} tanks · {row.Buyers.Count} buyers##{row.Id}", row.Id == selectedReceipt)) selectedReceipt = row.Id;
             ImGui.EndCombo();
         }
+        receipt = receipts.First(r => r.Id == selectedReceipt);
         if (TraderStyle.BeginCard("FuelReceipt"))
         {
             TraderStyle.Badge(receipt.EndedByUser ? "ENDED BY USER" : "FINISHED", receipt.EndedByUser ? TraderStyle.Gold : TraderStyle.Accent);
@@ -469,7 +469,7 @@ internal sealed partial class FuelPanel(Plugin plugin)
             ImGui.SameLine();
             ImGui.BeginDisabled(SettingsLocked || !receipt.Buyers.Any(b => b.Status == FuelQueueEntryStatus.Skipped));
             if (TraderStyle.SecondaryButton("Retry skipped buyers", new(190, 32)))
-            { var id = receipt.Id; plugin.QueueAction(() => plugin.FuelQueue.RetrySkipped(id)); showHistory = false; }
+            { var id = receipt.Id; plugin.QueueAction(() => plugin.FuelQueue.RetrySkipped(id)); page = 2; }
             ImGui.EndDisabled();
             if (ImGui.IsItemHovered()) ImGui.SetTooltip("Starts a new queue for these skipped buyers using current destinations and budgets. Completed buyers are excluded. Your saved selection stays unchanged.");
             foreach (var buyer in receipt.Buyers)
@@ -546,11 +546,18 @@ internal sealed partial class FuelPanel(Plugin plugin)
         if (TraderStyle.BeginCard("FuelHouseLibrary"))
         {
             TraderStyle.Section("Your destination library", "Saved workshops are available to every buyer on the same world.");
-            if (TraderStyle.PrimaryButton("Add a house", new(140, 32))) addingHouse = !addingHouse;
-            ImGui.SameLine();
+            if (TraderStyle.PrimaryButton("Add a house", new(140, 32))) { addingHouse = true; ImGui.OpenPopup("Add destination"); }
+            TraderStyle.NextAction("Record this workshop");
             if (TraderStyle.SecondaryButton("Record this workshop", new(190, 32))) plugin.QueueAction(plugin.FuelQueue.CaptureHouse);
             UiTone.Wrapped(TraderStyle.Muted, "Lifestream houses are imported automatically. No workshop? Choose Resident Caretaker in the Buyers view instead.");
-            if (addingHouse) DrawHouseForm();
+            TraderStyle.DialogSize(520, 570);
+            if (ImGui.BeginPopupModal("Add destination", ImGuiWindowFlags.NoResize))
+            {
+                ImGui.BeginChild("HouseForm", new(0, 0));
+                DrawHouseForm();
+                if (!addingHouse) ImGui.CloseCurrentPopup();
+                ImGui.EndChild(); ImGui.EndPopup();
+            }
         }
         TraderStyle.EndCard();
         if (TraderStyle.SearchField("##HouseSearch", "Find a destination by house, world or address…", ref houseFilter)) housePage = 0;
@@ -581,8 +588,8 @@ internal sealed partial class FuelPanel(Plugin plugin)
             TraderStyle.EndCard();
             ImGui.PopID();
         }
-        if (plugin.Config.Houses.Count == 0)
-            UiTone.Wrapped(TraderStyle.Muted, "No houses found. Add a house or save an address in Lifestream and refresh setup.");
+        if (houses.Length == 0)
+            TraderStyle.EmptyState("No matching destinations", "Add a house, import Lifestream addresses with Refresh setup, or change the search.");
     }
 
     private void DrawHouseForm()

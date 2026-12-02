@@ -5,6 +5,33 @@ namespace AsheTrader.Windows;
 
 internal static partial class TraderStyle
 {
+    /// <summary>Continue a toolbar on the same line only when its next control fits.</summary>
+    internal static void NextAction(float logicalWidth)
+    {
+        var right = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
+        if (right - ImGui.GetItemRectMax().X >= Px(logicalWidth) + ImGui.GetStyle().ItemSpacing.X)
+            ImGui.SameLine();
+    }
+
+    internal static void NextAction(string label)
+        => NextAction(ImGui.CalcTextSize(label).X / Scale + 48);
+
+    internal static float ListHeight(float reserve = 48, float minimum = 160, float maximum = 520)
+        => Math.Clamp(ImGui.GetContentRegionAvail().Y - Px(reserve), Px(minimum), Px(maximum));
+
+    internal static void FieldLabel(string label)
+    {
+        ImGui.TextColored(Muted, label);
+        ImGui.SetNextItemWidth(-1);
+    }
+
+    internal static void DialogSize(float width, float height)
+    {
+        var available = ImGui.GetMainViewport().WorkSize - new Vector2(Px(32));
+        ImGui.SetNextWindowSize(new(Math.Min(Px(width), Math.Max(240, available.X)),
+            Math.Min(Px(height), Math.Max(200, available.Y))), ImGuiCond.Appearing);
+    }
+
     internal const ImGuiTableFlags DataTable = ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.Resizable;
     internal static void Tooltip(string text)
     {

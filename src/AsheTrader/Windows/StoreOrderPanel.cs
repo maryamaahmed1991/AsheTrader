@@ -63,7 +63,7 @@ internal sealed partial class StorePanel
         { TraderStyle.EmptyState("No matching orders", service.Busy || plugin.Billing.Busy ? "Loading deliveries…" : "Requests appear here after reserving stock. Try another filter or refresh."); return; }
         TraderStyle.Pagination("OrderPages", filtered.Length, 20, ref orderPage);
         var wide = ImGui.GetContentRegionAvail().X >= TraderStyle.Px(650);
-        if (ImGui.BeginTable("OrderList", wide ? 4 : 2, TraderStyle.DataTable | ImGuiTableFlags.ScrollY, new(0, TraderStyle.Px(230))))
+        if (ImGui.BeginTable("OrderList", wide ? 4 : 2, TraderStyle.DataTable | ImGuiTableFlags.ScrollY, new(0, TraderStyle.ListHeight(selectedOrder == Guid.Empty ? 48 : 260, 140, 380))))
         {
             ImGui.TableSetupScrollFreeze(0, 1);
             ImGui.TableSetupColumn("Recipient", ImGuiTableColumnFlags.WidthStretch, 2);
@@ -85,6 +85,7 @@ internal sealed partial class StorePanel
         var chosen = filtered.FirstOrDefault(o => o.Id == selectedOrder);
         if (chosen == null) { ImGui.TextDisabled("Select an order for delivered amounts, its invoice and next action."); return; }
         ImGui.Separator(); ImGui.PushID(chosen.Id.ToString());
+        if (TraderStyle.SmallAction("Close order details")) selectedOrder = Guid.Empty;
         DrawOrderDetails(chosen);
         ImGui.PopID();
     }
@@ -140,7 +141,7 @@ internal sealed partial class StorePanel
             if (TraderStyle.PrimaryButton(paymentReady && !paid ? "View payment details" : "View invoice"))
             {
                 plugin.Config.Ui.InvoiceSide = incomingHistory ? 0 : 1;
-                if (issued != null) { selectedInvoice = issued.Id; invoiceView = 0; invoiceStateFilter = 0; invoiceFilter = ""; }
+                if (issued != null) { selectedInvoice = issued.Id; invoiceView = 0; invoiceViewInitialized = true; plugin.Config.Ui.InvoiceView = 0; invoiceStateFilter = 0; invoiceFilter = ""; }
                 else { owedAccess = shopAccess; selectedOwedInvoice = owed!.Id; owedStateFilter = 3; owedFilter = ""; }
                 OpenStorePage(StorePage.Invoices); plugin.Save();
             }
@@ -151,7 +152,7 @@ internal sealed partial class StorePanel
             if (billable != null && TraderStyle.PrimaryButton("Create invoice for this delivery"))
             {
                 invoiceSelection.Clear(); invoiceSelection.Add(order.Id); invoiceFriend = billable.ReaderId; reviewedRequests = null;
-                invoiceFilter = ""; invoiceView = 1; plugin.Config.Ui.InvoiceSide = 0; OpenStorePage(StorePage.Invoices); plugin.Save();
+                invoiceFilter = ""; invoiceView = 1; invoiceViewInitialized = true; plugin.Config.Ui.InvoiceView = 1; plugin.Config.Ui.InvoiceSide = 0; OpenStorePage(StorePage.Invoices); plugin.Save();
             }
             else if (!incomingHistory) ImGui.TextWrapped(plugin.OwedInvoices.Error.Length > 0 ? "Invoice status could not be refreshed. Open Invoices to retry." : "No invoice loaded for this delivery yet. The store owner issues it after delivery.");
         }

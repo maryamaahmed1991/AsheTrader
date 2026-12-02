@@ -25,6 +25,7 @@ internal sealed partial class StorePanel
         if (service.SelectedAccess != shopAccess) return;
         if (service.Offers.Length == 0)
         {
+            if (service.Busy) { TraderStyle.Loading("Loading shared stock…"); return; }
             TraderStyle.EmptyState(service.OffersUpdatedAt == null ? "Stock has not loaded yet" : "No shared stock yet",
                 shopAccess?.Role == "reader" ? "The owner needs to publish My stock and choose which items your invitation may see." : "Publish providers and items in My stock to see them here.");
             return;
@@ -70,7 +71,7 @@ internal sealed partial class StorePanel
             TraderStyle.Pagination("RequestPages", requestRows.Length, 50, ref requestPage);
             if (requestRows.Length == 0) TraderStyle.EmptyState("No matching items", "Try a different search or refresh available stock.");
             var wide = ImGui.GetContentRegionAvail().X >= TraderStyle.Px(680);
-            if (ImGui.BeginTable("RequestStock", (wide ? 3 : 2) + (canRequest ? 1 : 0), TraderStyle.DataTable | ImGuiTableFlags.ScrollY, new(0, TraderStyle.Px(270))))
+            if (ImGui.BeginTable("RequestStock", (wide ? 3 : 2) + (canRequest ? 1 : 0), TraderStyle.DataTable | ImGuiTableFlags.ScrollY, new(0, TraderStyle.ListHeight(canRequest ? 220 : 48, 160, 460))))
             {
                 ImGui.TableSetupScrollFreeze(0, 1);
                 ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch, 2);

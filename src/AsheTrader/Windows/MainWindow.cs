@@ -30,6 +30,10 @@ public sealed class MainWindow : Window
     private TraderStyle.ThemeScope? theme;
     private readonly WorkspaceShell shell = new();
     private string characterFilter = "";
+    private int manualView;
+    private int preferencesView;
+    private static readonly string[] ManualViews = ["Send items", "Receive items"];
+    private static readonly string[] PreferenceViews = ["Appearance", "Behavior", "Local messages"];
     private int characterPage;
     private int characterSort;
     private string cachedCharacterFilter = "";
@@ -47,7 +51,7 @@ public sealed class MainWindow : Window
         "Select buyers, choose a same-world destination, then start the fuel queue. Automatic selects an eligible registered supplier for each character. Your selected credit reserve is preserved, and purchased tanks can be deposited into retainers. Each PC runs its own queue.",
         "Customize appearance and local preferences here. Manual trades are under Transfers; character profiles are under Connections. Automatic jobs lock conflicting controls while unfinished.",
         "Search comma-separated names such as coke, ceruleum, sap; partial names work too. Your last search and sort order are remembered on this PC. Save list creates a named shortcut; choose one from Saved searches to run it again, or use Edit list to rename, update or delete it. Select a result to see its characters and retainers. Counts use Allagan Tools caches, including the paired PC when available; shared FC and housing storage are excluded.",
-        "Shop combines browsing and requesting items. My stock guides you through providers, items and publishing; your optional view-only catalogue is kept below. People & PCs combines invitations and delivery permissions. Activity shows incoming deliveries and your requests. Draft changes do not affect published stock until you publish again. Both games need to be running for deliveries.",
+        "Shop combines browsing and requesting items. My stock holds providers, items and publishing. People & PCs separates friends, supplying clients and store connections. Activity shows incoming deliveries and your requests. Draft changes do not affect published stock until you publish again. Both games need to be running for deliveries.",
         "Choose characters and start the saddlebag unlock queue. AutoRetainer logs in each character; Questionable runs only My Feisty Little Chocobo. Completed and ineligible characters are skipped with a reason. Your existing Questionable priorities are preserved. Saved queues wait for Resume after reload.",
         "Create schedules on the coordinator. Both games must be running and paired, with worker control enabled. Each schedule copies the saved job. AR Multi is paused on both PCs before work, then enabled after normal completion, including shortages. Explicit stops and errors pause schedules; Resume schedules enables future starts. Interrupted jobs still require Resume in Activity. Daily and weekly times follow the saved time zone; a spring clock gap moves to the first valid minute and a repeated autumn time runs once at the later occurrence.",
         "Receipts are stored locally on the coordinator after a transfer completes or is safely ended. Final-delivery totals exclude relay hops. Expand a receipt for item, recipient, retainer pickup/deposit and movement details. Copy detailed receipt exports its recorded facts, including character identifiers. Earlier runs that have already been replaced cannot be reconstructed.",
@@ -57,6 +61,8 @@ public sealed class MainWindow : Window
     {
         this.plugin = plugin;
         selectedPage = plugin.Config.Ui.Page;
+        preferencesView = plugin.Config.Ui.PreferencesView;
+        manualView = plugin.Config.Ui.ManualView;
         workflowPanel = new WorkflowPanel(plugin);
         itemSearchPanel = new ItemSearchPanel(plugin);
         fuelPanel = new FuelPanel(plugin);
@@ -177,33 +183,63 @@ public sealed class MainWindow : Window
     }
     private void DrawPreferences()
     {
-        TraderStyle.Guide("Appearance", "Neutral surfaces with a single accent. Uses your Dalamud UI scale.");
-        var accent = plugin.Config.Ui.Accent;
-        for(var i=0;i<TraderStyle.AccentNames.Length;i++)
+        if (TraderStyle.Tabs("PreferenceViews", PreferenceViews, ref preferencesView)) { plugin.Config.Ui.PreferencesView = preferencesView; plugin.Save(); }
+        if (preferencesView == 0)
         {
-            if(i>0) ImGui.SameLine();
-            if(TraderStyle.AccentChoice(i,accent==i)) { plugin.Config.Ui.Accent=i; plugin.Save(); }
+            TraderStyle.Section("Accent color", "Applied across every workspace");
+            var accent = plugin.Config.Ui.Accent;
+            for (var i = 0; i < TraderStyle.AccentNames.Length; i++)
+            {
+                if (i > 0) TraderStyle.NextAction(38);
+                if (TraderStyle.AccentChoice(i, accent == i)) { plugin.Config.Ui.Accent = i; plugin.Save(); }
+            }
+            ImGui.Spacing();
+            var contrast = plugin.Config.Ui.HighContrast;
+            if (TraderStyle.Toggle("Higher contrast", ref contrast)) { plugin.Config.Ui.HighContrast = contrast; plugin.Save(); }
+            ImGui.TextWrapped("Strengthens borders and secondary text. Sizes follow your Dalamud UI scale.");
+            ImGui.Spacing();
+            var showArt = plugin.Config.ShowMascotIllustrations;
+            if (TraderStyle.Toggle("Illustrations in help popups", ref showArt)) { plugin.Config.ShowMascotIllustrations = showArt; plugin.Save(); }
+            TraderStyle.Help("HelpPreview", "Contextual help", "The i buttons explain the current task. Illustrations only appear in help, keeping the workspace focused.");
         }
-        var contrast = plugin.Config.Ui.HighContrast;
-        if (TraderStyle.Toggle("Higher contrast borders & secondary text", ref contrast))
-        { plugin.Config.Ui.HighContrast = contrast; plugin.Save(); }
-        ImGui.Spacing(); ImGui.Separator(); ImGui.Spacing();
-        DrawActivity();
+        else if (preferencesView == 1)
+        {
+            TraderStyle.Section("On startup");
+            var open = plugin.Config.OpenOnLoad;
+            if (TraderStyle.Toggle("Open the plugin window", ref open)) { plugin.Config.OpenOnLoad = open; plugin.Save(); }
+            ImGui.Spacing(); ImGui.Separator(); ImGui.Spacing();
+            TraderStyle.Section("Shared configuration", "Reload settings after editing them outside this client.");
+            if (TraderStyle.SecondaryButton("Reload shared settings")) plugin.ReloadSettings();
+            TraderStyle.Help("StopCommand", "Stopping an operation", "Use Stop all or /ashetrader stop to stop operations on this client. Progress remains available in the task's Activity view.");
+        }
+        else
+        {
+            TraderStyle.Section("Recent local messages", "For detailed diagnostics, open the affected task's Activity view.");
+            if (TraderStyle.SecondaryButton("Copy messages")) ImGui.SetClipboardText(string.Join("\n", plugin.Activity));
+            if (plugin.Activity.Count == 0) TraderStyle.EmptyState("No messages yet", "Actions and outcomes on this client appear here.");
+            foreach (var entry in plugin.Activity.Reverse().Take(100)) UiTone.Status(entry);
+        }
     }
 
     private void DrawTradeLists()
     {
-        ImGui.Spacing();
+        if (TraderStyle.Tabs("ManualTradeViews", ManualViews, ref manualView)) { plugin.Config.Ui.ManualView = manualView; plugin.Save(); }
         var target = Plugin.TargetManager.Target as IPlayerCharacter;
         ImGui.TextUnformatted(target == null ? "Target one of your other characters in-game." : $"Selected partner: {target.Name}@{target.HomeWorld.Value.Name}");
-        ImGui.TextWrapped("On the receiving client, target the sender and arm receive mode. On the sending client, choose a list and start. Receive mode accepts incoming items from that partner and offers nothing.");
-        ImGui.BeginDisabled(plugin.Trader.IsRunning || plugin.Fuel.Active || plugin.Listings.Busy || target == null);
-        if (TraderStyle.ActionButton("Arm receive from selected partner") && target != null)
+        TraderStyle.HelpText("Manual trade", "Both characters must target one another. Arm Receive items on the receiving client, then start Send items on the sender. Only your four main inventory bags are used.");
+        if (manualView == 1)
         {
-            var partner = target;
-            plugin.QueueAction(() => { EnsureArIdle(); plugin.Trader.ArmReceiver(partner); });
+            TraderStyle.Section("Receive from your target", "Accepts incoming items from this character and offers nothing.");
+            ImGui.BeginDisabled(plugin.Trader.IsRunning || plugin.Fuel.Active || plugin.Listings.Busy || target == null);
+            if (TraderStyle.ActionButton("Arm receive from selected partner") && target != null)
+            {
+                var partner = target;
+                plugin.QueueAction(() => { EnsureArIdle(); plugin.Trader.ArmReceiver(partner); });
+            }
+            ImGui.EndDisabled();
+            if (target == null) UiTone.Wrapped(TraderStyle.Muted, "Select the sending character in-game to enable receive mode.");
+            return;
         }
-        ImGui.EndDisabled();
         ImGui.Separator();
         if (plugin.Trader.CompletedBatches > 0)
         {
@@ -285,10 +321,10 @@ public sealed class MainWindow : Window
     {
         ImGui.Spacing();
         if (TraderStyle.ActionButton("Import / refresh AutoRetainer roster")) plugin.QueueAction(ImportCharacters);
-        ImGui.SameLine();
+        TraderStyle.NextAction("Add current character");
         if (TraderStyle.ActionButton("Add current character")) plugin.QueueAction(AddCurrentCharacter);
         UiTone.Status(importStatus);
-        ImGui.TextWrapped("Account labels belong to Ashe's Trader. AutoRetainer's service-account number is retained as metadata, and is not treated as a unique login.");
+        TraderStyle.HelpText("Account labels", "Labels belong to Ashe's Trader. AutoRetainer's service-account number is metadata, not a unique login.");
         TraderStyle.SearchField("##CharacterFilter", "Find a character, world or account…", ref characterFilter);
         ImGui.SetNextItemWidth(TraderStyle.Px(200));
         ImGui.Combo("Sort by", ref characterSort, CharacterSorts, CharacterSorts.Length);
@@ -341,20 +377,6 @@ public sealed class MainWindow : Window
         plugin.Workflow.RefreshRosters();
         importStatus = plugin.Workflow.RosterStatus;
         plugin.Record(importStatus);
-    }
-
-    private void DrawActivity()
-    {
-        var showArt = plugin.Config.ShowMascotIllustrations;
-        if (TraderStyle.Toggle("Show illustrations in help popups", ref showArt)) { plugin.Config.ShowMascotIllustrations = showArt; plugin.Save(); }
-        ImGui.TextDisabled("Use the i button beside a page heading to open help.");
-        var open = plugin.Config.OpenOnLoad;
-        if (TraderStyle.Toggle("Open this window when the plugin loads", ref open)) { plugin.Config.OpenOnLoad = open; plugin.Save(); }
-        ImGui.TextWrapped("No run resumes automatically after reload. /ashetrader stop stops the current operation.");
-        if (TraderStyle.ActionButton("Reload shared settings")) plugin.ReloadSettings();
-        ImGui.Separator();
-        if (ImGui.CollapsingHeader("Recent local messages"))
-            foreach (var entry in plugin.Activity.Reverse().Take(100)) UiTone.Status(entry);
     }
 
     private static string ItemName(uint id) => Plugin.DataManager.GetExcelSheet<Item>().TryGetRow(id, out var item) ? item.Name.ToString() : $"Item {id}";

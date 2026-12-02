@@ -6,6 +6,10 @@ public sealed class WorkspacePreferences
     public int Page { get; set; } = 1;
     public int TransferPage { get; set; } = 1;
     public int ConnectionPage { get; set; }
+    public int ConnectionSection { get; set; }
+    public int PreferencesView { get; set; }
+    public int ManualView { get; set; }
+    public int InvoiceView { get; set; }
     public int FuelPage { get; set; }
     public int StorePage { get; set; } = -1;
     public int StorePeopleView { get; set; }
@@ -28,7 +32,11 @@ public sealed class WorkspacePreferences
         if (!WorkspaceNavigation.IsPage(Page)) Page = 1;
         if (!WorkspaceNavigation.IsTransfer(TransferPage)) TransferPage = 1;
         if (ConnectionPage is not (0 or 12)) ConnectionPage = 0;
-        FuelPage = Math.Clamp(FuelPage, 0, 2);
+        ConnectionSection = Math.Clamp(ConnectionSection, 0, 3);
+        PreferencesView = Math.Clamp(PreferencesView, 0, 2);
+        ManualView = Math.Clamp(ManualView, 0, 1);
+        InvoiceView = Math.Clamp(InvoiceView, 0, 2);
+        FuelPage = Math.Clamp(FuelPage, 0, 3);
         StorePage = Math.Clamp(StorePage, -1, 4);
         StorePeopleView = Math.Clamp(StorePeopleView, 0, 3);
         StockView = Math.Clamp(StockView, 0, 2);

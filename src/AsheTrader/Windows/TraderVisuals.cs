@@ -65,6 +65,7 @@ internal static partial class TraderStyle
         if (Starts("Remove") || Starts("Delete") || Starts("Cancel") || Starts("Clear") || Starts("Forget") || Starts("Select None")) return UiIcon.Close;
         if (Starts("Stop") || Starts("End ")) return UiIcon.Stop;
         if (Starts("Pause")) return UiIcon.Pause;
+        if (s.Contains("options", StringComparison.OrdinalIgnoreCase)) return UiIcon.Settings;
         if (Starts("Start") || Starts("Resume") || Starts("Run ") || Starts("Continue") || Starts("Allow")) return UiIcon.Play;
         if (Starts("Refresh") || Starts("Retry") || Starts("Reconcile") || Starts("Import")) return UiIcon.Refresh;
         if (Starts("Save") || Starts("Apply")) return UiIcon.Save;

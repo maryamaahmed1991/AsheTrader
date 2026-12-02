@@ -75,7 +75,7 @@ public sealed partial class WorkflowPanel
         }
         ImGui.SetNextItemWidth(-1);
         ImGui.InputTextWithHint("##recipientSearch", "Search character or world", ref recipientEditorSearch, 100);
-        if (ImGui.BeginChild("RecipientChoices", new Vector2(0, TraderStyle.Px(compact ? 220 : 320))))
+        if (ImGui.BeginChild("RecipientChoices", new Vector2(0, compact ? TraderStyle.Px(220) : TraderStyle.ListHeight(120, 200, 520))))
         {
             foreach (var characterId in candidates)
             {
@@ -118,13 +118,14 @@ public sealed partial class WorkflowPanel
                 ImGui.PushID($"{item.Id}/{recipient.CharacterId}");
                 if (TraderStyle.BeginCard("AssignedItem"))
                 {
-                    UiTone.Wrapped(TraderStyle.Gold, ItemLabel(item));
+                    ItemIcons.Draw(item.ItemId, item.HighQuality);
+                    UiTone.Wrapped(TraderStyle.Text, ItemLabel(item));
                     DrawRecipientAmount(item, recipient, ref changed);
                     var index = item.Recipients.IndexOf(recipient);
                     ImGui.TextDisabled($"Priority {index + 1} of {item.Recipients.Count} for this item");
                     if (ImGui.CollapsingHeader("Quantity rule and priority"))
                         DrawRecipientItemRules(item, recipient, ref changed);
-                    if (TraderStyle.DangerButton("Remove item", new Vector2(-1, 30)))
+                    if (TraderStyle.SmallAction("Remove item"))
                     {
                         changed |= RecipientAssignments.Remove(job, item.Id, recipient.CharacterId);
                         amountInputs.Remove($"{item.Id}/{recipient.CharacterId}");

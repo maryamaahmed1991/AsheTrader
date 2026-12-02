@@ -28,7 +28,7 @@ internal sealed partial class StorePanel
         var service = plugin.Listings;
         ImGui.PushID("PaymentMannequins");
         TraderStyle.Section("Choose who makes your payment listings");
-        if (TraderStyle.SecondaryButton(addingMannequin ? "Hide registration" : "Add mannequin")) addingMannequin = !addingMannequin;
+        if (TraderStyle.PrimaryButton("Register mannequin")) { addingMannequin = true; ImGui.OpenPopup("Register mannequin"); }
         ImGui.SameLine();
         if (TraderStyle.SmallAction("i")) ImGui.OpenPopup("RegistrationHelp");
         if (ImGui.BeginPopup("RegistrationHelp"))
@@ -39,7 +39,18 @@ internal sealed partial class StorePanel
             ImGui.TextUnformatted("The seller, house and PC are saved with the profile. You can choose that profile from either trusted PC. Keep a tradable copy of the payment item in the seller's inventory or Armoury Chest for each listing.");
             ImGui.PopTextWrapPos(); ImGui.EndPopup();
         }
-        if (addingMannequin) DrawMannequinRegistration();
+        TraderStyle.DialogSize(580, 620);
+        if (ImGui.BeginPopupModal("Register mannequin", ImGuiWindowFlags.NoResize))
+        {
+            ImGui.BeginChild("RegistrationFields", new(0, -TraderStyle.Px(54)));
+            ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X);
+            DrawMannequinRegistration();
+            ImGui.PopTextWrapPos(); ImGui.EndChild();
+            if (!addingMannequin) ImGui.CloseCurrentPopup();
+            ImGui.Separator();
+            if (TraderStyle.SecondaryButton("Close")) { addingMannequin = false; ImGui.CloseCurrentPopup(); }
+            ImGui.EndPopup();
+        }
         if (service.Registering)
         {
             TraderStyle.Badge("REGISTERING", TraderStyle.Information);
@@ -122,6 +133,7 @@ internal sealed partial class StorePanel
             var label = mannequinLabel.Trim(); var item = mannequinItem; var hq = mannequinHq; var targetId = target!.GameObjectId;
             var patterns = mannequinAutomatic ? mannequinPatterns.Trim() : null;
             plugin.QueueAction(() => service.Register(label, item, hq, characterId, targetId, patterns));
+            addingMannequin = false;
         }
         ImGui.EndDisabled(); ImGui.EndDisabled();
         if (plugin.Store.Publisher == null) ImGui.TextWrapped("Connect this PC as a store publisher to register a mannequin.");

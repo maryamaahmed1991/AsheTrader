@@ -8,13 +8,17 @@ public sealed class WorkspacePreferencesTests
     [Fact]
     public void ReloadRestoresWorkspaceAndIndependentSubpages()
     {
-        var original = new WorkspacePreferences { Page = 10, TransferPage = 10, ConnectionPage = 12, FuelPage = 2, StorePage = 3, Accent = 2, HighContrast = true };
+        var original = new WorkspacePreferences { Page = 10, TransferPage = 10, ConnectionPage = 12, FuelPage = 3, ConnectionSection = 2, PreferencesView = 1, ManualView = 1, InvoiceView = 2, StorePage = 3, Accent = 2, HighContrast = true };
         var restored = JsonSerializer.Deserialize<WorkspacePreferences>(JsonSerializer.Serialize(original))!;
         restored.Normalize();
         Assert.Equal(10, restored.Page);
         Assert.Equal(10, restored.TransferPage);
         Assert.Equal(12, restored.ConnectionPage);
-        Assert.Equal(2, restored.FuelPage);
+        Assert.Equal(3, restored.FuelPage);
+        Assert.Equal(2, restored.ConnectionSection);
+        Assert.Equal(1, restored.PreferencesView);
+        Assert.Equal(1, restored.ManualView);
+        Assert.Equal(2, restored.InvoiceView);
         Assert.Equal(3, restored.StorePage);
         Assert.Equal(2, restored.Accent);
         Assert.True(restored.HighContrast);
@@ -33,12 +37,16 @@ public sealed class WorkspacePreferencesTests
     [Fact]
     public void UnknownPagesAndThemeValuesCannotBreakRendering()
     {
-        var preferences = new WorkspacePreferences { Page = 500, TransferPage = 7, ConnectionPage = 4, FuelPage = -30, StorePage = 30, Accent = 999 };
+        var preferences = new WorkspacePreferences { Page = 500, TransferPage = 7, ConnectionPage = 4, FuelPage = -30, ConnectionSection = 90, PreferencesView = -2, ManualView = 90, InvoiceView = -4, StorePage = 30, Accent = 999 };
         preferences.Normalize();
         Assert.Equal(1, preferences.Page);
         Assert.Equal(1, preferences.TransferPage);
         Assert.Equal(0, preferences.ConnectionPage);
         Assert.Equal(0, preferences.FuelPage);
+        Assert.Equal(3, preferences.ConnectionSection);
+        Assert.Equal(0, preferences.PreferencesView);
+        Assert.Equal(1, preferences.ManualView);
+        Assert.Equal(0, preferences.InvoiceView);
         Assert.Equal(4, preferences.StorePage); // Invoices is the fifth store page.
         Assert.Equal(4, preferences.Accent);
     }

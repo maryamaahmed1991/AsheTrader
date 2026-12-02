@@ -74,7 +74,7 @@ internal sealed partial class StorePanel
         }
         TraderStyle.Pagination("OwedPages", invoices.Length, 12, ref owedPage);
         var wide = ImGui.GetContentRegionAvail().X >= TraderStyle.Px(620);
-        if (ImGui.BeginTable("OwedList", wide ? 4 : 2, TraderStyle.DataTable | ImGuiTableFlags.ScrollY, new(0, TraderStyle.Px(215))))
+        if (ImGui.BeginTable("OwedList", wide ? 4 : 2, TraderStyle.DataTable | ImGuiTableFlags.ScrollY, new(0, TraderStyle.ListHeight(selectedOwedInvoice == Guid.Empty ? 48 : 240, 140, 360))))
         {
             ImGui.TableSetupScrollFreeze(0, 1);
             ImGui.TableSetupColumn("Invoice", ImGuiTableColumnFlags.WidthStretch, 1.2f);
@@ -99,6 +99,7 @@ internal sealed partial class StorePanel
         var chosen = invoices.FirstOrDefault(i => i.Id == selectedOwedInvoice);
         if (chosen == null) { ImGui.TextDisabled("Select an invoice for its items and payment destination."); return; }
         ImGui.Spacing(); ImGui.Separator(); ImGui.Spacing();
+        if (TraderStyle.SmallAction("Close invoice details")) selectedOwedInvoice = Guid.Empty;
         TraderStyle.Section($"Invoice {chosen.Id.ToString()[..8]}", $"{snapshot.StoreName} · {chosen.RequestIds.Length} completed deliveries · {chosen.CreatedAt.ToLocalTime():g}");
         DrawInvoiceLines(chosen.Lines, "OwedLines");
         ImGui.TextColored(TraderStyle.Accent, $"Total: {chosen.Total:N0} gil");
