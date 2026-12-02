@@ -22,12 +22,11 @@ internal sealed partial class StorePanel
     private void DrawRequestItems()
     {
         var service = plugin.Friends;
-        if (service.SelectedAccess?.Url != shopAccess?.Url) return;
+        if (service.SelectedAccess != shopAccess) return;
         if (service.Offers.Length == 0)
         {
-            TraderStyle.Section("No delivery stock available");
-            ImGui.TextWrapped("The owner needs to publish items for delivery and allow your invitation to request from a supplying PC.");
-            if (TraderStyle.SecondaryButton("Browse the catalogue instead")) shopCatalogue = true;
+            TraderStyle.EmptyState(service.OffersUpdatedAt == null ? "Stock has not loaded yet" : "No shared stock yet",
+                shopAccess?.Role == "reader" ? "The owner needs to publish My stock and choose which items your invitation may see." : "Publish providers and items in My stock to see them here.");
             return;
         }
         if (service.Offers.Length == 1 && string.IsNullOrEmpty(friendSource)) friendSource = service.Offers[0].SourceId;
@@ -35,7 +34,7 @@ internal sealed partial class StorePanel
         if (service.Offers.Length > 1 || !service.Offers.Any(o => o.SourceId == friendSource))
         {
             ImGui.SetNextItemWidth(-1);
-            if (ImGui.BeginCombo("##RequestSupplier", service.Offers.FirstOrDefault(o => o.SourceId == friendSource)?.Label ?? "Choose a supplying PC"))
+            if (ImGui.BeginCombo("##RequestSupplier", service.Offers.FirstOrDefault(o => o.SourceId == friendSource)?.Label ?? "Choose a supplying client"))
             {
                 foreach (var offer in service.Offers) if (ImGui.Selectable(offer.Label + "##" + offer.SourceId, offer.SourceId == friendSource))
                 { friendSource = offer.SourceId; friendCart.Clear(); confirmFriendRequest = false; }
@@ -43,12 +42,20 @@ internal sealed partial class StorePanel
             }
         }
         var selected = service.Offers.FirstOrDefault(o => o.SourceId == friendSource);
-        if (selected == null) { ImGui.TextDisabled("Choose which PC will supply this delivery."); ImGui.EndDisabled(); return; }
+        if (selected == null) { ImGui.TextDisabled("Choose a supplying client to see its shared stock."); ImGui.EndDisabled(); return; }
+        var canRequest = shopAccess?.Role == "reader" && selected.CanRequest;
+        if (!canRequest) { confirmFriendRequest = false; friendCart.Clear(); }
         TraderStyle.Section(selected.Label);
-        DrawSupplierReadiness(selected);
+        if (canRequest) DrawSupplierReadiness(selected);
+        else
+        {
+            TraderStyle.Badge(shopAccess?.Role == "reader" ? "View only" : "Store preview", TraderStyle.Muted);
+            TraderStyle.Tooltip(shopAccess?.Role == "reader" ? "You can see these items. Ask the owner for request access." : "This is your published stock. Friends see only the items allowed by their invitations.");
+        }
+        ImGui.TextDisabled($"Stock published {selected.UpdatedAt.ToLocalTime():g}");
         if (DateTimeOffset.UtcNow - selected.UpdatedAt > TimeSpan.FromHours(24))
             UiTone.Wrapped(UiTone.Warning, "Stock was published over a day ago. Delivered quantities may be lower.");
-        TraderStyle.Journey("Checkout", ["Choose items", "Review delivery", "Track order"], confirmFriendRequest ? 1 : 0);
+        if (canRequest) TraderStyle.Journey("Checkout", ["Choose items", "Review delivery", "Track order"], confirmFriendRequest ? 1 : 0);
         if (!confirmFriendRequest)
         {
             TraderStyle.SearchField("##RequestFilter", "Find items · comma-separated names accepted", ref requestFilter);
@@ -63,13 +70,13 @@ internal sealed partial class StorePanel
             TraderStyle.Pagination("RequestPages", requestRows.Length, 50, ref requestPage);
             if (requestRows.Length == 0) TraderStyle.EmptyState("No matching items", "Try a different search or refresh available stock.");
             var wide = ImGui.GetContentRegionAvail().X >= TraderStyle.Px(680);
-            if (ImGui.BeginTable("RequestStock", wide ? 4 : 3, TraderStyle.DataTable | ImGuiTableFlags.ScrollY, new(0, TraderStyle.Px(270))))
+            if (ImGui.BeginTable("RequestStock", (wide ? 3 : 2) + (canRequest ? 1 : 0), TraderStyle.DataTable | ImGuiTableFlags.ScrollY, new(0, TraderStyle.Px(270))))
             {
                 ImGui.TableSetupScrollFreeze(0, 1);
                 ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch, 2);
                 ImGui.TableSetupColumn("Available", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(100));
                 if (wide) ImGui.TableSetupColumn("Gil / unit", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(100));
-                ImGui.TableSetupColumn("Your quantity", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(125)); ImGui.TableHeadersRow();
+                if (canRequest) ImGui.TableSetupColumn("Your quantity", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(125)); ImGui.TableHeadersRow();
                 foreach (var item in requestRows.Skip(requestPage * 50).Take(50))
                 {
                     var key = (item.ItemId, item.HighQuality); var amount = friendCart.GetValueOrDefault(key);
@@ -78,6 +85,7 @@ internal sealed partial class StorePanel
                     if (!wide) ImGui.TextDisabled(price == null ? "Price not set" : $"{price.UnitPrice:N0} gil / unit");
                     ImGui.TableNextColumn(); DrawStockCount(selected, item);
                     if (wide) { ImGui.TableNextColumn(); ImGui.TextUnformatted(price == null ? "Not set" : $"{price.UnitPrice:N0}"); }
+                    if (!canRequest) continue;
                     ImGui.TableNextColumn(); ImGui.SetNextItemWidth(-1); ImGui.BeginDisabled(item.Quantity == 0 && amount == 0);
                     if (ImGui.InputInt($"##request{item.ItemId}{item.HighQuality}", ref amount)) friendCart[key] = Math.Clamp(amount, 0, (int)Math.Min(item.Quantity, 1_000_000_000));
                     ImGui.EndDisabled();
@@ -85,6 +93,7 @@ internal sealed partial class StorePanel
                 ImGui.EndTable();
             }
         }
+        if (!canRequest) { ImGui.EndDisabled(); return; }
         var lines = selected.Items.Where(i => friendCart.GetValueOrDefault((i.ItemId, i.HighQuality)) > 0)
             .Select(i => i with { Quantity = (ulong)friendCart[(i.ItemId, i.HighQuality)] }).ToArray();
         var stockChanged = friendCart.Any(c => c.Value > 0 && !selected.Items.Any(i => i.ItemId == c.Key.Item1 && i.HighQuality == c.Key.Item2 && (ulong)c.Value <= i.Quantity));

@@ -13,17 +13,22 @@ export async function orders(request,env,path,credential,h) {
  const view=row=>({id:row.id,sourceId:row.source_id,readerId:row.reader_id,hostPeer:row.host_peer,guestPeer:row.guest_peer,recipient:JSON.parse(row.recipient),items:JSON.parse(row.items),state:row.state,createdAt:row.created_at,receipt:row.receipt,guestSeen:row.guest_seen,prices:JSON.parse(row.prices||'[]')});
  if(path==='/v1/transfers/grants') {
   owner();
-  if(request.method==='GET')return reply((await db.prepare('SELECT g.reader_id AS readerId,g.source_id AS sourceId,i.items FROM transfer_grants g LEFT JOIN grant_items i ON i.reader_id=g.reader_id AND i.source_id=g.source_id').all()).results.map(r=>({...r,items:r.items==null?null:JSON.parse(r.items)})));
+  if(request.method==='GET')return reply((await db.prepare('SELECT g.reader_id AS readerId,g.source_id AS sourceId,i.items,COALESCE(m.can_request,1) AS canRequest FROM transfer_grants g LEFT JOIN grant_items i ON i.reader_id=g.reader_id AND i.source_id=g.source_id LEFT JOIN grant_modes m ON m.reader_id=g.reader_id AND m.source_id=g.source_id').all()).results.map(r=>({...r,canRequest:!!r.canRequest,items:r.items==null?null:JSON.parse(r.items)})));
   if(request.method==='PUT'||request.method==='DELETE') {
    const x=await body(request),reader=uuid(x.readerId),source=uuid(x.sourceId);
    if(request.method==='DELETE') {
     await db.batch([
      db.prepare("INSERT OR REPLACE INTO reader_visibility SELECT ?,1 WHERE EXISTS(SELECT 1 FROM credentials WHERE id=?)").bind(reader,reader),
      db.prepare('DELETE FROM grant_items WHERE reader_id=? AND source_id=?').bind(reader,source),
+     db.prepare('DELETE FROM grant_modes WHERE reader_id=? AND source_id=?').bind(reader,source),
      db.prepare('DELETE FROM transfer_grants WHERE reader_id=? AND source_id=?').bind(reader,source),
      db.prepare("UPDATE transfer_orders SET state='cancelled',ended_at=? WHERE reader_id=? AND source_id=? AND state='queued'").bind(now,reader,source)]);
    } else {
     if(await db.prepare("SELECT 1 FROM transfer_orders WHERE reader_id=? AND source_id=? AND state='active'").bind(reader,source).first())fail(409,'Let this friend\'s active delivery finish before changing its item access.');
+    if(x.canRequest!==undefined&&typeof x.canRequest!=='boolean')fail(400,'Invalid request permission.');
+    // Older clients must not silently upgrade view-only grants when editing items.
+    const previousMode=await db.prepare('SELECT can_request FROM grant_modes WHERE reader_id=? AND source_id=?').bind(reader,source).first();
+    const canRequest=x.canRequest??(previousMode?.can_request!==0);
     let selected=null;
     if(x.items!=null) {
      if(!Array.isArray(x.items)||x.items.length>50)fail(400,'Choose at most 50 items.');
@@ -39,6 +44,8 @@ export async function orders(request,env,path,credential,h) {
      db.prepare('INSERT OR IGNORE INTO transfer_grants VALUES(?,?)').bind(reader,source)];
     changes.push(selected==null?db.prepare('DELETE FROM grant_items WHERE reader_id=? AND source_id=?').bind(reader,source)
      :db.prepare('INSERT INTO grant_items VALUES(?,?,?) ON CONFLICT(reader_id,source_id) DO UPDATE SET items=excluded.items').bind(reader,source,JSON.stringify(selected)));
+    changes.push(db.prepare('INSERT INTO grant_modes VALUES(?,?,?) ON CONFLICT(reader_id,source_id) DO UPDATE SET can_request=excluded.can_request').bind(reader,source,canRequest?1:0));
+    if(!canRequest)changes.push(db.prepare("UPDATE transfer_orders SET state='cancelled',ended_at=? WHERE reader_id=? AND source_id=? AND state='queued'").bind(now,reader,source));
     // Releasing incompatible queued reservations allows the friend to review a new request.
     if(selected!=null)changes.push(db.prepare(`UPDATE transfer_orders SET state='cancelled',ended_at=? WHERE reader_id=? AND source_id=? AND state='queued'
      AND EXISTS(SELECT 1 FROM json_each(transfer_orders.items) wanted WHERE NOT EXISTS(SELECT 1 FROM json_each(?) allowed WHERE json_extract(allowed.value,'$.itemId')=json_extract(wanted.value,'$.itemId') AND json_extract(allowed.value,'$.highQuality')=json_extract(wanted.value,'$.highQuality')))`)
@@ -86,9 +93,12 @@ export async function orders(request,env,path,credential,h) {
    .bind(credential.source_id,x.state,now).run();
   return reply({ok:true});
  }
- if(path==='/v1/transfers/offers'&&request.method==='GET') {
+ if((path==='/v1/transfers/offers'||path==='/v1/transfers/shop')&&request.method==='GET') {
+  const shop=path==='/v1/transfers/shop';
   const prices=await priceBook(db);
-  const rows=await db.prepare(`SELECT o.*,i.items AS allowed_items FROM transfer_offers o JOIN transfer_grants g ON g.source_id=o.source_id AND g.reader_id=? LEFT JOIN grant_items i ON i.reader_id=g.reader_id AND i.source_id=g.source_id WHERE o.enabled=1`).bind(credential.id).all();
+  const rows=shop&&credential.role!=='reader'
+   ? await db.prepare("SELECT o.*,NULL AS allowed_items,0 AS can_request FROM transfer_offers o WHERE o.enabled=1 AND (?='owner' OR o.source_id=?)").bind(credential.role,credential.source_id).all()
+   : await db.prepare('SELECT o.*,i.items AS allowed_items,COALESCE(m.can_request,1) AS can_request FROM transfer_offers o JOIN transfer_grants g ON g.source_id=o.source_id AND g.reader_id=? LEFT JOIN grant_items i ON i.reader_id=g.reader_id AND i.source_id=g.source_id LEFT JOIN grant_modes m ON m.reader_id=g.reader_id AND m.source_id=g.source_id WHERE o.enabled=1 AND (?=1 OR COALESCE(m.can_request,1)=1)').bind(credential.id,shop?1:0).all();
   const result=[];
   for(const o of rows.results) {
    if(o.allowed_items!=null) {const allowed=JSON.parse(o.allowed_items);o.items=JSON.stringify(JSON.parse(o.items).filter(i=>allowed.some(a=>a.itemId===i.itemId&&a.highQuality===i.highQuality)));}
@@ -96,7 +106,7 @@ export async function orders(request,env,path,credential,h) {
    const status=await db.prepare('SELECT state,seen_at FROM supplier_status WHERE source_id=?').bind(o.source_id).first();
    const delivery={state:!status?'unknown':Date.parse(now)-Date.parse(status.seen_at)>150000?'unreachable':status.state,seenAt:status?.seen_at??null};
    const stock=JSON.parse(o.items).map(i=>({itemId:i.itemId,highQuality:i.highQuality,published:i.quantity,reserved:reservations.filter(r=>r.itemId===i.itemId&&r.highQuality===i.highQuality).reduce((a,r)=>a+r.quantity,0)}));
-   result.push({sourceId:o.source_id,label:o.label,revision:o.revision,priceRevision:prices.revision,prices:prices.items.filter(p=>JSON.parse(o.items).some(i=>i.itemId===p.itemId&&i.highQuality===p.highQuality)),updatedAt:o.updated_at,delivery,stock,items:JSON.parse(o.items).map(i=>({...i,quantity:Math.max(0,i.quantity-stock.find(s=>s.itemId===i.itemId&&s.highQuality===i.highQuality).reserved)}))});
+   result.push({canRequest:!!o.can_request,sourceId:o.source_id,label:o.label,revision:o.revision,priceRevision:prices.revision,prices:prices.items.filter(p=>JSON.parse(o.items).some(i=>i.itemId===p.itemId&&i.highQuality===p.highQuality)),updatedAt:o.updated_at,delivery,stock,items:JSON.parse(o.items).map(i=>({...i,quantity:Math.max(0,i.quantity-stock.find(s=>s.itemId===i.itemId&&s.highQuality===i.highQuality).reserved)}))});
   }
   return reply(result);
  }
@@ -119,7 +129,7 @@ export async function orders(request,env,path,credential,h) {
    const result=await db.prepare(`INSERT INTO transfer_orders(id,source_id,reader_id,host_peer,guest_peer,recipient,items,state,created_at,guest_seen,prices)
     SELECT ?,o.source_id,?,o.peer_id,?,?,?,'queued',?,?,? FROM transfer_offers o WHERE o.source_id=? AND o.enabled=1 AND o.peer_id!=?
     AND (SELECT revision FROM price_book WHERE id=1)=?
-    AND EXISTS(SELECT 1 FROM transfer_grants WHERE reader_id=? AND source_id=o.source_id)
+    AND EXISTS(SELECT 1 FROM transfer_grants g LEFT JOIN grant_modes m ON m.reader_id=g.reader_id AND m.source_id=g.source_id WHERE g.reader_id=? AND g.source_id=o.source_id AND COALESCE(m.can_request,1)=1)
     AND NOT EXISTS(SELECT 1 FROM grant_items gi,json_each(?) wanted WHERE gi.reader_id=? AND gi.source_id=o.source_id
       AND NOT EXISTS(SELECT 1 FROM json_each(gi.items) allowed WHERE json_extract(allowed.value,'$.itemId')=json_extract(wanted.value,'$.itemId') AND json_extract(allowed.value,'$.highQuality')=json_extract(wanted.value,'$.highQuality')))
     AND (SELECT count(*) FROM transfer_orders WHERE state IN ('queued','active'))<?
@@ -141,7 +151,7 @@ export async function orders(request,env,path,credential,h) {
   const row=await db.prepare('SELECT * FROM transfer_orders WHERE id=?').bind(match[1]).first();if(!row)fail(404,'Request not found.');
   const host=credential.role==='publisher'&&row.source_id===credential.source_id,guest=credential.role==='reader'&&row.reader_id===credential.id;
   if(!host&&!guest)fail(403,'Request access denied.');
-  const granted=await db.prepare('SELECT 1 FROM transfer_grants WHERE reader_id=? AND source_id=?').bind(row.reader_id,row.source_id).first();
+  const granted=await db.prepare('SELECT 1 FROM transfer_grants g LEFT JOIN grant_modes m ON m.reader_id=g.reader_id AND m.source_id=g.source_id WHERE g.reader_id=? AND g.source_id=? AND COALESCE(m.can_request,1)=1').bind(row.reader_id,row.source_id).first();
   const action=match[2];
   if(!action&&request.method==='GET')return reply(view(row));
   if(request.method!=='POST')fail(405,'Method not allowed.');

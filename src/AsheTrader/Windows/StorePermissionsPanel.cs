@@ -11,6 +11,7 @@ internal sealed partial class StorePanel
     private int friendItemMode=1; // None / selected / all (including future items).
     private string friendItemFilter="";
     private bool confirmItemAccess;
+    private bool friendCanRequest;
     private FriendGrant[]? summaryGrants;
     private StoreManagement? summaryManagement;
     private readonly Dictionary<string,string> permissionSummaries=[];
@@ -25,7 +26,8 @@ internal sealed partial class StorePanel
                 var all=grants.Any(g=>g.Items==null);
                 var items=grants.SelectMany(g=>g.Items??[]).Distinct().ToArray();
                 var names=items.Take(3).Select(i=>(management.Offers??[]).SelectMany(o=>o.Items).FirstOrDefault(s=>s.ItemId==i.ItemId&&s.HighQuality==i.HighQuality)?.Name??$"Item {i.ItemId}");
-                permissionSummaries[reader.Id]=grants.Length==0?"No delivery access":all?$"All items from {grants.Count(g=>g.Items==null)} PC(s)":items.Length==0?"No items selected":string.Join(", ",names)+(items.Length>3?$" +{items.Length-3}":"");
+                permissionSummaries[reader.Id]=grants.Length==0?"No shop access":all?$"All items from {grants.Count(g=>g.Items==null)} PC(s)":items.Length==0?"No items selected":string.Join(", ",names)+(items.Length>3?$" +{items.Length-3}":"");
+                if(grants.Length>0) permissionSummaries[reader.Id]+=" · "+(grants.All(g=>g.CanRequest)?"Can request":grants.All(g=>!g.CanRequest)?"View only":"Mixed access");
             }
         }
         return permissionSummaries.GetValueOrDefault(friend.Id,"No delivery access");
@@ -38,23 +40,32 @@ internal sealed partial class StorePanel
         string ItemName(FriendAllowedItem i)=> (stock.FirstOrDefault(s=>s.ItemId==i.ItemId&&s.HighQuality==i.HighQuality)?.Name??$"Item {i.ItemId}")+(i.HighQuality?" HQ":"");
         var summary=grant==null?"No access":grant.Items==null?"All items, including future additions":grant.Items.Length==0?"No items selected":string.Join(", ",grant.Items.Take(4).Select(ItemName))+(grant.Items.Length>4?$" +{grant.Items.Length-4} more":"");
         ImGui.TextWrapped($"{source.Label} · {summary}");
+        if(grant!=null)TraderStyle.Badge(grant.CanRequest?"Can request":"View only",grant.CanRequest?TraderStyle.Accent:TraderStyle.Muted);
         if(editingItemAccess!=(friend.Id,source.Id))
         {
             if(TraderStyle.SecondaryButton(grant==null?"Choose items…":"Edit item access…"))
             {
                 editingItemAccess=(friend.Id,source.Id);allowedItems.Clear();friendItemFilter="";confirmItemAccess=false;
                 friendItemMode=grant?.Items==null&&grant!=null?2:1;
+                friendCanRequest=grant?.CanRequest??false;
                 if(grant?.Items is {} saved)foreach(var item in saved)allowedItems.Add(item);
             }
             ImGui.PopID();return;
         }
-        UiTone.Wrapped(TraderStyle.Muted,$"What may {friend.Label} see and request from {source.Label}?");
+        UiTone.Wrapped(TraderStyle.Muted,$"What may {friend.Label} see from {source.Label}?");
         var inlineModes=ImGui.GetContentRegionAvail().X>=TraderStyle.Px(660);
         if(TraderStyle.Choice("SpecificStock","Selected items",UiIcon.Items,friendItemMode==1)){friendItemMode=1;confirmItemAccess=false;}
         if(inlineModes)ImGui.SameLine();
         if(TraderStyle.Choice("AllStock","All current and future items",UiIcon.Store,friendItemMode==2)){friendItemMode=2;confirmItemAccess=false;}
         if(inlineModes)ImGui.SameLine();
         if(TraderStyle.Choice("NoStock","No access",UiIcon.Close,friendItemMode==0)){friendItemMode=0;confirmItemAccess=false;}
+        if(friendItemMode!=0)
+        {
+            if(TraderStyle.Choice("ViewOnlyAccess","View only",UiIcon.Search,!friendCanRequest)){friendCanRequest=false;confirmItemAccess=false;}
+            ImGui.SameLine();
+            if(TraderStyle.Choice("RequestAccess","Can request",UiIcon.Send,friendCanRequest)){friendCanRequest=true;confirmItemAccess=false;}
+            TraderStyle.Tooltip("Can request lets this friend reserve the selected stock and start automatic delivery. View only never starts a transfer.");
+        }
         if(friendItemMode==1)
         {
             ImGui.SetNextItemWidth(-1);ImGui.InputTextWithHint("##permissionSearch","Find an item…",ref friendItemFilter,100);
@@ -83,10 +94,11 @@ internal sealed partial class StorePanel
         {
             if(friendItemMode==0)UiTone.Wrapped(UiTone.Warning,"Removing access stops active delivery communication immediately. End and reconcile any active delivery first.");
             UiTone.Wrapped(UiTone.Info,$"{friend.Label} will have {(friendItemMode==0?"no access":friendItemMode==2?"access to all current and future items":$"access to {allowedItems.Count} selected item(s)")} from {source.Label}. Incompatible queued requests will be cancelled; active deliveries must finish first.");
+            if(friendItemMode!=0)ImGui.TextWrapped(friendCanRequest?"Can request: this friend can reserve these items and start automatic delivery.":"View only: this friend can see these items but cannot request them. Queued requests from this supplier will be cancelled.");
             if(TraderStyle.PrimaryButton("Save access"))
             {
-                var items=friendItemMode==2?null:allowedItems.ToArray();var enabled=friendItemMode!=0;
-                plugin.QueueAction(()=>plugin.Friends.SetGrant(friend.Id,source.Id,enabled,items));editingItemAccess=null;confirmItemAccess=false;
+                var items=friendItemMode==2?null:allowedItems.ToArray();var enabled=friendItemMode!=0;var canRequest=friendCanRequest;
+                plugin.QueueAction(()=>plugin.Friends.SetGrant(friend.Id,source.Id,enabled,items,canRequest));editingItemAccess=null;confirmItemAccess=false;
             }
         }
         ImGui.SameLine();if(TraderStyle.SecondaryButton("Cancel")){editingItemAccess=null;confirmItemAccess=false;}

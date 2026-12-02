@@ -1,4 +1,4 @@
-// Store schema 8. Tested against store migrations; hosting tables stay global.
+// Store schema 9. Tested against store migrations; hosting tables stay global.
 export const storeSchema = `CREATE TABLE store (id INTEGER PRIMARY KEY CHECK(id=1), name TEXT NOT NULL, salt TEXT NOT NULL);
 CREATE TABLE sources (
  id TEXT PRIMARY KEY, label TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0,
@@ -96,5 +96,13 @@ CREATE TABLE IF NOT EXISTS supplier_status (
  source_id TEXT PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE,
  state TEXT NOT NULL CHECK(state IN ('ready','busy','disabled')),
  seen_at TEXT NOT NULL
+);
+
+-- Missing rows preserve existing request grants. Viewing never grants delivery control.
+CREATE TABLE IF NOT EXISTS grant_modes (
+ reader_id TEXT NOT NULL, source_id TEXT NOT NULL,
+ can_request INTEGER NOT NULL CHECK(can_request IN (0,1)),
+ PRIMARY KEY(reader_id,source_id),
+ FOREIGN KEY(reader_id,source_id) REFERENCES transfer_grants(reader_id,source_id) ON DELETE CASCADE
 );
 `;

@@ -37,7 +37,7 @@ internal sealed partial class StorePanel
                 ImGui.Separator();
             }
             else ImGui.TextWrapped("This service does not provide a reservation breakdown yet.");
-            ImGui.TextColored(TraderStyle.Accent, $"Available to request     {item.Quantity:N0}");
+            ImGui.TextColored(TraderStyle.Accent, $"Unreserved stock     {item.Quantity:N0}");
             ImGui.TextWrapped($"Published {offer.UpdatedAt.ToLocalTime():g}");
             ImGui.Spacing();
             ImGui.TextWrapped("Only this supplier's shared items are counted. Inventory search may include other characters, items or storage. Published counts come from cached inventory; they are not a live stock check.");
@@ -48,9 +48,8 @@ internal sealed partial class StorePanel
 
     private void DrawShopRefreshState()
     {
-        var failed = shopCatalogue ? plugin.Store.BrowseError : plugin.Friends.OffersError;
-        var at = shopCatalogue ? plugin.Store.SelectedAccess?.Url == shopAccess?.Url ? plugin.Store.Catalogue?.RetrievedAt : null
-            : plugin.Friends.SelectedAccess?.Url == shopAccess?.Url ? plugin.Friends.OffersUpdatedAt : null;
+        var failed = plugin.Friends.SelectedAccess == shopAccess ? plugin.Friends.OffersError : "";
+        var at = plugin.Friends.SelectedAccess == shopAccess ? plugin.Friends.OffersUpdatedAt : null;
         if (plugin.Store.Busy || plugin.Friends.Busy) TraderStyle.Loading("Refreshing stock…");
         else if (failed.Length > 0) TraderStyle.Badge("Refresh failed · cached results", TraderStyle.Gold);
         else if (at == null) TraderStyle.Badge("Waiting for stock", TraderStyle.Muted);

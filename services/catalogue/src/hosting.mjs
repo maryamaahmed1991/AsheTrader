@@ -102,7 +102,13 @@ export async function routeStore(request,env,h) {
    env.DB.prepare('UPDATE hosted_stores SET schema_version=8 WHERE id=? AND schema_version=7').bind(row.id)]);
   row.schema_version=8;
  }
- if(row.schema_version!==8)fail(503,'This store needs a service update. Contact the host.');
+ if(row.schema_version===8) {
+  await env.DB.batch([
+   env.DB.prepare(scopedSql('CREATE TABLE IF NOT EXISTS grant_modes (reader_id TEXT NOT NULL,source_id TEXT NOT NULL,can_request INTEGER NOT NULL CHECK(can_request IN (0,1)),PRIMARY KEY(reader_id,source_id),FOREIGN KEY(reader_id,source_id) REFERENCES transfer_grants(reader_id,source_id) ON DELETE CASCADE)',row.id)),
+   env.DB.prepare('UPDATE hosted_stores SET schema_version=9 WHERE id=? AND schema_version=8').bind(row.id)]);
+  row.schema_version=9;
+ }
+ if(row.schema_version!==9)fail(503,'This store needs a service update. Contact the host.');
  if(match[2].startsWith('/v1/hosting'))fail(403,'Hosting administrator access required.');
  const metrics={read:0,written:0};
  return {env:{...env,DB:scopedDatabase(env.DB,row.id,metrics),HOSTED_STORE:row},path:match[2],metrics};

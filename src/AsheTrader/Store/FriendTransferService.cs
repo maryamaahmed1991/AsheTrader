@@ -145,7 +145,7 @@ internal sealed class FriendTransferService : IDisposable
             var offers=selected==null?Array.Empty<FriendOffer>():await api.Offers(selected,lifetime.Token);
             var orders=selected!=null?await api.Orders(selected,lifetime.Token):plugin.Store.Publisher is {} p?await api.Orders(p,lifetime.Token):[];
             var grants=plugin.Store.Owner is {} owner?await api.Grants(owner,lifetime.Token):[];
-            return ()=>{Offers=offers;OffersUpdatedAt=DateTimeOffset.UtcNow;OffersError="";if(selected!=null){RequestedOrders=orders;RequestedOrdersUrl=selected.Url;}else IncomingOrders=orders;Grants=grants;Status="Requestable stock refreshed. Quantities exclude existing reservations.";};
+            return ()=>{Offers=offers;OffersUpdatedAt=DateTimeOffset.UtcNow;OffersError="";if(selected?.Role=="reader"){RequestedOrders=orders;RequestedOrdersUrl=selected.Url;}else if(selected==null||selected.Role=="publisher") IncomingOrders=orders;Grants=grants;Status="Shop refreshed. Quantities exclude existing reservations.";};
             } catch { return ()=> OffersError="Could not refresh this store. Showing the last loaded stock; retry before placing a request."; }
         });
     }
@@ -159,8 +159,8 @@ internal sealed class FriendTransferService : IDisposable
         if(Busy||plugin.Store.Owner is not {} owner)return;
         Start(async()=>{var grants=await api.Grants(owner,lifetime.Token);return ()=>Grants=grants;});
     }
-    public void SetGrant(string reader,string source,bool enabled,FriendAllowedItem[]? items=null)
-    {var owner=plugin.Store.Owner??throw new InvalidOperationException("Owner access is required.");Start(async()=>{await api.Grant(owner,reader,source,enabled,lifetime.Token,items);return ()=>{Status="Friend item access saved.";RefreshGrants();};});}
+    public void SetGrant(string reader,string source,bool enabled,FriendAllowedItem[]? items=null,bool canRequest=true)
+    {var owner=plugin.Store.Owner??throw new InvalidOperationException("Owner access is required.");Start(async()=>{await api.Grant(owner,reader,source,enabled,lifetime.Token,items,canRequest);return ()=>{Status="Friend item access saved.";RefreshGrants();};});}
     public void SetEnabled(bool enabled)
     {
         if(!enabled&&settings.Active!=null) { plugin.Workflow.Pause("Paused by user."); Pause(); return; }
@@ -256,6 +256,7 @@ internal sealed class FriendTransferService : IDisposable
         if(settings.Active!=null||settings.Draft!=null)throw new InvalidOperationException("Finish or cancel your existing request first.");
         if(!plugin.Workflow.CanStartFriendDelivery)throw new InvalidOperationException("Finish the current job on this PC before requesting delivery.");
         var access=browsing??throw new InvalidOperationException("Select a friend's store first.");
+        if(access.Role!="reader"||!offer.CanRequest)throw new InvalidOperationException("This stock is view only. Ask the store owner for request access.");
         var recipient=plugin.Config.Characters.Single(c=>c.ContentId==recipientId);
         if(items.Length==0||items.Any(i=>i.Quantity==0||i.Quantity>(offer.Items.SingleOrDefault(s=>s.ItemId==i.ItemId&&s.HighQuality==i.HighQuality)?.Quantity??0)))throw new InvalidOperationException("Choose quantities within available stock.");
         settings.AccessUrl=access.Url;settings.Supplying=false;

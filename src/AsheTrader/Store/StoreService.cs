@@ -41,7 +41,9 @@ internal sealed partial class StoreService : IDisposable
         secrets=new(Path.Combine(Plugin.PluginInterface.ConfigDirectory.FullName,"store-credentials.json"));
         try { credentials=secrets.Load(); }
         catch { credentialsHealthy=false;Error="Stored store credentials could not be unlocked. They were not overwritten."; }
-        // Explicit enablement is saved; wait before reading or sending after a reload.
+        // The separate catalogue is retired. Preserve its selection and snapshot without publishing it.
+        if(plugin.Config.Store.AutoPublish){plugin.Config.Store.AutoPublish=false;plugin.Save();}
+        // My Stock automatic publishing is managed by FriendTransferService.
         nextAuto=Environment.TickCount64+300_000;
     }
     public void Import(string code)

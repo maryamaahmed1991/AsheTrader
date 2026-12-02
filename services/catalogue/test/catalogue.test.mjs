@@ -18,6 +18,7 @@ async function fixture(){
   db.exec(readFileSync(new URL('../migrations/0006_hosting.sql',import.meta.url),'utf8'));
   db.exec(readFileSync(new URL('../migrations/0007_friend_items.sql',import.meta.url),'utf8'));
   db.exec(readFileSync(new URL('../migrations/0008_supplier_status.sql',import.meta.url),'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0009_shop_permissions.sql',import.meta.url),'utf8'));
   const owner=token();db.prepare('INSERT INTO store VALUES(1,?,?)').run("Ashe's store",token());
   db.prepare('INSERT INTO credentials VALUES(?,?,?,?,?,?)').run('owner',await digest(owner),'owner','Owner',null,new Date().toISOString());
   const env={DB:d1(db)};
@@ -600,7 +601,7 @@ test('hosted quotas, suspension and per-store usage cannot be bypassed using old
 
 test('store namespace covers the full migrated schema and does not rewrite data literals',async()=>{
  const {storeSchema}=await import('../src/store-schema.mjs'),{tables,scopedSql}=await import('../src/store-scope.mjs');
- const migrated=['0001_catalogue.sql','0002_devices.sql','0003_friend_orders.sql','0004_invoices.sql','0005_shared_billing.sql','0007_friend_items.sql','0008_supplier_status.sql'].map(p=>readFileSync(new URL('../migrations/'+p,import.meta.url),'utf8')).join('\n');
+ const migrated=['0001_catalogue.sql','0002_devices.sql','0003_friend_orders.sql','0004_invoices.sql','0005_shared_billing.sql','0007_friend_items.sql','0008_supplier_status.sql','0009_shop_permissions.sql'].map(p=>readFileSync(new URL('../migrations/'+p,import.meta.url),'utf8')).join('\n');
  assert.equal(storeSchema.replace(/\r/g,''),migrated.replace(/\r/g,''));
  const names=[...storeSchema.matchAll(/CREATE TABLE (?:IF NOT EXISTS )?(\w+)/g)].map(m=>m[1]);
  assert.deepEqual([...tables].sort(),names.sort());
@@ -798,10 +799,75 @@ test('existing hosted stores upgrade readiness additively and isolate supplier r
  f.db.exec(`DROP TABLE s_${id}_supplier_status`);
  f.db.prepare('UPDATE hosted_stores SET schema_version=7 WHERE id=?').run(id);
  const before=(await a.call('/v1/manage')).body;
- assert.equal(f.db.prepare('SELECT schema_version FROM hosted_stores WHERE id=?').get(id).schema_version,8);
+ assert.equal(f.db.prepare('SELECT schema_version FROM hosted_stores WHERE id=?').get(id).schema_version,9);
  assert.equal((await a.call('/v1/transfers/supplier-status',a.publisher,'PUT',{state:'busy'})).status,200);
  assert.equal((await b.call('/v1/transfers/supplier-status',a.publisher,'PUT',{state:'ready'})).status,401);
  assert.equal(f.db.prepare(`SELECT state FROM s_${id}_supplier_status`).get().state,'busy');
  assert.equal((await a.call('/v1/manage')).body.sources[0].id,before.sources[0].id);
  assert.equal((await b.call('/v1/manage')).status,200);
+});
+
+test('unified shop uses My Stock only and view-only permission never permits requests',async()=>{
+ const f=await transferFixture(),viewer=await f.key(),outsider=await f.key();
+ const allowed=[{itemId:10155,highQuality:false}];
+ await f.call('/v1/source',f.p.token,'PUT',stock('a'.repeat(64),999)); // Legacy catalogue disagrees.
+ assert.equal((await f.call('/v1/transfers/grants',f.owner,'PUT',{...f.grant,readerId:viewer.id,items:allowed,canRequest:false})).status,200);
+ const shop=(await f.call('/v1/transfers/shop',viewer.token)).body;
+ assert.equal(shop[0].items[0].quantity,100);assert.equal(shop[0].canRequest,false);
+ assert.deepEqual((await f.call('/v1/transfers/offers',viewer.token)).body,[]); // Old clients cannot request it either.
+ assert.deepEqual((await f.call('/v1/transfers/shop',outsider.token)).body,[]);
+ assert.equal((await f.call('/v1/transfers/orders',viewer.token,'POST',f.request)).status,409);
+ assert.equal((await f.call('/v1/transfers/orders',f.r.token,'POST',{...f.request,items:[{...f.items[0],quantity:40}]})).status,201);
+ assert.equal((await f.call('/v1/transfers/shop',viewer.token)).body[0].items[0].quantity,60);
+ assert.equal((await f.call('/v1/transfers/shop',f.r.token)).body[0].items[0].quantity,60);
+ assert.equal((await f.call('/v1/transfers/shop',f.r.token)).body[0].canRequest,true);
+ assert.equal((await f.call('/v1/transfers/grants',f.owner,'DELETE',{...f.grant,readerId:viewer.id})).status,200);
+ assert.deepEqual((await f.call('/v1/transfers/shop',viewer.token)).body,[]);
+});
+
+test('view-only narrows queued work, preserves active delivery, and survives old permission editors',async()=>{
+ const f=await transferFixture();
+ await f.call('/v1/transfers/orders',f.r.token,'POST',f.request);
+ assert.equal((await f.call('/v1/transfers/grants',f.owner,'PUT',{...f.grant,canRequest:false})).status,200);
+ assert.equal((await f.call('/v1/transfers/orders',f.r.token)).body[0].state,'cancelled');
+ assert.equal((await f.call('/v1/transfers/orders/'+f.request.id+'/claim',f.p.token,'POST',{})).status,403);
+ await f.call('/v1/transfers/grants',f.owner,'PUT',f.grant); // Old client omits canRequest.
+ assert.equal((await f.call('/v1/transfers/grants')).body[0].canRequest,false);
+ assert.equal((await f.call('/v1/transfers/grants',f.owner,'PUT',{...f.grant,canRequest:'true'})).status,400);
+ await f.call('/v1/transfers/grants',f.owner,'PUT',{...f.grant,canRequest:true});
+ const req={...f.request,id:crypto.randomUUID()};
+ assert.equal((await f.call('/v1/transfers/orders',f.r.token,'POST',req)).status,201);
+ assert.equal((await f.call('/v1/transfers/orders/'+req.id+'/claim',f.p.token,'POST',{})).status,200);
+ assert.equal((await f.call('/v1/transfers/grants',f.owner,'PUT',{...f.grant,canRequest:false})).status,409);
+ assert.equal((await f.call('/v1/transfers/grants')).body[0].canRequest,true);
+});
+
+test('shop previews respect owner and publisher scope; view-only filters items, prices and quality',async()=>{
+ const f=await transferFixture(),other=await f.key('publisher');
+ const hidden={itemId:2,highQuality:false,name:'Hidden',quantity:50};
+ await f.call('/v1/billing/prices',f.owner,'PUT',{revision:0,items:[{itemId:10155,highQuality:false,unitPrice:20},{itemId:2,highQuality:false,unitPrice:99},{itemId:10155,highQuality:true,unitPrice:30}]});
+ await f.call('/v1/transfers/offer',f.p.token,'PUT',{...f.offer,revision:1,items:[...f.items,hidden,{...f.items[0],highQuality:true}]});
+ await f.call('/v1/transfers/offer',other.token,'PUT',{...f.offer,peerId:crypto.randomUUID()});
+ await f.call('/v1/transfers/grants',f.owner,'PUT',{...f.grant,canRequest:false,items:[{itemId:10155,highQuality:false}]});
+ const visible=(await f.call('/v1/transfers/shop',f.r.token)).body[0];
+ assert.deepEqual(visible.items.map(i=>[i.itemId,i.highQuality]),[[10155,false]]);
+ assert.equal(visible.stock.length,1);assert.deepEqual(visible.prices,[{itemId:10155,highQuality:false,unitPrice:20}]);
+ const owner=(await f.call('/v1/transfers/shop')).body, publisher=(await f.call('/v1/transfers/shop',f.p.token)).body;
+ assert.equal(owner.length,2);assert.ok(owner.every(o=>o.canRequest===false));
+ assert.equal(publisher.length,1);assert.equal(publisher[0].sourceId,f.p.id);assert.equal(publisher[0].canRequest,false);
+});
+
+test('existing hosted stores upgrade shop permissions without changing grants or crossing tenants',async()=>{
+ const f=await fixture(),a=await hostedStore(f),b=await hostedStore(f);
+ const id=a.base.split('/')[2],reader=(await a.call('/v1/keys',a.owner,'POST',{role:'reader',label:'Viewer'})).body;
+ const source=(await a.call('/v1/manage')).body.sources[0].id;
+ await a.call('/v1/transfers/offer',a.publisher,'PUT',{revision:0,enabled:true,peerId:crypto.randomUUID(),label:'Stock',items:[{itemId:10155,highQuality:false,name:'Fuel',quantity:12}]});
+ await a.call('/v1/transfers/grants',a.owner,'PUT',{readerId:reader.id,sourceId:source});
+ f.db.exec(`DROP TABLE s_${id}_grant_modes`);f.db.prepare('UPDATE hosted_stores SET schema_version=8 WHERE id=?').run(id);
+ assert.equal((await a.call('/v1/transfers/shop',reader.token)).body[0].canRequest,true);
+ assert.equal(f.db.prepare('SELECT schema_version FROM hosted_stores WHERE id=?').get(id).schema_version,9);
+ await a.call('/v1/transfers/grants',a.owner,'PUT',{readerId:reader.id,sourceId:source,canRequest:false});
+ assert.equal((await a.call('/v1/transfers/shop',reader.token)).body[0].canRequest,false);
+ assert.equal((await b.call('/v1/transfers/shop',reader.token)).status,401);
+ assert.deepEqual((await b.call('/v1/transfers/shop')).body,[]);
 });

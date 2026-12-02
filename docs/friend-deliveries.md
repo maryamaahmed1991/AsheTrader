@@ -1,14 +1,14 @@
 # Friend-triggered deliveries
 
-**Stores** lets a friend reserve explicitly offered items and request delivery to one of their AutoRetainer characters. Update both PCs to 0.7.2.0 or later. Internet access is sufficient; this uses a temporary authenticated HTTPS mailbox, not LAN pairing or port forwarding.
+**Stores** lets a friend reserve explicitly offered items and request delivery to one of their AutoRetainer characters. Update both PCs to 0.9.8.0 or later. Internet access is sufficient; this uses a temporary authenticated HTTPS mailbox, not LAN pairing or port forwarding.
 
-The four pages are **Shop** (browse and request), **My stock** (configure and publish supplies), **People & PCs** (connections, invitations and permissions), and **Activity** (incoming deliveries, your requests and receipts). The current delivery is visible on every page. Detailed explanations live behind the **i** buttons.
+The pages are **Shop** (browse and request), **My stock** (configure and publish supplies), **People & PCs** (connections, invitations and permissions), **Activity** (incoming deliveries, your requests and receipts), and **Invoices** (issued and owed invoices). The current delivery is visible on every page. Detailed explanations live behind the **i** buttons.
 
 ## Invite your friend
 
 1. On the PC with your owner credential, open **Stores → People & PCs**. Under **Add someone**, choose **Invite a friend**, enter their name, click **Create friend invitation**, then **Copy invitation / setup code**. Send that reader code privately to that friend. Do not share your owner or publisher code.
 2. Your friend installs Ashe's Trader using the same custom repository URL, updates it, and opens **Stores → People & PCs**. They paste the code and click **Connect invitation**. New invitations show no stock until you choose their item access.
-3. On your PC, expand the friend under **People & PCs → Friends and supplying PCs**. Choose **Choose items** beside a supplying PC, select the items, review, and **Save access**. This controls both catalogue visibility and requestable items. **All current and future items** grants broader access explicitly. Use **Refresh people & access** if needed. Existing reader catalogue access is preserved until edited. See [hosted stores and item permissions](hosted-stores.md).
+3. On your PC, expand the friend under **People & PCs → Friends and supplying PCs**. Choose **Choose items** beside a supplying PC, select the items, choose **Can request**, review, and **Save access**. Choose **View only** to share the same stock without delivery permission. **All current and future items** grants broader access explicitly. Use **Refresh people & access** if needed. Existing request grants are preserved. Friends without item grants see no stock in the unified Shop. See [hosted stores and item permissions](hosted-stores.md).
 
 The friend needs AutoRetainer, Allagan Tools, Lifestream and vnavmesh installed and working for automatic delivery, travel and retainer deposits. Refresh their AutoRetainer roster so the intended receiving character is listed. Keep its cached inventory available in Allagan Tools, and use a recipient that can reach the selected meeting territory. No owner credential, publisher credential, Cloudflare account, or LAN pairing is needed on their PC. Both games must be running for delivery; catalogue viewing works while the supplier is offline.
 
@@ -17,17 +17,17 @@ The friend needs AutoRetainer, Allagan Tools, Lifestream and vnavmesh installed 
 1. Keep this PC's existing publisher credential in Stores. Each supplying PC needs its own publisher credential.
 2. Open **My stock → 1 Providers**, name the supply profile and select provider characters. **Select All** and **Select None** apply to this PC's roster; the filter helps find individual characters or worlds.
 3. Choose **Next: choose items**, search for items and select Normal or HQ. Each item uses all selected providers by default. Expand an item to choose a smaller set of providers for that item. In **3 Publish**, stand at an outdoor meeting spot with a main aetheryte and click **Record my current location**, then **Publish delivery stock** (or **Refresh & publish stock**). The meeting world is chosen automatically. Allagan Tools supplies carried and retainer stock; publication does not log in characters. Missing caches block publication.
-4. Use **Manage who can request** to go directly to **People & PCs** and grant a specific friend access to a supplying PC. Existing readers remain view-only until explicitly granted access.
+4. Use **Manage who can request** to go directly to **People & PCs** and grant a specific friend access to a supplying PC. New friends see no items until you choose their access.
 5. Enable **Allow deliveries while this PC is idle** in My stock. Publication alone does not enable game actions. Keep the game and plugin running.
 
 No saved transfer job or recipient is needed to configure supplies. Draft selections are saved independently and do not change the published profile until you publish again. Existing 0.7.0.0 profiles carry over, including item-specific providers and meeting points. Requests with existing reservations must finish or be cancelled before replacing stock. Supply settings are independent on each PC. Publish again after inventory changes or a delivery to refresh available counts.
 
-The **Not published**, **Unpublished changes**, and **Published** badges describe the delivery selection. The optional **View-only catalogue** at the bottom retains the earlier catalogue feature and its separate selections/automatic refresh. Catalogue publication does not make those items requestable. No existing selections or access grants are merged or expanded by this UI update.
+The **Not published**, **Unpublished changes**, and **Published** badges describe your stock selection. Shop uses this single publication. There is no separate catalogue editor or mode. Legacy catalogue data is retained for older clients, but does not grant request permission or contribute to this Shop.
 
 ## Friend's PC
 
 1. Connect the reader code in **Stores → People & PCs**. No owner/publisher credential or Cloudflare account is needed.
-2. Open **Shop**, select the store and **Available to request**, then choose a supplying profile if there is more than one. **View catalogue** uses the same store selector.
+2. Open **Shop**, select the store, then choose a supplying client if there is more than one. A **View only** label means the owner has allowed browsing but not requests.
 3. Enter quantities within the displayed availability and click **Choose recipient & review**. Refresh AutoRetainer characters if needed, choose the receiving character, review the item totals, then click **Reserve stock & request delivery**. Activity opens for the request. If refreshed stock is lower than your quantities, adjust them or use **Use available quantities** before submitting.
 4. This authorizes the selected character's login, travel, receipt and retainer deposits for these item types. Optionally check **Enable AutoRetainer Multi Mode on this PC when finished**; it starts unchecked. It never authorizes sending the recipient's items away or controlling other characters.
 

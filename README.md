@@ -4,6 +4,14 @@ Dalamud API 15 / .NET 10 plugin for two-account item transfers between game inst
 
 This is a development build with automated coverage for planning, journals, LAN transport and coordinator behavior. The new fuel queue still needs in-game validation of supplier travel, purchases and repeated deposits. The development agent has not performed live game actions.
 
+## Version 0.9.8.0 — One Shop, one stock list
+
+Shop now uses My Stock publications for everyone, with no catalogue/request mode switch. Stock counts exclude reservations and show publication time and supplier availability. Owner/publisher access provides a read-only preview; reader invitations show only permitted items. My Stock no longer has a separate catalogue editor.
+
+In People & PCs, choose each friend's items and **View only** or **Can request** per supplying client. Existing request grants remain unchanged. View-only grants cannot create or claim deliveries, including through older clients; changing to view-only cancels queued reservations and requires active deliveries to finish. Legacy catalogue selections and snapshots are retained for compatibility but no longer refreshed by this client or converted into delivery permissions. Friends previously relying only on the legacy catalogue need explicit item access to the unified Shop.
+
+Service hosts must apply additive migration 0009 and deploy the Worker before updating clients. Existing hosted-store namespaces upgrade additively on access. No existing grant is broadened by deployment.
+
 ## Version 0.9.7.0 — Provider workspace
 
 My Stock → Providers uses the available window height, with virtualized character rows, collapsible world groups, world selection, search and All / Selected / Needs attention filters. Search, filters and collapsed worlds are remembered. Each row shows cached inventory readiness and pending selection changes; Items opens its default/custom assignments. Refresh reads AutoRetainer and Allagan Tools caches only, without logging in characters. Cache readiness is advisory, not proof of live stock or travel access.

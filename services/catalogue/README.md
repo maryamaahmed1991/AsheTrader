@@ -56,3 +56,9 @@ No inventory or command relay is hosted by these endpoints. Device tokens cannot
 Up to eight publishers, 100 reader invitations, 500 opaque inventory owners and 5,000 stock entries per publisher; maximum request body 512,000 bytes. Credentials are hashed with SHA-256 (high-entropy tokens, not passwords). The snapshot replacement is a single conditional SQL statement that checks revision, current authorization, and overlapping inventory owners across sources. Cross-PC overlaps fail instead of double-counting or preferring whichever stale cache uploaded last. Unknown payload fields are discarded.
 
 All responses use `Cache-Control: no-store`, no CORS headers are enabled, clients refuse redirects, and server errors do not include request bodies, tokens or SQL. Worker observability logging is disabled. Cloudflare still handles infrastructure metadata under the account's service terms. Built-in rate limiting is approximate per Cloudflare location, not a strict global quota; Free-plan limits remain applicable.
+
+## Unified Shop (0.9.8.0)
+
+Apply `0009_shop_permissions.sql` before deploying. `/v1/transfers/shop` reads the same offered stock and reservations for request-enabled friends, view-only friends, and owner/publisher previews. Item grants filter stock, prices and breakdowns. Owners preview all their store suppliers; publishers preview only their own source. `canRequest` is explicit in the Shop response. Missing mode rows preserve existing request grants; new view-only grants never authorize orders, claims or delivery communication. Older grant editors that omit `canRequest` preserve the saved mode. Legacy `/v1/transfers/offers` excludes view-only grants. The old catalogue API remains for backward compatibility, but updated clients do not browse or refresh its separate stock selection.
+
+Hosted stores upgrade schema 8 to 9 additively on access; newly invited stores include the table. No existing grant or stock is rewritten.

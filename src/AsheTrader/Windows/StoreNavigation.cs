@@ -12,7 +12,6 @@ internal sealed partial class StorePanel
     private StoreAccess? shopAccess;
     private string shopLoadedIdentity = "";
     private long nextShopRefresh;
-    private bool shopCatalogue;
     private bool incomingHistory;
     private static readonly string[] StoreTabs = ["Shop", "My stock", "People & PCs", "Activity", "Invoices"];
 
@@ -70,41 +69,31 @@ internal sealed partial class StorePanel
             .Concat(plugin.Store.Publisher is { } publisher ? [publisher] : Array.Empty<StoreAccess>()).DistinctBy(a => a.Url).ToArray();
         if (access.Length == 0)
         {
-            TraderStyle.Guide("Shop", "Browse a catalogue or request items for your character.");
+            TraderStyle.Guide("Shop", "See shared stock and request items for your character.");
             ImGui.TextWrapped("Have an invitation? Connect it to see your friend's stock.");
             if (TraderStyle.PrimaryButton("Connect an invitation")) OpenStorePage(StorePage.People);
             return;
         }
         if (shopAccess == null || !access.Contains(shopAccess)) shopAccess = access[0];
-        if (confirmFriendRequest && !shopCatalogue && plugin.Friends.SelectedAccess?.Url == shopAccess.Url)
+        if (confirmFriendRequest && plugin.Friends.SelectedAccess == shopAccess)
         { DrawRequestItems(); return; }
         ImGui.BeginDisabled(plugin.Store.Busy || plugin.Friends.Busy || plugin.Friends.Active != null || plugin.Friends.HasPendingRequest);
         ImGui.SetNextItemWidth(-1);
         if (ImGui.BeginCombo("##ShopStore", shopAccess.DisplayName))
         {
             foreach (var a in access) if (ImGui.Selectable(a.DisplayName+"##"+a.Url, a == shopAccess))
-            { shopAccess = a; shopCatalogue = a.Role != "reader"; friendSource = ""; friendCart.Clear(); confirmFriendRequest = false; shopLoadedIdentity = ""; browsePage = 0; }
+            { shopAccess = a; friendSource = ""; friendCart.Clear(); confirmFriendRequest = false; shopLoadedIdentity = ""; requestPage = 0; }
             ImGui.EndCombo();
         }
         if (TraderStyle.ActionButton("Refresh stock")) RefreshShop();
-        ImGui.SameLine(); StoreHelp("ShopStockHelp", "Catalogue and delivery stock", "Available to request shows only items the owner has offered for delivery from a particular PC, after reservations. The catalogue is a separate, view-only selection and can include other items. Both are published cache snapshots. Delivery needs both games running; viewing the catalogue does not.");
+        ImGui.SameLine(); StoreHelp("ShopStockHelp", "Your shared stock", "Shop uses the items published in My stock, minus existing reservations. Your invitation controls which items you can see and whether you can request them. View-only stock uses the same counts. Stock stays visible while the supplier is offline; delivery waits for both clients.");
         ImGui.EndDisabled();
         // Fetch hosted snapshots while visible; keep review quotes stable until submitted or backed out.
         var identity = shopAccess.Url + "/" + shopAccess.Role;
         if ((shopLoadedIdentity != identity || Environment.TickCount64 >= nextShopRefresh) && !plugin.Store.Busy && !plugin.Friends.Busy && plugin.Friends.Active == null && !plugin.Friends.HasPendingRequest) RefreshShop();
         DrawShopRefreshState();
-        if (shopAccess.Role != "reader") shopCatalogue = true;
-        ImGui.BeginDisabled(shopAccess.Role != "reader");
-        if (TraderStyle.Choice("RequestMode","Request items",UiIcon.Send,!shopCatalogue)) shopCatalogue = false;
-        ImGui.EndDisabled(); ImGui.SameLine();
-        if (TraderStyle.Choice("CatalogueMode","Browse catalogue",UiIcon.Store,shopCatalogue)) shopCatalogue = true;
         ImGui.Separator();
-        if (shopCatalogue)
-        {
-            if (plugin.Store.SelectedAccess?.Url == shopAccess.Url) DrawBrowse();
-            else ImGui.TextWrapped("This store's catalogue has not loaded. Use Refresh stock to try again.");
-        }
-        else DrawRequestItems();
+        DrawRequestItems();
     }
     private void RefreshShop()
     {
@@ -112,8 +101,7 @@ internal sealed partial class StorePanel
         var selected = shopAccess;
         nextShopRefresh = Environment.TickCount64 + 30000;
         shopLoadedIdentity = selected.Url + "/" + selected.Role;
-        plugin.QueueAction(() => plugin.Store.Browse(selected));
-        if (selected.Role == "reader") plugin.QueueAction(() => plugin.Friends.Refresh(selected));
+        plugin.QueueAction(() => plugin.Friends.Refresh(selected));
     }
 
     private void DrawMyStock()
@@ -125,12 +113,6 @@ internal sealed partial class StorePanel
             return;
         }
         DrawStockWorkspace();
-        ImGui.Spacing();
-        if (ImGui.CollapsingHeader("View-only catalogue · optional###StoreViewOnly"))
-        {
-            ImGui.TextWrapped("A separate selection for friends to browse while you are offline. Publishing here does not make these items requestable.");
-            if (plugin.Store.Busy) ImGui.TextWrapped(plugin.Store.Status);
-            DrawPublisher();
-        }
+
     }
 }

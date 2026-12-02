@@ -97,7 +97,7 @@ internal sealed partial class StorePanel
         ImGui.BeginDisabled(service.Busy||plugin.Friends.Busy);
         if(TraderStyle.ActionButton("Refresh people & access"))RefreshPeople();
         ImGui.EndDisabled();ImGui.SameLine();
-        StoreHelp("StorePermissions","Who sees what?","New friends see no stock until you grant access. Choose a supplying PC, then selected items or all its items. The same choices control catalogue visibility and delivery requests. Selected items never automatically include newly published items. Existing readers retain their old catalogue visibility until you edit their access. Finish active deliveries before changing item permissions.");
+        StoreHelp("StorePermissions","Who sees what?","New friends see no stock until you grant access. Choose a supplying PC, then selected items or all its items. Choose View only to share counts, or Can request to allow automatic delivery. Both use the same My stock publication. Selected items never automatically include newly published items. Finish active deliveries before changing item permissions.");
         if(service.Management is not {} management)return;
         if(management.Keys.Length>5){ImGui.SetNextItemWidth(-1);ImGui.InputTextWithHint("##peopleSearch","Find a friend or PC…",ref peopleSearch,100);}
         foreach(var key in management.Keys.Where(k=>k.Role=="reader"))
@@ -138,7 +138,7 @@ internal sealed partial class StorePanel
         if(TraderStyle.SmallAction("Remove access…"))revoke=key.Id;
         if(revoke==key.Id)
         {
-            UiTone.Wrapped(UiTone.Warning,key.Role=="publisher"?"Remove this PC and its published stock?":"Revoke this invitation, including catalogue and delivery access?");
+            UiTone.Wrapped(UiTone.Warning,key.Role=="publisher"?"Remove this PC and its published stock?":"Revoke this invitation, including shop and delivery access?");
             if(TraderStyle.DangerButton("Remove access now")){var id=key.Id;revoke=null;plugin.QueueAction(()=>plugin.Store.Revoke(id));}
             ImGui.SameLine();if(TraderStyle.ActionButton("Keep access"))revoke=null;
         }

@@ -30,7 +30,7 @@ stores. The store selector shows names instead of identical hosting addresses.
 1. Publish the supplying PC's delivery items in **My stock**.
 2. Under **People & PCs**, create a friend invitation and expand that friend.
 3. Beside the supplying PC, choose **Choose items** or **Edit item access**.
-4. Choose **Selected items**, check the items, review, and save.
+4. Choose **Selected items**, check the items, choose **View only** or **Can request**, review, and save.
 
 For example, Alice may see/request Coke and Hardened Sap from Main PC's ALT A
 supply configuration, while Bob may also see/request Aqueous Whetstone. Item
@@ -40,13 +40,10 @@ roster per friend.
 
 **Select all currently published** saves an explicit list. Future items stay
 hidden. **All current and future items** deliberately grants broader access.
-**No access** removes that PC's grant. Both catalogue visibility and request
-validation enforce the selections on the server, including with older clients.
-New friends see no stock until granted access. Existing readers keep their old
-catalogue visibility until an access edit; their existing delivery grants stay
-unchanged on upgrade.
+**No access** removes that PC's grant. Shop visibility and request validation enforce the selections on the server. View-only grants cannot request or claim stock; older clients cannot bypass this.
+New friends see no stock until granted access. Existing request grants stay unchanged on upgrade. Legacy catalogue-only readers need item grants for the unified Shop.
 
-Changing selected items cancels incompatible queued requests and releases their
+Changing to view-only cancels queued requests from that supplier. Changing selected items cancels incompatible queued requests and releases their
 reservations. An active delivery must finish before its item selection changes.
 Removing access entirely is immediate and stops active communication: end and
 reconcile active deliveries before using that action.
@@ -74,8 +71,8 @@ unauthenticated traffic remain separate. Keep Cloudflare usage alerts enabled.
 
 ## Deployment and maintenance
 
-Apply migrations 0006 and 0007 to the existing database before deploying the new
-Worker. Both are additive; the original store, URLs, credentials and records
+Apply migrations through 0009 to the existing database before deploying the new
+Worker. These are additive; the original store, URLs, credentials and records
 remain intact. No production stock is uploaded by migration or registration.
 
 Each invited store uses a generated relational table namespace in the **same D1
@@ -85,7 +82,7 @@ through `/stores/<32 lowercase hex characters>/`; credentials are authenticated
 inside that namespace. Root credentials do not act as invited-store credentials.
 The root-only hosting API controls invitations and limits, not store operations.
 
-`store-schema.mjs` contains the store-only schema through version 7; hosting
+`store-schema.mjs` contains the store-only schema through version 9; hosting
 tables remain global. Tests compare it to the migrations and verify every table
 is covered by the SQL identifier mapper. Future store migrations must update the
 schema and mapper, apply scoped migration statements to **all existing hosted
