@@ -1,14 +1,14 @@
 # Friend-triggered deliveries
 
-**Stores** lets a friend reserve explicitly offered items and request delivery to one of their AutoRetainer characters. Update both PCs to 0.9.8.0 or later. Internet access is sufficient; this uses a temporary authenticated HTTPS mailbox, not LAN pairing or port forwarding.
+**Stores** lets a friend reserve explicitly offered items and request delivery to one of their AutoRetainer characters. Update both PCs to 0.9.8.1 or later. Internet access is sufficient; this uses a temporary authenticated HTTPS mailbox, not LAN pairing or port forwarding.
 
 The pages are **Shop** (browse and request), **My stock** (configure and publish supplies), **People & PCs** (connections, invitations and permissions), **Activity** (incoming deliveries, your requests and receipts), and **Invoices** (issued and owed invoices). The current delivery is visible on every page. Detailed explanations live behind the **i** buttons.
 
 ## Invite your friend
 
-1. On the PC with your owner credential, open **Stores → People & PCs**. Under **Add someone**, choose **Invite a friend**, enter their name, click **Create friend invitation**, then **Copy invitation / setup code**. Send that reader code privately to that friend. Do not share your owner or publisher code.
-2. Your friend installs Ashe's Trader using the same custom repository URL, updates it, and opens **Stores → People & PCs**. They paste the code and click **Connect invitation**. New invitations show no stock until you choose their item access.
-3. On your PC, expand the friend under **People & PCs → Friends and supplying PCs**. Choose **Choose items** beside a supplying PC, select the items, choose **Can request**, review, and **Save access**. Choose **View only** to share the same stock without delivery permission. **All current and future items** grants broader access explicitly. Use **Refresh people & access** if needed. Existing request grants are preserved. Friends without item grants see no stock in the unified Shop. See [hosted stores and item permissions](hosted-stores.md).
+1. On the client with your owner credential, open **Stores → People & PCs → Friends**. Choose **Invite friend**, enter their name, then **Create invitation** and **Copy code**. Send it privately. Keep owner and publisher codes private. The code stays available under **Show code actions** until dismissed.
+2. Your friend installs/updates Ashe's Trader, opens **Stores → People & PCs → Store connections**, pastes the code and chooses **Connect code**. Clients with no owner access open this connection form directly. New invitations show no stock until you choose item access.
+3. Choose **Choose friend's access** in the invitation dialog, or select them in **Friends**. Beside a supplier, use **Choose access** or **Edit access**. Choose **View only** or **Can request**, select items, and **Save access**. Existing grants require a review before **Apply changes**. **All current and future items** explicitly includes later additions. Search and matching-only selection preserve hidden selections. Existing grants are unchanged until edited. See [hosted stores and item permissions](hosted-stores.md).
 
 The friend needs AutoRetainer, Allagan Tools, Lifestream and vnavmesh installed and working for automatic delivery, travel and retainer deposits. Refresh their AutoRetainer roster so the intended receiving character is listed. Keep its cached inventory available in Allagan Tools, and use a recipient that can reach the selected meeting territory. No owner credential, publisher credential, Cloudflare account, or LAN pairing is needed on their PC. Both games must be running for delivery; catalogue viewing works while the supplier is offline.
 

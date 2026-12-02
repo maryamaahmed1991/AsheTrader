@@ -64,6 +64,9 @@ internal sealed class FriendTransferService : IDisposable
     public FriendOrder[] RequestedOrders {get;private set;}=[];
     public string RequestedOrdersUrl {get;private set;}="";
     public FriendGrant[] Grants {get;private set;}=[];
+    public StoreAccess? GrantsOwner {get;private set;}
+    public long GrantSaveResultVersion {get;private set;}
+    public bool GrantSaveSucceeded {get;private set;}
     public string Status {get;private set;}="Publish a delivery profile and grant a friend request access to get started.";
     public string Error {get;private set;}="";
     public bool Busy=>pending!=null||publishing!=null;
@@ -144,8 +147,9 @@ internal sealed class FriendTransferService : IDisposable
             try {
             var offers=selected==null?Array.Empty<FriendOffer>():await api.Offers(selected,lifetime.Token);
             var orders=selected!=null?await api.Orders(selected,lifetime.Token):plugin.Store.Publisher is {} p?await api.Orders(p,lifetime.Token):[];
-            var grants=plugin.Store.Owner is {} owner?await api.Grants(owner,lifetime.Token):[];
-            return ()=>{Offers=offers;OffersUpdatedAt=DateTimeOffset.UtcNow;OffersError="";if(selected?.Role=="reader"){RequestedOrders=orders;RequestedOrdersUrl=selected.Url;}else if(selected==null||selected.Role=="publisher") IncomingOrders=orders;Grants=grants;Status="Shop refreshed. Quantities exclude existing reservations.";};
+            var owner=plugin.Store.Owner;
+            var grants=owner!=null?await api.Grants(owner,lifetime.Token):[];
+            return ()=>{Offers=offers;OffersUpdatedAt=DateTimeOffset.UtcNow;OffersError="";if(selected?.Role=="reader"){RequestedOrders=orders;RequestedOrdersUrl=selected.Url;}else if(selected==null||selected.Role=="publisher") IncomingOrders=orders;Grants=grants;GrantsOwner=owner;Status="Shop refreshed. Quantities exclude existing reservations.";};
             } catch { return ()=> OffersError="Could not refresh this store. Showing the last loaded stock; retry before placing a request."; }
         });
     }
@@ -157,10 +161,35 @@ internal sealed class FriendTransferService : IDisposable
     public void RefreshGrants()
     {
         if(Busy||plugin.Store.Owner is not {} owner)return;
-        Start(async()=>{var grants=await api.Grants(owner,lifetime.Token);return ()=>Grants=grants;});
+        Start(async()=>{var grants=await api.Grants(owner,lifetime.Token);return ()=>{Grants=grants;GrantsOwner=owner;};});
     }
     public void SetGrant(string reader,string source,bool enabled,FriendAllowedItem[]? items=null,bool canRequest=true)
-    {var owner=plugin.Store.Owner??throw new InvalidOperationException("Owner access is required.");Start(async()=>{await api.Grant(owner,reader,source,enabled,lifetime.Token,items,canRequest);return ()=>{Status="Friend item access saved.";RefreshGrants();};});}
+    {
+        if(Busy){Error="Another request is in progress. Your selections are kept; try Save access again.";GrantSaveSucceeded=false;GrantSaveResultVersion++;return;}
+        var owner=plugin.Store.Owner??throw new InvalidOperationException("Owner access is required.");
+        Start(async()=>
+        {
+            try
+            {
+                await api.Grant(owner,reader,source,enabled,lifetime.Token,items,canRequest);
+                return ()=>
+                {
+                    // Reflect the acknowledged change immediately; a failed follow-up refresh must not lose it.
+                    if(plugin.Store.Owner==owner)
+                    {
+                        Grants=Grants.Where(g=>g.ReaderId!=reader||g.SourceId!=source)
+                            .Concat(enabled?[new FriendGrant(reader,source,items,canRequest)]:Array.Empty<FriendGrant>()).ToArray();
+                        GrantsOwner=owner;
+                    }
+                    Status="Friend item access saved.";GrantSaveSucceeded=true;GrantSaveResultVersion++;RefreshGrants();
+                };
+            }
+            catch(Exception ex)
+            {
+                return ()=>{Error=ex is InvalidOperationException?ex.Message:"Could not save access. Your selections are kept; retry when connected.";GrantSaveSucceeded=false;GrantSaveResultVersion++;};
+            }
+        });
+    }
     public void SetEnabled(bool enabled)
     {
         if(!enabled&&settings.Active!=null) { plugin.Workflow.Pause("Paused by user."); Pause(); return; }

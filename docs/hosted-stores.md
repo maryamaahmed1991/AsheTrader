@@ -7,14 +7,14 @@ store owner can issue store-creation invitations.
 ## Approve a store owner
 
 1. On the PC with your owner credential, open **Stores → People & PCs**.
-2. Expand **Hosting administration → Invite a store owner**.
+2. Open **Hosting → Invite a store owner**.
 3. Enter their name. Defaults are two supplying PCs, ten friends, five
    queued/active requests, and 100,000 authenticated API requests per UTC day.
    Expand **Adjust invitation limits** to change them.
 4. Create and copy the invitation. Send it privately. It expires after seven
    days by default and can create only one store.
 
-The recipient pastes it in **Stores → People & PCs**, enters a store name, and
+The recipient pastes it in **Stores → People & PCs → Store connections**, enters a store name, and
 chooses **Create my store**. Their owner and first-PC publishing credentials are
 generated and encrypted locally before setup contacts the service. They then
 choose providers/items in **My stock** and invite their friends. They need no
@@ -28,9 +28,9 @@ stores. The store selector shows names instead of identical hosting addresses.
 ## Decide which items a friend gets
 
 1. Publish the supplying PC's delivery items in **My stock**.
-2. Under **People & PCs**, create a friend invitation and expand that friend.
-3. Beside the supplying PC, choose **Choose items** or **Edit item access**.
-4. Choose **Selected items**, check the items, choose **View only** or **Can request**, review, and save.
+2. Under **People & PCs → Friends**, create a friend invitation, copy its code, and choose **Choose friend's access**. Existing friends can be selected from the searchable list.
+3. Beside the supplying client, choose **Choose access** or **Edit access**.
+4. Choose **View only** or **Can request**, then **Only selected items** and check the items. Use **Save access**; existing grants show a review before **Apply changes**.
 
 For example, Alice may see/request Coke and Hardened Sap from Main PC's ALT A
 supply configuration, while Bob may also see/request Aqueous Whetstone. Item
@@ -38,7 +38,7 @@ quality is separate. Provider selection still belongs to the supplying PC's
 My stock configuration; this is an item permission layer, not a second provider
 roster per friend.
 
-**Select all currently published** saves an explicit list. Future items stay
+**Select matching** adds an explicit list of search matches; **Clear matching** removes only matches. Hidden selections are preserved. With an empty search, these apply to all listed items. Future items stay
 hidden. **All current and future items** deliberately grants broader access.
 **No access** removes that PC's grant. Shop visibility and request validation enforce the selections on the server. View-only grants cannot request or claim stock; older clients cannot bypass this.
 New friends see no stock until granted access. Existing request grants stay unchanged on upgrade. Legacy catalogue-only readers need item grants for the unified Shop.

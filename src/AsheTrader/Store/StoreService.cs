@@ -32,6 +32,8 @@ internal sealed partial class StoreService : IDisposable
     public DateTimeOffset? PreviewAt {get;private set;}
     public string GeneratedCode {get;private set;} = "";
     public string GeneratedRole {get;private set;} = "";
+    public string GeneratedKeyId {get;private set;} = "";
+    public string GeneratedLabel {get;private set;} = "";
     public string[] Warnings {get;private set;} = [];
     public bool PreviewCurrent => Preview!=null && previewSelection==Selection();
 
@@ -76,15 +78,15 @@ internal sealed partial class StoreService : IDisposable
             var result=await api.CreateKey(access,role,label,lifetime.Token);
             var created=new StoreAccess(1,access.Url,result.Token,result.Role,Management?.Name??access.Name);
             // Preserve newly issued code before any optional follow-up network call can fail.
-            return ()=>{GeneratedCode=created.Encode();GeneratedRole=role;if(useThisPc){credentials.Publisher=created;source=null;Preview=null;Save();} RefreshManagement();};
+            return ()=>{GeneratedCode=created.Encode();GeneratedRole=role;GeneratedKeyId=result.Id;GeneratedLabel=label;if(useThisPc){credentials.Publisher=created;source=null;Preview=null;Save();} RefreshManagement();};
         },"Creating private access…");
     }
     public void Revoke(string id)
     {
         if(Owner is not {} access) return;
-        Start(async()=>{await api.Revoke(access,id,lifetime.Token);return ()=>RefreshManagement();},"Revoking access…");
+        Start(async()=>{await api.Revoke(access,id,lifetime.Token);return ()=>{if(GeneratedKeyId==id)DismissCode();RefreshManagement();plugin.Friends.RefreshGrants();};},"Revoking access…");
     }
-    public void DismissCode() {GeneratedCode="";GeneratedRole="";}
+    public void DismissCode() {GeneratedCode="";GeneratedRole="";GeneratedKeyId="";GeneratedLabel="";}
     public void Browse(StoreAccess? access=null)
     {
         access ??= browsing ?? Readers.FirstOrDefault() ?? Owner ?? Publisher;

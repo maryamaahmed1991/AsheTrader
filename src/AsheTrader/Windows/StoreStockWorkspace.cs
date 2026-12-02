@@ -229,6 +229,6 @@ internal sealed partial class StorePanel
             ImGui.EndCombo();
         }
         ImGui.TextWrapped("Refresh uses the last published selection. Unpublished edits stay private until you publish them.");
-        if (plugin.Store.Owner != null && TraderStyle.SecondaryButton("Manage friend access")) OpenStorePage(StorePage.People);
+        if (plugin.Store.Owner != null && TraderStyle.SecondaryButton("Manage friend access")) OpenStorePeople(0);
     }
 }

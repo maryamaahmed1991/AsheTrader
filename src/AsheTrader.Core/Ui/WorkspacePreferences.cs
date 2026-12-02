@@ -8,6 +8,7 @@ public sealed class WorkspacePreferences
     public int ConnectionPage { get; set; }
     public int FuelPage { get; set; }
     public int StorePage { get; set; } = -1;
+    public int StorePeopleView { get; set; }
     public int StockView { get; set; }
     public int StockFilter { get; set; }
     public string StockSearch { get; set; } = "";
@@ -29,6 +30,7 @@ public sealed class WorkspacePreferences
         if (ConnectionPage is not (0 or 12)) ConnectionPage = 0;
         FuelPage = Math.Clamp(FuelPage, 0, 2);
         StorePage = Math.Clamp(StorePage, -1, 4);
+        StorePeopleView = Math.Clamp(StorePeopleView, 0, 3);
         StockView = Math.Clamp(StockView, 0, 2);
         StockFilter = Math.Clamp(StockFilter, 0, 2);
         StockSearch ??= "";

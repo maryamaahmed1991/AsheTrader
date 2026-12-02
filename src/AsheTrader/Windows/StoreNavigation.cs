@@ -71,7 +71,7 @@ internal sealed partial class StorePanel
         {
             TraderStyle.Guide("Shop", "See shared stock and request items for your character.");
             ImGui.TextWrapped("Have an invitation? Connect it to see your friend's stock.");
-            if (TraderStyle.PrimaryButton("Connect an invitation")) OpenStorePage(StorePage.People);
+            if (TraderStyle.PrimaryButton("Connect an invitation")) OpenStorePeople(2);
             return;
         }
         if (shopAccess == null || !access.Contains(shopAccess)) shopAccess = access[0];
@@ -109,7 +109,7 @@ internal sealed partial class StorePanel
         if (plugin.Store.Publisher == null)
         {
             TraderStyle.Guide("Supply items from this PC", "Connect this PC before choosing what to share.");
-            if (TraderStyle.PrimaryButton("Set up this PC")) OpenStorePage(StorePage.People);
+            if (TraderStyle.PrimaryButton("Set up this PC")) OpenStorePeople(2);
             return;
         }
         DrawStockWorkspace();

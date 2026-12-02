@@ -6,102 +6,167 @@ namespace AsheTrader.Windows;
 
 internal sealed partial class StorePanel
 {
-    private (string Reader,string Source)? editingItemAccess;
-    private readonly HashSet<FriendAllowedItem> allowedItems=[];
-    private int friendItemMode=1; // None / selected / all (including future items).
-    private string friendItemFilter="";
-    private bool confirmItemAccess;
-    private bool friendCanRequest;
-    private FriendGrant[]? summaryGrants;
-    private StoreManagement? summaryManagement;
-    private readonly Dictionary<string,string> permissionSummaries=[];
-    private string FriendAccessSummary(StoreKey friend,StoreManagement management)
+    private StoreKey? accessFriend;
+    private StoreSource? accessSource;
+    private StoreAccess? accessOwner;
+    private FriendGrant? originalAccess;
+    private readonly HashSet<FriendAllowedItem> allowedItems = [];
+    private StoreStockItem[] accessItems = [], matchingAccessItems = [];
+    private bool accessOpen, accessSaving, accessReview;
+    private long accessSaveVersion;
+    private int accessLevel, accessScope, accessItemPage;
+    private string accessFilter = "", accessSavedMessage = "";
+    private readonly Dictionary<(string, string), string> accessItemSummaries = [];
+    private FriendGrant[]? accessSummaryGrants;
+    private StoreManagement? accessSummaryManagement;
+
+    private string FriendItemSummary(string friend, string source, FriendAllowedItem[] items, StoreStockItem[] stock)
     {
-        if(!ReferenceEquals(summaryGrants,plugin.Friends.Grants)||!ReferenceEquals(summaryManagement,management))
+        if (!ReferenceEquals(accessSummaryGrants, plugin.Friends.Grants) || !ReferenceEquals(accessSummaryManagement, plugin.Store.Management))
+        { accessSummaryGrants = plugin.Friends.Grants; accessSummaryManagement = plugin.Store.Management; accessItemSummaries.Clear(); }
+        if (!accessItemSummaries.TryGetValue((friend, source), out var text))
         {
-            summaryGrants=plugin.Friends.Grants;summaryManagement=management;permissionSummaries.Clear();
-            foreach(var reader in management.Keys.Where(k=>k.Role=="reader"))
-            {
-                var grants=summaryGrants.Where(g=>g.ReaderId==reader.Id).ToArray();
-                var all=grants.Any(g=>g.Items==null);
-                var items=grants.SelectMany(g=>g.Items??[]).Distinct().ToArray();
-                var names=items.Take(3).Select(i=>(management.Offers??[]).SelectMany(o=>o.Items).FirstOrDefault(s=>s.ItemId==i.ItemId&&s.HighQuality==i.HighQuality)?.Name??$"Item {i.ItemId}");
-                permissionSummaries[reader.Id]=grants.Length==0?"No shop access":all?$"All items from {grants.Count(g=>g.Items==null)} PC(s)":items.Length==0?"No items selected":string.Join(", ",names)+(items.Length>3?$" +{items.Length-3}":"");
-                if(grants.Length>0) permissionSummaries[reader.Id]+=" · "+(grants.All(g=>g.CanRequest)?"Can request":grants.All(g=>!g.CanRequest)?"View only":"Mixed access");
-            }
+            text = string.Join(", ", items.Take(4).Select(i => (stock.FirstOrDefault(s => s.ItemId == i.ItemId && s.HighQuality == i.HighQuality)?.Name ?? $"Item {i.ItemId}") + (i.HighQuality ? " HQ" : "")))
+                + (items.Length > 4 ? $" +{items.Length - 4} more" : "");
+            accessItemSummaries[(friend, source)] = text;
         }
-        return permissionSummaries.GetValueOrDefault(friend.Id,"No delivery access");
+        return text;
     }
-    private void DrawFriendItemAccess(StoreKey friend,StoreSource source,StoreManagement management)
+    private void BeginAccessEditor(StoreKey friend, StoreSource source, FriendGrant? grant, StoreStockItem[] stock)
     {
-        ImGui.PushID(source.Id);
-        var grant=plugin.Friends.Grants.FirstOrDefault(g=>g.ReaderId==friend.Id&&g.SourceId==source.Id);
-        var stock=management.Offers?.FirstOrDefault(o=>o.SourceId==source.Id)?.Items??[];
-        string ItemName(FriendAllowedItem i)=> (stock.FirstOrDefault(s=>s.ItemId==i.ItemId&&s.HighQuality==i.HighQuality)?.Name??$"Item {i.ItemId}")+(i.HighQuality?" HQ":"");
-        var summary=grant==null?"No access":grant.Items==null?"All items, including future additions":grant.Items.Length==0?"No items selected":string.Join(", ",grant.Items.Take(4).Select(ItemName))+(grant.Items.Length>4?$" +{grant.Items.Length-4} more":"");
-        ImGui.TextWrapped($"{source.Label} · {summary}");
-        if(grant!=null)TraderStyle.Badge(grant.CanRequest?"Can request":"View only",grant.CanRequest?TraderStyle.Accent:TraderStyle.Muted);
-        if(editingItemAccess!=(friend.Id,source.Id))
+        accessFriend = friend; accessSource = source; accessOwner = plugin.Store.Owner; originalAccess = grant;
+        accessLevel = grant == null ? 1 : grant.CanRequest ? 2 : 1; // No access / view / request.
+        accessScope = grant != null && grant.Items == null ? 1 : 0;
+        allowedItems.Clear(); if (grant?.Items is { } saved) foreach (var item in saved) allowedItems.Add(item);
+        // Retain unpublished identities so editing another item cannot silently remove them.
+        accessItems = stock.Concat(allowedItems.Where(a => !stock.Any(s => s.ItemId == a.ItemId && s.HighQuality == a.HighQuality))
+            .Select(a => new StoreStockItem(a.ItemId, $"Item {a.ItemId} · not published", a.HighQuality, 0)))
+            .OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase).ThenBy(i => i.HighQuality).ToArray();
+        accessFilter = ""; matchingAccessItems = accessItems; accessItemPage = 0;
+        accessReview = false; accessSaving = false; accessSavedMessage = ""; accessOpen = true;
+    }
+    private bool AccessChanged()
+    {
+        if (accessLevel == 0) return originalAccess != null;
+        if (originalAccess == null || originalAccess.CanRequest != (accessLevel == 2)) return true;
+        if (accessScope == 1) return originalAccess.Items != null;
+        return originalAccess.Items == null || !allowedItems.SetEquals(originalAccess.Items);
+    }
+    private void SaveAccess()
+    {
+        if (accessFriend == null || accessSource == null || accessOwner != plugin.Store.Owner) return;
+        var reader = accessFriend.Id; var source = accessSource.Id;
+        var items = accessScope == 1 ? null : allowedItems.ToArray();
+        var enabled = accessLevel != 0; var canRequest = accessLevel == 2;
+        accessSaveVersion = plugin.Friends.GrantSaveResultVersion; accessSaving = true; accessSavedMessage = "";
+        plugin.QueueAction(() => plugin.Friends.SetGrant(reader, source, enabled, items, canRequest));
+    }
+    private void DrawAccessEditor()
+    {
+        if (accessOpen) { ImGui.OpenPopup("Item access"); accessOpen = false; }
+        var display = ImGui.GetIO().DisplaySize;
+        ImGui.SetNextWindowSize(new(Math.Min(TraderStyle.Px(680), display.X - TraderStyle.Px(32)), Math.Min(TraderStyle.Px(760), display.Y - TraderStyle.Px(48))), ImGuiCond.Appearing);
+        if (!ImGui.BeginPopupModal("Item access", ImGuiWindowFlags.NoResize)) return;
+        if (accessFriend == null || accessSource == null || accessOwner != plugin.Store.Owner)
+        { ImGui.CloseCurrentPopup(); ImGui.EndPopup(); return; }
+        if (accessSaving && plugin.Friends.GrantSaveResultVersion != accessSaveVersion)
         {
-            if(TraderStyle.SecondaryButton(grant==null?"Choose items…":"Edit item access…"))
+            accessSaving = false;
+            if (plugin.Friends.GrantSaveSucceeded)
             {
-                editingItemAccess=(friend.Id,source.Id);allowedItems.Clear();friendItemFilter="";confirmItemAccess=false;
-                friendItemMode=grant?.Items==null&&grant!=null?2:1;
-                friendCanRequest=grant?.CanRequest??false;
-                if(grant?.Items is {} saved)foreach(var item in saved)allowedItems.Add(item);
+                notice = $"Access saved · {accessFriend.Label} · {accessSource.Label}";
+                ImGui.CloseCurrentPopup(); ImGui.EndPopup(); return;
             }
-            ImGui.PopID();return;
+            accessSavedMessage = plugin.Friends.Error; accessReview = false;
         }
-        UiTone.Wrapped(TraderStyle.Muted,$"What may {friend.Label} see from {source.Label}?");
-        var inlineModes=ImGui.GetContentRegionAvail().X>=TraderStyle.Px(660);
-        if(TraderStyle.Choice("SpecificStock","Selected items",UiIcon.Items,friendItemMode==1)){friendItemMode=1;confirmItemAccess=false;}
-        if(inlineModes)ImGui.SameLine();
-        if(TraderStyle.Choice("AllStock","All current and future items",UiIcon.Store,friendItemMode==2)){friendItemMode=2;confirmItemAccess=false;}
-        if(inlineModes)ImGui.SameLine();
-        if(TraderStyle.Choice("NoStock","No access",UiIcon.Close,friendItemMode==0)){friendItemMode=0;confirmItemAccess=false;}
-        if(friendItemMode!=0)
+        // Scroll only the editor body; Save/Cancel always remain visible at small window sizes.
+        var footerHeight = ImGui.GetFrameHeightWithSpacing() + TraderStyle.Px(12);
+        if (ImGui.BeginChild("AccessBody", new Vector2(0, -footerHeight)))
         {
-            if(TraderStyle.Choice("ViewOnlyAccess","View only",UiIcon.Search,!friendCanRequest)){friendCanRequest=false;confirmItemAccess=false;}
-            ImGui.SameLine();
-            if(TraderStyle.Choice("RequestAccess","Can request",UiIcon.Send,friendCanRequest)){friendCanRequest=true;confirmItemAccess=false;}
-            TraderStyle.Tooltip("Can request lets this friend reserve the selected stock and start automatic delivery. View only never starts a transfer.");
-        }
-        if(friendItemMode==1)
-        {
-            ImGui.SetNextItemWidth(-1);ImGui.InputTextWithHint("##permissionSearch","Find an item…",ref friendItemFilter,100);
-            if(TraderStyle.SmallAction("Select all currently published")){foreach(var i in stock)allowedItems.Add(new(i.ItemId,i.HighQuality));confirmItemAccess=false;}
-            ImGui.SameLine();if(TraderStyle.SmallAction("Select none")){allowedItems.Clear();confirmItemAccess=false;}
-            if(stock.Length==0)ImGui.TextWrapped("Publish this PC's delivery stock in My stock first. Existing selections below are preserved.");
-            var listHeight=Math.Clamp(stock.Length*ImGui.GetFrameHeightWithSpacing()+TraderStyle.Px(16),TraderStyle.Px(80),TraderStyle.Px(240));
-            if(ImGui.BeginChild("AllowedItemList",new Vector2(0,listHeight),true))
+            TraderStyle.Section(accessFriend.Label, $"Stock supplied by {accessSource.Label}");
+            if (accessSavedMessage.Length > 0) UiTone.Wrapped(TraderStyle.Danger, accessSavedMessage);
+            ImGui.BeginDisabled(accessSaving);
+            if (accessReview)
             {
-                foreach(var item in stock)
+                ImGui.Spacing(); TraderStyle.Section("Review permission change");
+                TraderStyle.Badge(accessLevel == 0 ? "No access" : accessLevel == 2 ? "Can request" : "View only", accessLevel == 0 ? TraderStyle.Gold : TraderStyle.Information);
+                ImGui.TextWrapped(accessLevel == 0 ? "This friend's access to this supplier will be removed." : accessScope == 1
+                    ? "Applies to all current and future items from this supplier." : $"Applies to {allowedItems.Count} selected item(s). Other items stay hidden.");
+                UiTone.Wrapped(TraderStyle.Gold, accessLevel == 0
+                    ? "Removing access stops active delivery communication immediately. End and reconcile active deliveries first."
+                    : "Incompatible queued requests will be cancelled. Active deliveries must finish before this change can be saved.");
+                if (accessLevel == 1) ImGui.TextWrapped("View-only access cancels this supplier's queued requests for this friend.");
+                if (TraderStyle.SecondaryButton("Back to editing")) accessReview = false;
+            }
+            else
+            {
+                ImGui.Spacing(); TraderStyle.Section("Permission");
+                var level = accessLevel;
+                TraderStyle.Tabs("AccessLevel", ["No access", "View only", "Can request"], ref level);
+                if (level != accessLevel) { accessLevel = level; accessSavedMessage = ""; }
+                ImGui.TextWrapped(accessLevel == 0 ? "Hide this supplier's stock from this friend." : accessLevel == 1
+                    ? "See item counts without requesting deliveries." : "See item counts, reserve stock and start automatic deliveries.");
+                if (accessLevel != 0)
                 {
-                    if(!item.Name.Contains(friendItemFilter,StringComparison.OrdinalIgnoreCase))continue;
-                    var identity=new FriendAllowedItem(item.ItemId,item.HighQuality);var selected=allowedItems.Contains(identity);
-                    if(ImGui.Checkbox($"{item.Name}{(item.HighQuality?" HQ":"")}##{item.ItemId}-{item.HighQuality}",ref selected))
-                    {if(selected)allowedItems.Add(identity);else allowedItems.Remove(identity);confirmItemAccess=false;}
+                    ImGui.Spacing(); TraderStyle.Section("Items they can access");
+                    ImGui.SetNextItemWidth(-1);
+                    ImGui.Combo("##AccessScope", ref accessScope, "Only selected items\0All current and future items\0");
+                    if (accessScope == 1)
+                    {
+                        TraderStyle.Badge($"{accessItems.Length} items now", TraderStyle.Information);
+                        UiTone.Wrapped(TraderStyle.Gold, "New items published by this client will also be shared automatically.");
+                    }
+                    else DrawAccessItemPicker();
                 }
-                // Unpublished identities remain editable instead of being silently discarded.
-                foreach(var item in allowedItems.Where(a=>!stock.Any(s=>s.ItemId==a.ItemId&&s.HighQuality==a.HighQuality)).ToArray())
-                {var selected=true;if(ImGui.Checkbox($"{ItemName(item)} · not currently published",ref selected)){allowedItems.Remove(item);confirmItemAccess=false;}}
             }
-            ImGui.EndChild();
-            ImGui.TextWrapped($"{allowedItems.Count} selected. Items added to My stock later stay hidden until you select them here.");
+            ImGui.EndDisabled();
         }
-        if(!confirmItemAccess&&TraderStyle.PrimaryButton("Review access change"))confirmItemAccess=true;
-        if(confirmItemAccess)
+        ImGui.EndChild(); ImGui.Separator();
+        ImGui.BeginDisabled(accessSaving || plugin.Friends.Busy || plugin.Store.Busy || !AccessChanged()
+            || accessLevel != 0 && accessScope == 0 && allowedItems.Count == 0);
+        if (TraderStyle.PrimaryButton(accessSaving ? "Saving…" : accessReview ? "Apply changes" : "Save access"))
         {
-            if(friendItemMode==0)UiTone.Wrapped(UiTone.Warning,"Removing access stops active delivery communication immediately. End and reconcile any active delivery first.");
-            UiTone.Wrapped(UiTone.Info,$"{friend.Label} will have {(friendItemMode==0?"no access":friendItemMode==2?"access to all current and future items":$"access to {allowedItems.Count} selected item(s)")} from {source.Label}. Incompatible queued requests will be cancelled; active deliveries must finish first.");
-            if(friendItemMode!=0)ImGui.TextWrapped(friendCanRequest?"Can request: this friend can reserve these items and start automatic delivery.":"View only: this friend can see these items but cannot request them. Queued requests from this supplier will be cancelled.");
-            if(TraderStyle.PrimaryButton("Save access"))
-            {
-                var items=friendItemMode==2?null:allowedItems.ToArray();var enabled=friendItemMode!=0;var canRequest=friendCanRequest;
-                plugin.QueueAction(()=>plugin.Friends.SetGrant(friend.Id,source.Id,enabled,items,canRequest));editingItemAccess=null;confirmItemAccess=false;
-            }
+            if (originalAccess != null && !accessReview) accessReview = true;
+            else SaveAccess();
         }
-        ImGui.SameLine();if(TraderStyle.SecondaryButton("Cancel")){editingItemAccess=null;confirmItemAccess=false;}
-        ImGui.Separator();ImGui.PopID();
+        ImGui.EndDisabled(); ImGui.SameLine();
+        ImGui.BeginDisabled(accessSaving);
+        if (TraderStyle.SecondaryButton("Cancel")) ImGui.CloseCurrentPopup();
+        ImGui.EndDisabled(); ImGui.EndPopup();
+    }
+    private void DrawAccessItemPicker()
+    {
+        if (TraderStyle.SearchField("##AccessItemSearch", "Find an item…", ref accessFilter))
+        {
+            matchingAccessItems = accessItems.Where(i => i.Name.Contains(accessFilter.Trim(), StringComparison.OrdinalIgnoreCase)).ToArray(); accessItemPage = 0;
+        }
+        if (TraderStyle.SmallAction("Select matching")) foreach (var i in matchingAccessItems) allowedItems.Add(new(i.ItemId, i.HighQuality));
+        ImGui.SameLine(); if (TraderStyle.SmallAction("Clear matching")) foreach (var i in matchingAccessItems) allowedItems.Remove(new(i.ItemId, i.HighQuality));
+        ImGui.TextColored(TraderStyle.Accent, $"{allowedItems.Count} selected · {matchingAccessItems.Length} matching items");
+        if (accessItems.Length == 0)
+        { TraderStyle.EmptyState("No published items", "Publish this client's items in My stock first, then return here."); return; }
+        if (matchingAccessItems.Length == 0) { ImGui.TextDisabled("No matching items. Your selections are kept."); return; }
+        // Pagination bounds draw and texture lookups without nesting a second scrolling list.
+        const int pageSize = 12;
+        TraderStyle.Pagination("AccessItems", matchingAccessItems.Length, pageSize, ref accessItemPage);
+        if (ImGui.BeginTable("AccessItemsTable", 2, TraderStyle.DataTable))
+        {
+            ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch);
+            ImGui.TableSetupColumn("Published", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(90));
+            ImGui.TableHeadersRow();
+            for (var index = accessItemPage * pageSize; index < Math.Min(matchingAccessItems.Length, (accessItemPage + 1) * pageSize); index++)
+            {
+                var item = matchingAccessItems[index]; var identity = new FriendAllowedItem(item.ItemId, item.HighQuality);
+                var selected = allowedItems.Contains(identity);
+                ImGui.PushID($"{item.ItemId}-{item.HighQuality}"); ImGui.TableNextRow(); ImGui.TableNextColumn();
+                if (ImGui.Checkbox("##Allowed", ref selected)) { if (selected) allowedItems.Add(identity); else allowedItems.Remove(identity); }
+                ImGui.SameLine(); ItemIcons.Draw(item.ItemId, item.HighQuality);
+                ImGui.TextUnformatted(item.Name + (item.HighQuality ? " HQ" : ""));
+                TraderStyle.Tooltip(item.Name + (item.HighQuality ? " HQ" : ""));
+                ImGui.TableNextColumn(); ImGui.TextUnformatted(item.Quantity.ToString("N0")); ImGui.PopID();
+            }
+            ImGui.EndTable();
+        }
+        ImGui.TextDisabled("New items stay hidden until selected here.");
     }
 }

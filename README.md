@@ -4,6 +4,12 @@ Dalamud API 15 / .NET 10 plugin for two-account item transfers between game inst
 
 This is a development build with automated coverage for planning, journals, LAN transport and coordinator behavior. The new fuel queue still needs in-game validation of supplier travel, purchases and repeated deposits. The development agent has not performed live game actions.
 
+## Version 0.9.8.1 — People & PCs workspace
+
+People & PCs separates **Friends**, **Supplying clients**, **Store connections**, and host-only **Hosting**. Friends use a searchable, filtered list with a dedicated access pane; narrow windows use a compact selector. Each supplier shows its exact permission and item scope, including mixed access. Invitation creation is a focused dialog with the recipient's name, private copy action and a shortcut to their access settings.
+
+Item permissions use a dedicated editor with item icons, published counts, search, matching-only selection, pagination and a pinned Save/Cancel footer. Existing permission changes are reviewed before applying. Failed saves retain edits, acknowledged saves update the access summary, and removal requires a named confirmation. Existing credentials, stock and permissions are unchanged. No service migration is needed beyond 0.9.8.0.
+
 ## Version 0.9.8.0 — One Shop, one stock list
 
 Shop now uses My Stock publications for everyone, with no catalogue/request mode switch. Stock counts exclude reservations and show publication time and supplier availability. Owner/publisher access provides a read-only preview; reader invitations show only permitted items. My Stock no longer has a separate catalogue editor.

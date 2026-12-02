@@ -20,7 +20,7 @@ internal sealed partial class StorePanel
         {
             service.EnsureLoaded(null);
             TraderStyle.EmptyState("Invoices from your friends' stores", "Connect a friend invitation to view invoices for your completed deliveries.");
-            if (TraderStyle.PrimaryButton("Connect a store")) OpenStorePage(StorePage.People);
+            if (TraderStyle.PrimaryButton("Connect a store")) OpenStorePeople(2);
             return;
         }
         if (owedAccess == null || !invitations.Contains(owedAccess))

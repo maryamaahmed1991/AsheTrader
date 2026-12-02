@@ -9,11 +9,11 @@ internal sealed partial class StorePanel
     private int hostingPcs=2,hostingFriends=10,hostingQueue=5,hostingDaily=100000,hostingDays=7;
     private int editPcs,editFriends,editQueue,editDaily;
 
-    private void DrawHosting()
+    private void DrawHosting(bool standalone = false)
     {
         var service=plugin.Store;
         ImGui.Spacing();
-        if(!ImGui.CollapsingHeader("Hosting administration · approve other store owners###HostingAdmin"))return;
+        if(!standalone&&!ImGui.CollapsingHeader("Hosting administration · approve other store owners###HostingAdmin"))return;
         TraderStyle.Section("Hosted stores","Only you can authorize new stores on this service. Each owner manages their own stock and friends.");
         ImGui.SameLine();StoreHelp("HostingIsolation","Your service, separate stores","These invitations create independent stores. They do not grant access to your inventory, invoices, PCs or hosting controls. Each store has its own credentials. Suspending a store blocks new supplies and requests while allowing existing deliveries to finish. Usage below is operational usage, not a Cloudflare bill or guaranteed spending cap.");
         ImGui.BeginDisabled(service.Busy);
