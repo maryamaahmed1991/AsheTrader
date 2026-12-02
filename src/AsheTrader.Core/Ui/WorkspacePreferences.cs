@@ -11,6 +11,9 @@ public sealed class WorkspacePreferences
     public int StockView { get; set; }
     public int StockFilter { get; set; }
     public string StockSearch { get; set; } = "";
+    public string ProviderSearch { get; set; } = "";
+    public int ProviderFilter { get; set; }
+    public HashSet<string> CollapsedProviderWorlds { get; set; } = [];
     public int InvoiceSide { get; set; } = -1;
     public string InvoiceStoreUrl { get; set; } = "";
     public int Accent { get; set; }
@@ -29,6 +32,9 @@ public sealed class WorkspacePreferences
         StockView = Math.Clamp(StockView, 0, 2);
         StockFilter = Math.Clamp(StockFilter, 0, 2);
         StockSearch ??= "";
+        ProviderSearch ??= "";
+        ProviderFilter = Math.Clamp(ProviderFilter, 0, 2);
+        CollapsedProviderWorlds ??= [];
         InvoiceSide = Math.Clamp(InvoiceSide, -1, 1);
         Accent = Math.Clamp(Accent, 0, 4);
     }

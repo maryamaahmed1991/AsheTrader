@@ -4,9 +4,15 @@ Dalamud API 15 / .NET 10 plugin for two-account item transfers between game inst
 
 This is a development build with automated coverage for planning, journals, LAN transport and coordinator behavior. The new fuel queue still needs in-game validation of supplier travel, purchases and repeated deposits. The development agent has not performed live game actions.
 
+## Version 0.9.7.0 — Provider workspace
+
+My Stock → Providers uses the available window height, with virtualized character rows, collapsible world groups, world selection, search and All / Selected / Needs attention filters. Search, filters and collapsed worlds are remembered. Each row shows cached inventory readiness and pending selection changes; Items opens its default/custom assignments. Refresh reads AutoRetainer and Allagan Tools caches only, without logging in characters. Cache readiness is advisory, not proof of live stock or travel access.
+
+Removing providers previews affected items and updates explicit item overrides together. An override emptied by removal stays empty and blocks publishing until repaired; it never silently broadens. Restore published providers changes only provider selections, keeping item, price and meeting edits. Supply naming is now in Settings. New and established suppliers use the same workspace; the old setup guide has been removed.
+
 ## Version 0.9.6.0 — My Stock workspace
 
-Established suppliers now open a stock table with available/reserved counts, inline unit prices, per-item provider editing, and separate Providers and Settings views. First-time publishing keeps the guided setup. Search, filters and the selected stock view persist between sessions. Draft additions show unknown quantities until published; changing providers does not relabel existing counts as live draft stock.
+Suppliers open a stock table with available/reserved counts, inline unit prices, per-item provider editing, and separate Providers and Settings views. Search, filters and the selected stock view persist between sessions. Draft additions show unknown quantities until published; changing providers does not relabel existing counts as live draft stock.
 
 **Refresh counts** refreshes only the last published selection, even with automatic refresh disabled. **Review & publish changes** applies the draft selection and retains the existing delivery-pause safeguard. Prices have a separate Save action; existing request quotes and invoices are unchanged. The optional view-only catalogue remains separate.
 

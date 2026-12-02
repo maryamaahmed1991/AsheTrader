@@ -34,9 +34,11 @@ internal sealed partial class StorePanel
             plugin.QueueAction(service.RefreshSupplyOverview);
         }
         var locked = service.Busy || service.Active != null;
-        TraderStyle.Section(service.HasPublishedSupply ? service.ProfileName : "My stock", "Delivery stock · this client only");
+        TraderStyle.Section(service.HasPublishedSupply ? service.ProfileName : "My stock", stockView == 1 ? null : "Delivery stock · this client only");
         TraderStyle.Badge(!service.HasPublishedSupply ? "Not published" : service.SupplyHasChanges ? "Unpublished changes" : "Published", !service.HasPublishedSupply || service.SupplyHasChanges ? TraderStyle.Gold : TraderStyle.Success);
         ImGui.SameLine(); StoreHelp("StockWorkspaceHelp", "Your stock workspace", "Counts are hosted snapshots for this supplying client, after outstanding reservations. They are not live inventory checks. Edit items and providers, then publish changes. Refresh counts reads Allagan Tools for the last published selection without applying your draft. Friends still need delivery access in People & PCs.");
+        if (stockView != 1)
+        {
         ImGui.BeginDisabled(locked || !service.HasPublishedSupply);
         var enabled = service.Enabled;
         if (TraderStyle.Toggle("Automatic deliveries", ref enabled)) { var value = enabled; plugin.QueueAction(() => service.SetEnabled(value)); }
@@ -49,12 +51,13 @@ internal sealed partial class StorePanel
         TraderStyle.Tooltip("Read Allagan Tools and refresh the last published items and providers. Draft edits are not published. Outstanding requests may defer this refresh.");
         ImGui.EndDisabled();
         if (ImGui.GetContentRegionAvail().X >= TraderStyle.Px(600)) ImGui.SameLine();
+        }
         ImGui.BeginDisabled(locked || (service.HasPublishedSupply && !service.SupplyHasChanges && service.SupplyOverview?.Enabled != false));
         if (TraderStyle.PrimaryButton("Review & publish changes")) stockReview = !stockReview;
         ImGui.EndDisabled();
-        if (service.PublishedAt is { } published) ImGui.TextDisabled($"Inventory published {published.ToLocalTime():g}");
+        if (stockView != 1 && service.PublishedAt is { } published) ImGui.TextDisabled($"Inventory published {published.ToLocalTime():g}");
         if (service.Busy) ImGui.TextWrapped(service.Status);
-        else if (service.StockRefreshStatus.Length > 0) ImGui.TextWrapped(service.StockRefreshStatus);
+        else if (stockView != 1 && service.StockRefreshStatus.Length > 0) ImGui.TextWrapped(service.StockRefreshStatus);
         if (service.SupplyOverviewError.Length > 0) UiTone.Wrapped(UiTone.Warning, service.SupplyOverviewError);
         else if (service.ReadingSupplyOverview) ImGui.TextDisabled("Updating hosted availability…");
         if (service.SupplyOverview is { Enabled: false }) UiTone.Wrapped(UiTone.Warning, "This client's hosted offer is not enabled. Review and publish your supply selection.");
@@ -64,11 +67,7 @@ internal sealed partial class StorePanel
         if (TraderStyle.Tabs("StockViews", StockViews, ref stockView)) { plugin.Config.Ui.StockView = stockView; plugin.Save(); }
         ImGui.BeginDisabled(locked);
         if (stockView == 0) DrawSupplyTable();
-        else if (stockView == 1)
-        {
-            if (DrawSupplyProviders()) plugin.QueueAction(service.SaveSupplyDraft);
-            ImGui.TextDisabled("Per-item overrides are available by selecting an item in Items & prices.");
-        }
+        else if (stockView == 1) DrawSupplyProviders();
         else DrawSupplySettings();
         ImGui.EndDisabled();
     }
@@ -212,6 +211,11 @@ internal sealed partial class StorePanel
     private void DrawSupplySettings()
     {
         var service = plugin.Friends;
+        var name = service.Supply.Name;
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.InputTextWithHint("##SupplyName", "Supply name shown to friends", ref name, 81))
+        { service.Supply.Name = name; plugin.QueueAction(service.SaveSupplyDraft); }
+        TraderStyle.Tooltip("Name shown to friends after publishing.");
         if (DrawSupplyMeeting()) plugin.QueueAction(service.SaveSupplyDraft);
         var auto = service.AutoRefreshStock;
         if (TraderStyle.Toggle("Refresh published counts automatically", ref auto))

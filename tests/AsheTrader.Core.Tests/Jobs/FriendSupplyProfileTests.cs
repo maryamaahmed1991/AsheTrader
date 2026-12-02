@@ -11,6 +11,36 @@ public class FriendSupplyProfileTests
     };
 
     [Fact]
+    public void RemovalPreviewDoesNotMutateAndExplicitEmptyOverrideNeverBroadens()
+    {
+        var profile = Profile();
+        var impact = profile.PreviewProviderRemoval([22]);
+        Assert.Equal(2, impact.Affected.Count);
+        Assert.Equal(5110u, Assert.Single(impact.WithoutProviders).ItemId);
+        Assert.Equal(new ulong[] { 11, 22 }, profile.Providers);
+        profile.RemoveProviders([22, 22, 999]);
+        Assert.Equal(new ulong[] { 11 }, profile.Providers);
+        Assert.Null(profile.Items[0].Providers);
+        Assert.Empty(profile.Items[1].Providers!);
+        Assert.Throws<InvalidOperationException>(() => profile.ToTemplate([11, 22]));
+    }
+
+    [Fact]
+    public void RestoringProvidersKeepsOtherEditsAndDoesNotShareMutableLists()
+    {
+        var baseline = Profile(); var profile = Profile();
+        profile.RemoveProviders([22]); profile.Name = "Edited name"; profile.Meeting.X = 88;
+        profile.Items.Add(new() { ItemId = 777, Providers = [11, 33] });
+        profile.RestoreProviders(baseline);
+        Assert.Equal("Edited name", profile.Name); Assert.Equal(88, profile.Meeting.X);
+        Assert.Equal(3, profile.Items.Count);
+        Assert.Equal(new ulong[] { 22 }, profile.Items[1].Providers);
+        Assert.Equal(new ulong[] { 11 }, profile.Items[2].Providers);
+        profile.Providers.Clear(); profile.Items[1].Providers!.Clear();
+        Assert.Equal(2, baseline.Providers.Count); Assert.Single(baseline.Items[1].Providers!);
+    }
+
+    [Fact]
     public void PublishedStatusIgnoresSelectionOrderAndEquivalentProviderOverrides()
     {
         var profile=Profile();var published=profile.ToTemplate([11,22]);

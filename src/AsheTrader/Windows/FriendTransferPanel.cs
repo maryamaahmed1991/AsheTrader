@@ -8,52 +8,11 @@ namespace AsheTrader.Windows;
 
 internal sealed partial class StorePanel
 {
-    private string supplyItemSearch = "", supplyCharacterSearch = "";
+    private string supplyItemSearch = "";
     private string friendSource = "";
     private ulong friendRecipient;
     private readonly Dictionary<(uint, bool), int> friendCart = [];
     private bool confirmFriendRequest;
-    private bool DrawSupplyProviders()
-    {
-        var profile = plugin.Friends.Supply; var changed = false;
-            var name = profile.Name;
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.InputTextWithHint("##supplyName", "Name shown to friends", ref name, 81)) { profile.Name = name; changed = true; }
-            if (TraderStyle.BeginCard("SupplyProviders"))
-            {
-                ImGui.TextDisabled($"{profile.Providers.Count} providers selected · this PC only");
-                if (TraderStyle.ActionButton("Refresh AutoRetainer characters##supply")) plugin.QueueAction(plugin.Workflow.RefreshLocalRoster);
-                if (ImGui.CollapsingHeader("Choose provider characters###SupplyProvidersPicker", ImGuiTreeNodeFlags.DefaultOpen))
-                {
-                    if (TraderStyle.ActionButton("Select All##supplyProviders")) { profile.Providers = plugin.Config.Characters.Select(c => c.ContentId).Where(id => id != 0).Distinct().ToList(); changed = true; }
-                    ImGui.SameLine();
-                    if (TraderStyle.ActionButton("Select None##supplyProviders")) { profile.Providers.Clear(); changed = true; }
-                    ImGui.SetNextItemWidth(-1); ImGui.InputTextWithHint("##supplyCharacterSearch", "Filter characters or worlds…", ref supplyCharacterSearch, 100);
-                    if (ImGui.BeginChild("SupplyCharacterList", new Vector2(0, TraderStyle.Px(170)), true))
-                    {
-                        foreach (var world in plugin.Config.Characters.Where(c => string.IsNullOrWhiteSpace(supplyCharacterSearch) || $"{c.Name}@{c.World}".Contains(supplyCharacterSearch.Trim(), StringComparison.OrdinalIgnoreCase)).GroupBy(c => c.World).OrderBy(g => g.Key))
-                        {
-                            ImGui.TextColored(TraderStyle.Accent, world.Key);
-                            foreach (var character in world.OrderBy(c => c.Name))
-                            {
-                                var selected = profile.Providers.Contains(character.ContentId);
-                                if (ImGui.Checkbox($"{character.Name}##supplyProvider{character.ContentId}", ref selected))
-                                { if (selected) profile.Providers.Add(character.ContentId); else profile.Providers.Remove(character.ContentId); changed = true; }
-                            }
-                        }
-                        foreach (var missing in profile.Providers.Where(id => !plugin.Config.Characters.Any(c => c.ContentId == id)).ToArray())
-                        {
-                            UiTone.Wrapped(UiTone.Warning, $"Unavailable character {missing}"); ImGui.SameLine();
-                            if (TraderStyle.SmallAction($"Remove##missingSupply{missing}")) { profile.Providers.Remove(missing); changed = true; }
-                        }
-                    }
-                    ImGui.EndChild();
-                }
-            }
-            TraderStyle.EndCard();
-        return changed;
-    }
-
     private bool DrawSupplyMeeting()
     {
         var service = plugin.Friends; var profile = service.Supply; var changed = false;

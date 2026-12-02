@@ -11,6 +11,32 @@ public sealed class FriendSupplyProfile
     public List<FriendSupplyItem> Items { get; set; } = [];
     public TravelLocation Meeting { get; set; } = new();
 
+    public ProviderRemovalImpact PreviewProviderRemoval(IEnumerable<ulong> ids)
+    {
+        var removed = ids.ToHashSet();
+        var affected = Items.Where(i => (i.Providers ?? Providers).Any(removed.Contains)).ToArray();
+        return new(affected, affected.Where(i => !(i.Providers ?? Providers).Any(id => !removed.Contains(id))).ToArray());
+    }
+
+    public void RemoveProviders(IEnumerable<ulong> ids)
+    {
+        var removed = ids.ToHashSet();
+        Providers.RemoveAll(removed.Contains);
+        // An empty override stays explicit: never silently widen it to every remaining provider.
+        foreach (var item in Items) item.Providers?.RemoveAll(removed.Contains);
+    }
+
+    public void RestoreProviders(FriendSupplyProfile baseline)
+    {
+        Providers = baseline.Providers.ToList();
+        foreach (var item in Items)
+        {
+            var original = baseline.Items.FirstOrDefault(i => i.ItemId == item.ItemId && i.HighQuality == item.HighQuality);
+            if (original != null) item.Providers = original.Providers?.ToList();
+            else item.Providers?.RemoveAll(id => !Providers.Contains(id));
+        }
+    }
+
     public bool MatchesPublished(SavedTransferJob? template)
     {
         if(template==null||Name.Trim()!=template.Definition.Name.Trim())return false;
@@ -79,6 +105,8 @@ public sealed class FriendSupplyProfile
         X = location.X, Y = location.Y, Z = location.Z
     };
 }
+
+public sealed record ProviderRemovalImpact(IReadOnlyList<FriendSupplyItem> Affected, IReadOnlyList<FriendSupplyItem> WithoutProviders);
 
 public sealed class FriendSupplyItem
 {

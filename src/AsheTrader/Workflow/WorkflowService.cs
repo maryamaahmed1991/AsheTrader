@@ -187,6 +187,7 @@ public sealed partial class WorkflowService : IDisposable
 
     private void ImportLocalCharacters()
     {
+        RegisteredProviderIds = null;
         // Only current AutoRetainer registrations may be chosen automatically as relays.
         // Keep manually configured profiles, but do not retain stale eligibility after a failed refresh.
         foreach (var character in plugin.Config.Characters)
@@ -211,6 +212,7 @@ public sealed partial class WorkflowService : IDisposable
             character.FreeCompanyCredits = row.FreeCompanyCredits;
             character.FreeCompanyCreditsObservedAt = row.FreeCompanyCreditsObservedAt;
         }
+        RegisteredProviderIds = imported.Select(c => c.ContentId).ToHashSet();
         plugin.Save();
         RosterStatus = imported.Count == 0
             ? "AutoRetainer returned no characters. Configure this account's characters in AutoRetainer, then refresh."
@@ -240,6 +242,7 @@ public sealed partial class WorkflowService : IDisposable
         {
             var now = Environment.TickCount64;
             UpdateLocalDirectory(now);
+            UpdateProviderReadiness(now);
             if(friendOrder!=null&&plugin.Friends.AutomaticRecoveryEnabled&&peer.TransportRecoveryFailure is {Length:>0} failure)
             {plugin.Friends.HoldRecovery(failure);Pause(failure);}
             if (friendOrder == null) UpdateTrustedPairing(now);
