@@ -33,6 +33,8 @@ public sealed class MainWindow : Window, IDisposable
     private readonly TraderFonts fonts;
     private IDisposable? bodyFont;
     private readonly WorkspaceShell shell = new();
+    private readonly System.Action headerActions;
+    private readonly System.Action headerNavigation;
     private string characterFilter = "";
     private int manualView;
     private int preferencesView;
@@ -64,6 +66,8 @@ public sealed class MainWindow : Window, IDisposable
     public MainWindow(Plugin plugin) : base("Ashe's Trader###AsheTraderMain")
     {
         this.plugin = plugin;
+        headerActions = DrawPageActions;
+        headerNavigation = DrawHeaderNavigation;
         fonts = new(Plugin.PluginInterface.UiBuilder.FontAtlas);
         TraderStyle.PushHeadingFont = fonts.PushHeading;
         TraderStyle.PushTitleFont = fonts.PushTitle;
@@ -110,16 +114,16 @@ public sealed class MainWindow : Window, IDisposable
     public override void Draw()
     {
         var oldPage = selectedPage;
+        TraderStyle.SurfaceShadow(ImGui.GetCursorScreenPos(), new(ImGui.GetContentRegionAvail().X, TraderStyle.Px(56)));
         ImGui.PushStyleColor(ImGuiCol.ChildBg, TraderStyle.Surface);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(TraderStyle.Px(12), TraderStyle.Px(10)));
-        if (ImGui.BeginChild("Navigation", new Vector2(0, TraderStyle.Px(56)), false,
+        if (ImGui.BeginChild("Navigation", new Vector2(0, TraderStyle.Px(56)), true,
             ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse | ImGuiWindowFlags.AlwaysUseWindowPadding))
         {
             plugin.Config.Ui.Page = selectedPage;
             selectedPage = shell.Navigation(plugin.Config.Ui, plugin.Workflow.Connected, plugin.ActivityFeed.Overall, Version);
         }
         ImGui.EndChild(); ImGui.PopStyleVar(); ImGui.PopStyleColor();
-        ImGui.Dummy(new(0, TraderStyle.Px(4)));
         if (ImGui.BeginChild("Workspace", new Vector2(0, 0), false, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
         {
             DrawPageHeader();
@@ -128,16 +132,9 @@ public sealed class MainWindow : Window, IDisposable
             if (!string.IsNullOrEmpty(plugin.SettingsError)) UiTone.Wrapped(UiTone.Error, plugin.SettingsError);
             if (!string.IsNullOrEmpty(error))
             { UiTone.Wrapped(UiTone.Error, error); if (TraderStyle.SmallAction("Dismiss message")) error = string.Empty; }
-            if (WorkspaceNavigation.IsTransfer(selectedPage))
-            {
-                var tab = Array.IndexOf(WorkspaceNavigation.TransferPages, selectedPage);
-                if (TraderStyle.Tabs("TransferViews", WorkspaceNavigation.TransferTabs, ref tab)) selectedPage = WorkspaceNavigation.TransferPages[tab];
-            }
-            else if (selectedPage is 0 or 12)
+            if (selectedPage is 0 or 12)
             {
                 if (workflowPanel.DrawConnectionSetupEntry()) selectedPage = 0;
-                var tab = selectedPage == 12 ? 1 : 0;
-                if (!workflowPanel.ConnectionWizardVisible && TraderStyle.Tabs("ConnectionViews", ConnectionTabs, ref tab)) selectedPage = tab == 1 ? 12 : 0;
             }
             if (selectedPage <= 3) selectedPage = workflowPanel.Draw(selectedPage);
             else if (selectedPage == 13) { if (timelinePanel.Draw() is { } entry) OpenTimelineEntry(entry); }
@@ -188,35 +185,57 @@ public sealed class MainWindow : Window, IDisposable
     private void DrawPageHeader()
     {
         var route = WorkspaceNavigation.Get(selectedPage);
-        if (ImGui.BeginTable("PageHeader", 3, ImGuiTableFlags.SizingStretchProp))
+        var width = WorkspaceNavigation.IsTransfer(selectedPage) ? TraderStyle.TabsWidth(WorkspaceNavigation.TransferTabs)
+            : selectedPage switch
+            {
+                14 => ledgerPanel.PeriodSelectorWidth,
+                7 => storePanel.HeaderNavigationWidth,
+                4 => fuelPanel.HeaderNavigationWidth,
+                5 => TraderStyle.TabsWidth(PreferenceViews),
+                0 or 12 when !workflowPanel.ConnectionWizardVisible => TraderStyle.TabsWidth(ConnectionTabs),
+                _ => 0,
+            };
+        var icon = selectedPage switch { 14 => UiIcon.Receipt, 6 => UiIcon.Search, 7 => UiIcon.Store, 4 => UiIcon.Fuel, 8 => UiIcon.Tools, 0 or 12 => UiIcon.Clients, 5 => UiIcon.Settings, _ => UiIcon.Transfer };
+        var actionsWidth = TraderStyle.Px(28) + ImGui.GetStyle().ItemSpacing.X + Math.Max(TraderStyle.Px(112), ImGui.CalcTextSize("Stop all").X + TraderStyle.Px(48));
+        TraderStyle.PageHeader(route.Area, icon, route.Detail, actionsWidth, headerActions, width, width > 0 ? headerNavigation : null);
+    }
+    private void DrawHeaderNavigation()
+    {
+        if (WorkspaceNavigation.IsTransfer(selectedPage))
         {
-            ImGui.TableSetupColumn("Title", ImGuiTableColumnFlags.WidthStretch);
-            ImGui.TableSetupColumn("Help", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(32));
-            ImGui.TableSetupColumn("Stop", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(112));
-            ImGui.TableNextColumn();
-            var icon = selectedPage switch { 14 => UiIcon.Receipt, 6 => UiIcon.Search, 7 => UiIcon.Store, 4 => UiIcon.Fuel, 8 => UiIcon.Tools, 0 or 12 => UiIcon.Clients, 5 => UiIcon.Settings, _ => UiIcon.Transfer };
-            var heading = ImGui.GetCursorScreenPos();
-            TraderStyle.DrawIcon(icon,heading+new Vector2(TraderStyle.Px(15),TraderStyle.Px(16)),TraderStyle.Accent,10);
-            ImGui.Dummy(new(TraderStyle.Px(30),TraderStyle.Px(32))); ImGui.SameLine();
-            using (fonts.PushTitle())
-            { ImGui.AlignTextToFramePadding(); ImGui.TextUnformatted(route.Area); }
-            TraderStyle.Tooltip(route.Detail);
-            ImGui.TableNextColumn();
-            var helpIndex = selectedPage is 11 or 12 or 14 ? 5 : selectedPage;
-            var pose = selectedPage switch { 0 => MascotPose.Welcome, 1 or 2 => MascotPose.Parcel, 4 => MascotPose.Fuel, 7 => MascotPose.Coin, _ => MascotPose.Cozy };
-            MascotGuide.HelpButton("PageHelp", () => plugin.Mascot.Get(pose), route.Title, selectedPage == 14 ? LedgerPanel.Help : selectedPage == 13 ? "A local timeline of task milestones. Select a row to inspect it and open its workspace. Notifications are optional; shared events appear when their store data refreshes." : PageHelp[helpIndex], plugin.Config.ShowMascotIllustrations);
-            ImGui.TableNextColumn();
-            ImGui.BeginDisabled(!plugin.Trader.IsRunning && !plugin.Fuel.Active && !(plugin.Workflow.Busy || plugin.Listings.Busy) && !plugin.FuelQueue.Active && !plugin.Utilities.Active);
-            if (TraderStyle.DangerButton("Stop all", new(-1, 32))) plugin.QueueAction(plugin.StopAll);
-            ImGui.EndDisabled();
-            TraderStyle.Tooltip("Immediately stop actions on this PC and pause the paired workflow. Saved progress is retained.");
-            ImGui.EndTable();
+            var tab = Array.IndexOf(WorkspaceNavigation.TransferPages, selectedPage);
+            if (TraderStyle.Tabs("TransferViews", WorkspaceNavigation.TransferTabs, ref tab, bottomSpacing: false)) selectedPage = WorkspaceNavigation.TransferPages[tab];
         }
-        ImGui.Dummy(new(0, TraderStyle.Px(8)));
+        else if (selectedPage == 14) ledgerPanel.DrawPeriodSelector();
+        else if (selectedPage == 7) storePanel.DrawHeaderNavigation();
+        else if (selectedPage == 4) fuelPanel.DrawHeaderNavigation();
+        else if (selectedPage == 5)
+        {
+            if (TraderStyle.Tabs("PreferenceViews", PreferenceViews, ref preferencesView, bottomSpacing: false))
+            { plugin.Config.Ui.PreferencesView = preferencesView; plugin.Save(); }
+        }
+        else if (selectedPage is 0 or 12)
+        {
+            var tab = selectedPage == 12 ? 1 : 0;
+            if (TraderStyle.Tabs("ConnectionViews", ConnectionTabs, ref tab, bottomSpacing: false)) selectedPage = tab == 1 ? 12 : 0;
+        }
+    }
+    private void DrawPageActions()
+    {
+        var route = WorkspaceNavigation.Get(selectedPage);
+        var helpIndex = selectedPage is 11 or 12 or 14 ? 5 : selectedPage;
+        var pose = selectedPage switch { 0 => MascotPose.Welcome, 1 or 2 => MascotPose.Parcel, 4 => MascotPose.Fuel, 7 => MascotPose.Coin, _ => MascotPose.Cozy };
+        var top = ImGui.GetCursorPosY();
+        ImGui.SetCursorPosY(top + TraderStyle.Px(4));
+        MascotGuide.HelpButton("PageHelp", () => plugin.Mascot.Get(pose), route.Title, selectedPage == 14 ? LedgerPanel.Help : selectedPage == 13 ? "A local timeline of task milestones. Select a row to inspect it and open its workspace. Notifications are optional; shared events appear when their store data refreshes." : PageHelp[helpIndex], plugin.Config.ShowMascotIllustrations);
+        ImGui.SameLine(); ImGui.SetCursorPosY(top);
+        ImGui.BeginDisabled(!plugin.Trader.IsRunning && !plugin.Fuel.Active && !(plugin.Workflow.Busy || plugin.Listings.Busy) && !plugin.FuelQueue.Active && !plugin.Utilities.Active);
+        if (TraderStyle.DangerButton("Stop all", new(-1, 32))) plugin.QueueAction(plugin.StopAll);
+        ImGui.EndDisabled();
+        TraderStyle.Tooltip("Immediately stop actions on this PC and pause the paired workflow. Saved progress is retained.");
     }
     private void DrawPreferences()
     {
-        if (TraderStyle.Tabs("PreferenceViews", PreferenceViews, ref preferencesView)) { plugin.Config.Ui.PreferencesView = preferencesView; plugin.Save(); }
         if (preferencesView == 0)
         {
             TraderStyle.Appearance(plugin.Config.Ui, plugin.Save);

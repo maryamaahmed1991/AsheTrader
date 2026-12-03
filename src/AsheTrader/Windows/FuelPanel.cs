@@ -58,15 +58,27 @@ internal sealed partial class FuelPanel(Plugin plugin)
     private bool TransferLocked => plugin.Workflow.Busy || plugin.Workflow.Run is { Step: not Workflow.CoordinatorStep.Finished };
     private bool SettingsLocked => TransferLocked || (plugin.FuelQueue.HasUnfinishedRun || plugin.Utilities.HasUnfinishedRun) || plugin.Trader.IsRunning || plugin.Fuel.Active;
 
+    internal float HeaderNavigationWidth => TraderStyle.TabsWidth(FuelTabs);
+
+    internal void DrawHeaderNavigation()
+    {
+        UpdateActiveView();
+        if (TraderStyle.Tabs("FuelViews", FuelTabs, ref page, bottomSpacing: false)) { plugin.Config.Ui.FuelPage = page; plugin.Save(); }
+    }
+
+    private void UpdateActiveView()
+    {
+        if (plugin.FuelQueue.Active && !wasRunning) page = 2;
+        wasRunning = plugin.FuelQueue.Active;
+    }
+
     internal void Draw()
     {
         if (Interlocked.Exchange(ref diagnosticsToCopy, null) is { } report)
         { ImGui.SetClipboardText(report); diagnosticsCopied = true; }
         if (!SettingsLocked && (!requestedRefresh || Environment.TickCount64 >= refreshAfter)) Refresh();
-        if (plugin.FuelQueue.Active && !wasRunning) { page = 2; }
-        wasRunning = plugin.FuelQueue.Active;
+        UpdateActiveView();
         ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(TraderStyle.Px(8), TraderStyle.Px(8)));
-        if (TraderStyle.Tabs("FuelViews", FuelTabs, ref page)) { plugin.Config.Ui.FuelPage = page; plugin.Save(); }
         ImGui.PushID(page);
         if (ImGui.BeginChild("FuelViewContent", new Vector2(0, 0)))
         {

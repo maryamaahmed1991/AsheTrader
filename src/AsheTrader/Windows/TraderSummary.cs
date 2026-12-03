@@ -59,11 +59,12 @@ internal static partial class TraderStyle
         var width = Math.Max(1, ImGui.GetContentRegionAvail().X);
         var height = compact ? Px(88) : Px(134);
         var background = hero ? AccentSurface : Surface;
+        SurfaceShadow(ImGui.GetCursorScreenPos(), new(width, height));
         ImGui.PushStyleColor(ImGuiCol.ChildBg, background);
         ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding, Px(SurfaceRadius));
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(Px(18), Px(16)));
         ImGui.PushID(id);
-        if (ImGui.BeginChild("Content", new(width, height), false, ImGuiWindowFlags.AlwaysUseWindowPadding | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
+        if (ImGui.BeginChild("Content", new(width, height), true, ImGuiWindowFlags.AlwaysUseWindowPadding | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
         {
             var p = ImGui.GetCursorScreenPos();
             DrawIcon(icon, p + new Vector2(Px(8), ImGui.GetTextLineHeight() * .5f), hero ? Accent : Muted, 7);
@@ -84,18 +85,25 @@ internal static partial class TraderStyle
         ImGui.EndChild(); ImGui.PopID(); ImGui.PopStyleVar(2); ImGui.PopStyleColor();
     }
 
+    internal static float SegmentedWidth(IReadOnlyList<string> labels)
+    {
+        var width = ImGui.GetStyle().ItemSpacing.X * Math.Max(0, labels.Count - 1);
+        for (var i = 0; i < labels.Count; i++) width += ImGui.CalcTextSize(labels[i]).X + Px(36);
+        return width;
+    }
     internal static bool Segmented(string id, IReadOnlyList<string> labels, ref int selected)
     {
         ImGui.PushID(id); ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, Px(18));
-        ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(Px(18), Px(8)));
+        ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(Px(18), FramePaddingY));
         var changed = false;
         for (var i = 0; i < labels.Count; i++)
         {
-            if (i > 0) NextAction(ImGui.CalcTextSize(labels[i]).X / Scale + 40);
+            if (i > 0) NextAction(ImGui.CalcTextSize(labels[i]).X / Scale + 36);
             ImGui.PushStyleColor(ImGuiCol.Button, i == selected ? AccentSurface : Elevated);
             ImGui.PushStyleColor(ImGuiCol.Text, i == selected ? Accent : Muted);
+            ImGui.PushStyleColor(ImGuiCol.Border, i == selected ? Accent : Outline);
             if (ImGui.Button(labels[i])) { selected = i; changed = true; }
-            ImGui.PopStyleColor(2);
+            ImGui.PopStyleColor(3);
         }
         ImGui.PopStyleVar(2); ImGui.PopID(); return changed;
     }

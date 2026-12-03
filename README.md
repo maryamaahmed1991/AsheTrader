@@ -4,6 +4,12 @@ Dalamud API 15 / .NET 10 plugin for two-account item transfers between game inst
 
 This is a development build with automated coverage for planning, journals, LAN transport and coordinator behavior. The new fuel queue still needs in-game validation of supplier travel, purchases and repeated deposits. The development agent has not performed live game actions.
 
+## Version 0.12.1.0 — Clearer boundaries and compact headers
+
+Ledger → Items now has one saved-list dropdown with **Edit** on its right. The editor holds naming, item filters, creation and deletion; **Save & use** applies the edits together, while **Cancel** discards them. Lists remain view filters and never delete recorded history.
+
+Daily/Monthly is centered alongside Ledger and Stop all. Transfers, Stores, Fuel, Connections and Settings use the same responsive header arrangement for their page tabs; smaller windows keep a separate centered row. Warm charcoal outlines and subtle surface shadows make summaries, panels, inputs and selected controls distinct. Standard inputs, dropdowns and buttons share a consistent height. Existing preferences and task behavior are preserved.
+
 ## Version 0.12.0.0 — Rose Atelier
 
 A coordinated UI refresh brings warm rose and cream surfaces, rounded controls, larger rasterized headings and totals, full-width workspaces and adaptive top navigation. Transfers, Inventory, Ledger, Stores, Fuel, Utilities, Connections and Settings share one design system. Dark mode, accent selection, text sizes and higher contrast remain available under **More → Settings → Appearance**; existing preferences are preserved.

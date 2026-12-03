@@ -1,6 +1,6 @@
 # Rose Atelier — UI implementation handoff
 
-Use this document when another chat extends Ashe’s Trader or applies the same design approach to a second Dalamud plugin. Rose Atelier is the user-approved direction, implemented in **0.12.0.0**. It supersedes the older slate/sidebar visual direction in `ui-design.md`; existing product behavior is preserved.
+Use this document when another chat extends Ashe’s Trader or applies the same design approach to a second Dalamud plugin. Rose Atelier is the user-approved direction, implemented in **0.12.0.0** and refined in **0.12.1.0**. It supersedes the older slate/sidebar visual direction in `ui-design.md`; existing product behavior is preserved.
 
 ## Start here
 
@@ -10,7 +10,7 @@ The local checkout is `C:/Users/Bahaa/Documents/Codex/2026-11-08/oka/outputs/Ash
 
 ## The approved visual direction
 
-Warm rose-tinted light canvas, white work surfaces, rounded pills, one confident primary action, large readable information and subtle separation. Use restrained color: the accent identifies selection/action; green identifies gains/success, red losses/errors, amber attention/treasure valuation, blue information. Include a label or sign; color alone never carries meaning. Keep help behind (i) controls. Critical warnings, permission consequences, stale data, progress and errors remain visible.
+Warm rose-tinted light canvas, white work surfaces, rounded pills, one confident primary action and large readable information. The user's in-game review requested clearer delineation: use visible warm charcoal outlines and small shadows for major surfaces. Keep table separators quieter than control boundaries. Use restrained color: the accent identifies selection/action; green identifies gains/success, red losses/errors, amber attention/treasure valuation, blue information. Include a label or sign; color alone never carries meaning. Keep help behind (i) controls. Critical warnings, permission consequences, stale data, progress and errors remain visible.
 
 Dark mode is equally supported. Existing dark/accent/text-size/contrast preferences are preserved; first-time defaults are light, Rose accent and Comfortable text. Do not reset someone’s settings to force the new look. Mascots remain in optional help popups.
 
@@ -35,6 +35,9 @@ Spacing follows 4/8/12/16/20/24 logical units. Controls are normally at least 36
 
 - Persistent horizontal navigation: Transfers, Inventory, Stores, Fuel, Ledger. More contains Utilities, Timeline, Connections and Settings. Narrow layouts show a named workspace selector. Search/Ctrl+K reaches every route. Route IDs and previous subpages are retained.
 - Page heading and emergency Stop all stay at the shell level. A panel should not repeat the page title.
+- `PageHeader` places short view selectors in the true horizontal center, with equal space reserved on both sides for the title and trailing actions. If the measured controls cannot fit, they move to a centered next row. Width arguments are physical pixels. Use `TabsWidth` or `SegmentedWidth`, and `Tabs(..., bottomSpacing: false)` inside headers. Preserve help and Stop all at every supported size.
+- `Outline` is the visible edge token; `Border` is the quieter table/separator token. Native frames have a one-logical-unit outline (1.5 in higher contrast). Do not double-draw borders around native buttons. Transparent navigation controls opt out; selected pills keep an accent outline. `SurfaceShadow` is supplementary, never the only boundary. Dark mode uses a lighter edge rather than black.
+- Standard frame padding is derived from the selected body font and 36-unit control height. Dropdowns and adjacent action buttons should share top and bottom edges; do not reintroduce fixed six-unit vertical padding in individual panels.
 - Use one primary working surface for a related region. `BeginSurface`/`EndSurface` are auto-height using a single-column table and draw channels compatible with these ImGui bindings. **Never nest surfaces**, always call EndSurface even if BeginSurface is false, and never early-return across an open scope. Surfaces use the parent scroll; they are not independent scroll containers.
 - `PrimaryButton`, `SecondaryButton`, `DangerButton`, `ActionButton` preserve native keyboard/mouse and disabled behavior. Custom drawing decorates the native hit target. Labels wrap when necessary. Keep short visible verbs with icons; icon-only controls need tooltips.
 - `Tabs` use selected pills and collapse to a selector if labels cannot fit. `Segmented` provides short choices. Do not create a bespoke styling system for each panel.
@@ -43,6 +46,7 @@ Spacing follows 4/8/12/16/20/24 logical units. Controls are normally at least 36
 - `Toggle` includes its full wrapped label in the native hit target.
 - `Guide`/`Help` provide on-demand explanation. `StatusLine`, `Badge`, `Loading`, `EmptyState`, and `UiTone.Progress` distinguish states. Animate only actual pending work.
 - `SummaryBubble` uses prominent rasterized numbers; only the primary summary receives the accent surface. Values remain readable when a smaller font tier is needed.
+- Saved Ledger lists are a single dropdown plus Edit. List management belongs in a bounded modal with a visible Save & use / Cancel footer. Edit copies the lists; changing names, filters or deleting drafts does not affect live preferences until Save. Recorded history is independent of these view filters.
 - Use `DataTable`, stable row IDs, frozen headers and right-aligned amounts. Large sources need pagination or virtualization, cached filtering/sorting and bounded item texture loads. Secondary details stack or move into selected-row details at narrow widths.
 - Confirm destructive/irreversible operations with the target and consequences. Do not add confirmation to harmless browsing or reversible selection.
 

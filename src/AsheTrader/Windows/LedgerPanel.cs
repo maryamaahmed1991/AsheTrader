@@ -9,7 +9,12 @@ internal sealed class LedgerPanel(Plugin plugin)
 {
     internal const string Help = "The Ledger reads Allagan Tools caches once a minute, without logging characters in. Opening stock and newly discovered storage are baselines, not earnings. Changes are dated when detected, not when they happened in game. Gil and item changes remain unclassified unless evidence exists. Confirmed Ashe's Trader movements between both tracked accounts are excluded from combined gains/losses when both observations are available. Other internal movements still cancel in net totals after both caches update. Offline or missing storage keeps its last balance. Treasure value uses NPC sale prices; it is not additional gil income. Saved lists only filter the view and never reset recording.";
     private DateOnly date = DateOnly.FromDateTime(DateTime.Now);
-    private string dateText = DateTime.Now.ToString("yyyy-MM-dd"), dateError = "", listName = "";
+    private string dateText = DateTime.Now.ToString("yyyy-MM-dd"), dateError = "";
+    private List<SavedItemSearch>? listDrafts;
+    private Guid? editingList;
+    private string customDraftQuery = "";
+    private bool showListEditor;
+    private bool listDraftsValid;
     private int revision = -1, page, historyPage, sort;
     private string filterKey = "";
     private LedgerRow[] rows = [], filtered = [], treasureRows = [];
@@ -64,11 +69,15 @@ internal sealed class LedgerPanel(Plugin plugin)
         }
         ImGui.EndChild();
     }
-    private void DrawControls()
+    internal float PeriodSelectorWidth => TraderStyle.SegmentedWidth(Periods);
+    internal void DrawPeriodSelector()
     {
         var p = plugin.Config.Ledger; var period = p.Monthly ? 1 : 0;
         if (TraderStyle.Segmented("LedgerPeriod", Periods, ref period)) { p.Monthly = period == 1; page = historyPage = 0; plugin.Save(); }
-        TraderStyle.NextAction(295);
+    }
+    private void DrawControls()
+    {
+        var p = plugin.Config.Ledger;
         ImGui.BeginGroup();
         ImGui.BeginDisabled(date <= new DateOnly(2020, 1, 1));
         if (TraderStyle.SecondaryButton("<##LedgerPrevious", new(32, 0))) MoveDate(-1);
@@ -339,45 +348,112 @@ internal sealed class LedgerPanel(Plugin plugin)
     {
         var p = plugin.Config.Ledger;
         var saved = p.Lists.FirstOrDefault(l => l.Id == p.SelectedList);
-        TraderStyle.Guide("Item watchlist", "Search comma-separated item names, or open a saved watchlist. Select any item for opening stock, gains, losses, coverage adjustments and recent observations. Lists only filter your view; all history keeps recording.");
-        var query = p.Query;
-        if (TraderStyle.SearchField("##LedgerItemsSearch", "Find items… ceruleum, coke, sap", ref query)) { p.Query = query; page = 0; plugin.Save(); }
-        ImGui.SetNextItemWidth(Math.Min(TraderStyle.Px(320), ImGui.GetContentRegionAvail().X));
-        if (ImGui.BeginCombo("##LedgerList", saved?.Name ?? "All items / custom filter"))
+        var label = saved == null ? p.Query.Length == 0 ? "All items" : "Custom filter"
+            : saved.Name + (saved.Query == p.Query ? "" : " · modified");
+        var editWidth = Math.Max(TraderStyle.Px(84), ImGui.CalcTextSize("Edit").X + TraderStyle.Px(48));
+        var gap = ImGui.GetStyle().ItemSpacing.X;
+        ImGui.SetNextItemWidth(Math.Max(TraderStyle.Px(100), ImGui.GetContentRegionAvail().X - editWidth - gap));
+        if (ImGui.BeginCombo("##LedgerList", label))
         {
-            if (ImGui.Selectable("All items", saved == null)) { p.SelectedList = null; p.Query = ""; page = 0; plugin.Save(); }
+            if (ImGui.Selectable("All items", saved == null && p.Query.Length == 0)) { p.SelectedList = null; p.Query = ""; page = 0; plugin.Save(); }
             foreach (var list in p.Lists) if (ImGui.Selectable($"{list.Name}##{list.Id}", saved == list)) { p.SelectedList = list.Id; p.Query = list.Query; page = 0; plugin.Save(); }
             ImGui.EndCombo();
         }
-        TraderStyle.NextAction("Save as new list");
-        if (TraderStyle.SecondaryButton("Save as new list")) { listName = ""; ImGui.OpenPopup("Ledger list name"); }
-        if (saved != null && p.Query != saved.Query) ImGui.TextColored(TraderStyle.Gold, "Unsaved watchlist changes");
-        if (saved != null && ImGui.CollapsingHeader("Manage saved list"))
-        {
-            if (TraderStyle.SecondaryButton("Update list")) { saved.Query = p.Query; plugin.Save(); }
-            TraderStyle.NextAction(110);
-            if (TraderStyle.SecondaryButton("Rename list")) { listName = saved.Name; ImGui.OpenPopup("Rename ledger list"); }
-            TraderStyle.NextAction(110);
-            if (TraderStyle.ConfirmButton("LedgerDelete", "Delete list", "Delete this saved list?", "Only the shortcut is removed. All recorded item history remains available.", "Delete list"))
-            { p.Lists.Remove(saved); p.SelectedList = null; plugin.Save(); }
-        }
-        EditListPopup("Ledger list name", false); EditListPopup("Rename ledger list", true);
+        TraderStyle.Tooltip(label + (p.Query.Length == 0 ? " · showing every item" : " · " + p.Query));
+        ImGui.SameLine();
+        if (TraderStyle.SecondaryButton("Edit##LedgerLists", new(editWidth / TraderStyle.Scale, 0))) OpenListEditor();
+        TraderStyle.Tooltip("Create, rename, update or delete item lists. Recorded history is unchanged.");
+        DrawListEditor();
     }
-    private void EditListPopup(string title, bool rename)
+    private void OpenListEditor()
     {
-        if (!ImGui.BeginPopup(title)) return;
         var p = plugin.Config.Ledger;
-        ImGui.InputText("Name", ref listName, 80);
-        var name = listName.Trim(); var target = p.Lists.FirstOrDefault(l => l.Id == p.SelectedList);
-        var duplicate = p.Lists.Any(l => (!rename || l != target) && l.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
-        if (duplicate) ImGui.TextColored(TraderStyle.Gold, "A list already uses this name.");
-        ImGui.BeginDisabled(name.Length == 0 || duplicate || rename && target == null);
-        if (TraderStyle.PrimaryButton("Save list"))
+        listDrafts = p.Lists.Select(l => new SavedItemSearch { Id = l.Id, Name = l.Name, Query = l.Query }).ToList();
+        editingList = p.SelectedList;
+        customDraftQuery = p.Query;
+        if (listDrafts.FirstOrDefault(l => l.Id == editingList) is { } saved) saved.Query = p.Query;
+        else editingList = null;
+        listDraftsValid = ValidListDrafts();
+        showListEditor = true;
+    }
+    private void NewListDraft()
+    {
+        if (listDrafts == null) return;
+        var query = listDrafts.FirstOrDefault(l => l.Id == editingList)?.Query ?? customDraftQuery;
+        var name = "New list";
+        for (var suffix = 2; listDrafts.Any(l => l.Name.Equals(name, StringComparison.OrdinalIgnoreCase)); suffix++) name = "New list " + suffix;
+        var draft = new SavedItemSearch { Name = name, Query = query };
+        listDrafts.Add(draft); editingList = draft.Id; listDraftsValid = ValidListDrafts();
+    }
+    private bool ValidListDrafts()
+    {
+        if (listDrafts == null) return false;
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        return listDrafts.All(l => l.Name.Trim().Length > 0 && names.Add(l.Name.Trim()));
+    }
+    private void SaveListDrafts()
+    {
+        if (!ValidListDrafts()) return;
+        var p = plugin.Config.Ledger;
+        foreach (var draft in listDrafts!) draft.Name = draft.Name.Trim();
+        p.Lists = listDrafts!;
+        p.SelectedList = editingList;
+        p.Query = listDrafts!.FirstOrDefault(l => l.Id == editingList)?.Query ?? customDraftQuery;
+        page = 0; plugin.Save(); listDrafts = null;
+    }
+    private void DrawListEditor()
+    {
+        if (showListEditor) { ImGui.OpenPopup("Item lists###LedgerListEditor"); showListEditor = false; }
+        TraderStyle.DialogSize(600, 450);
+        if (!ImGui.BeginPopupModal("Item lists###LedgerListEditor", ImGuiWindowFlags.NoResize)) return;
+        if (listDrafts == null) { ImGui.CloseCurrentPopup(); ImGui.EndPopup(); return; }
+        var footerWidth = ImGui.CalcTextSize("Save & use").X + ImGui.CalcTextSize("Cancel").X + TraderStyle.Px(110);
+        ImGui.BeginChild("LedgerListFields", new(0, -TraderStyle.Px(ImGui.GetContentRegionAvail().X >= footerWidth ? 62 : 108)));
+        TraderStyle.Guide("Manage item lists", "Lists filter this view; all item history keeps recording. Edit several lists before saving. Cancel discards every change made in this window. Partial names work, separated by commas. Leave the item names blank to show all items.");
+        var draft = listDrafts.FirstOrDefault(l => l.Id == editingList);
+        var newWidth = Math.Max(TraderStyle.Px(112), ImGui.CalcTextSize("New list").X + TraderStyle.Px(48));
+        ImGui.SetNextItemWidth(Math.Max(TraderStyle.Px(100), ImGui.GetContentRegionAvail().X - newWidth - ImGui.GetStyle().ItemSpacing.X));
+        if (ImGui.BeginCombo("##LedgerEditorSelection", draft?.Name is { Length: > 0 } previewName ? previewName : draft == null ? "Custom filter / all items" : "Unnamed list"))
         {
-            if (rename) target!.Name = name;
-            else { var list = new SavedItemSearch { Name = name, Query = p.Query }; p.Lists.Add(list); p.SelectedList = list.Id; }
-            plugin.Save(); ImGui.CloseCurrentPopup();
+            if (ImGui.Selectable("Custom filter / all items", editingList == null)) editingList = null;
+            foreach (var candidate in listDrafts)
+                if (ImGui.Selectable((candidate.Name.Length == 0 ? "Unnamed list" : candidate.Name) + "##" + candidate.Id, candidate.Id == editingList)) editingList = candidate.Id;
+            ImGui.EndCombo();
         }
-        ImGui.EndDisabled(); ImGui.SameLine(); if (TraderStyle.SecondaryButton("Cancel")) ImGui.CloseCurrentPopup(); ImGui.EndPopup();
+        ImGui.SameLine();
+        if (TraderStyle.SecondaryButton("New list", new(newWidth / TraderStyle.Scale, 0))) NewListDraft();
+        TraderStyle.Tooltip("Create a new list using the current item names.");
+        draft = listDrafts.FirstOrDefault(l => l.Id == editingList);
+        if (draft != null)
+        {
+            var name = draft.Name;
+            TraderStyle.FieldLabel("List name");
+            if (ImGui.InputText("##LedgerDraftName", ref name, 80)) { draft.Name = name; listDraftsValid = ValidListDrafts(); }
+            if (name.Trim().Length == 0) UiTone.Wrapped(TraderStyle.Gold, "Give this list a name.");
+            else if (listDrafts.Any(l => l != draft && l.Name.Trim().Equals(name.Trim(), StringComparison.OrdinalIgnoreCase)))
+                UiTone.Wrapped(TraderStyle.Gold, "Another list already uses this name.");
+        }
+        var query = draft?.Query ?? customDraftQuery;
+        TraderStyle.FieldLabel("Item names · comma-separated, partial matches");
+        if (ImGui.InputTextWithHint("##LedgerDraftQuery", "ceruleum, coke, hardened sap", ref query, ItemSearchQuery.MaximumQueryLength))
+        { if (draft != null) draft.Query = query; else customDraftQuery = query; }
+        if (TraderStyle.SmallAction("Show all items")) { if (draft != null) draft.Query = ""; else customDraftQuery = ""; }
+        if (draft != null)
+        {
+            ImGui.Spacing(); ImGui.Separator(); ImGui.Spacing();
+            if (TraderStyle.ConfirmButton("LedgerDeleteDraft", "Delete list…", "Delete this item list?",
+                    $"Remove “{draft.Name}”? Recorded history is kept. The deletion is applied only when you save this window.", "Delete list"))
+            { listDrafts.Remove(draft); editingList = null; customDraftQuery = draft.Query; listDraftsValid = ValidListDrafts(); }
+        }
+        var valid = listDraftsValid;
+        if (!valid) UiTone.Wrapped(TraderStyle.Gold, "Each list needs a unique, non-empty name before saving.");
+        ImGui.EndChild();
+        ImGui.Separator();
+        ImGui.BeginDisabled(!valid);
+        if (TraderStyle.PrimaryButton("Save & use")) { SaveListDrafts(); ImGui.CloseCurrentPopup(); }
+        ImGui.EndDisabled(); TraderStyle.NextAction("Cancel");
+        if (TraderStyle.SecondaryButton("Cancel")) { listDrafts = null; ImGui.CloseCurrentPopup(); }
+        TraderStyle.Tooltip("Discard all edits made in this window.");
+        ImGui.EndPopup();
     }
 }

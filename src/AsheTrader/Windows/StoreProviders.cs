@@ -201,7 +201,13 @@ internal sealed partial class StorePanel
         var hovered = ImGui.IsItemHovered();
         TraderStyle.Tooltip($"{row.Name}@{row.World}\n{row.Account}{(row.Company.Length > 0 ? $" · FC: {row.Company}" : "")}\n{row.Detail}\nCharacter ID: {row.Id}");
         var draw = ImGui.GetWindowDrawList();
-        if (selected || hovered) draw.AddRectFilled(p, p + new Vector2(mainWidth, rowHeight), ImGui.GetColorU32(selected ? TraderStyle.Elevated : TraderStyle.Surface), TraderStyle.Px(10));
+        if (selected || hovered)
+        {
+            draw.AddRectFilled(p, p + new Vector2(mainWidth, rowHeight), ImGui.GetColorU32(selected ? TraderStyle.Elevated : TraderStyle.Surface), TraderStyle.Px(10));
+            var inset = new Vector2(TraderStyle.Px(.5f));
+            draw.AddRect(p + inset, p + new Vector2(mainWidth, rowHeight) - inset,
+                ImGui.GetColorU32(selected ? TraderStyle.Accent : TraderStyle.Border), TraderStyle.Px(10), ImDrawFlags.None, TraderStyle.Px(1));
+        }
         var box = p + new Vector2(TraderStyle.Px(8), (rowHeight - TraderStyle.Px(18)) * .5f);
         draw.AddRect(box, box + new Vector2(TraderStyle.Px(18)), ImGui.GetColorU32(selected ? TraderStyle.Accent : TraderStyle.Muted), TraderStyle.Px(3));
         if (selected)

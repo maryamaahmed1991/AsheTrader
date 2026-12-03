@@ -6,7 +6,7 @@
 2. Open Ledger. Recording is enabled by default. Initial complete cached character/retainer inventories become opening stock; no character logins or game actions are performed.
 3. Choose Daily or Monthly, a date, and all tracked accounts or a single account. Dates use this computer's local timezone. The period includes its starting midnight and excludes the next day/month's midnight.
 4. Overview shows gil holdings, observed gil change, treasure value and selectable observations. Items shows current quantity, net change, gains, losses, opening stock and baseline adjustments. NQ/HQ remain separate.
-5. In Items, enter partial names separated by commas, then Save as new list. Use the selector to switch, Update list to save filter edits, Rename list, or Delete list. Lists are local shortcuts over the complete recorded history; none of these operations resets or limits recording.
+5. In Items, use the dropdown to switch saved lists or show All items. **Edit** opens the list editor: choose an existing list or **New list**, set its name and comma-separated partial item names, then **Save & use**. You can edit several lists before saving; **Cancel** discards all changes. **Delete list** asks for confirmation and takes effect only after saving. Lists are local shortcuts over the complete recorded history; none of these operations resets or limits recording.
 
 ## Accounting rules
 

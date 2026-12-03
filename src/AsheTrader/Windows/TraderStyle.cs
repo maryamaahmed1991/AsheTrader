@@ -12,8 +12,13 @@ internal static partial class TraderStyle
     internal static Vector4 Sidebar => DarkMode ? new(.169f, .133f, .169f, 1) : new(.965f, .929f, .949f, 1);
     internal static Vector4 Surface => DarkMode ? new(.188f, .153f, .188f, 1) : Vector4.One;
     internal static Vector4 Elevated => DarkMode ? new(.231f, .184f, .224f, 1) : new(.973f, .949f, .961f, 1);
-    internal static Vector4 Border => DarkMode ? (highContrast ? new(.49f, .42f, .49f, 1) : new(.286f, .224f, .286f, 1))
-        : (highContrast ? new(.54f, .46f, .52f, 1) : new(.918f, .867f, .902f, 1));
+    // Separators are quieter than the edges of controls and surfaces.
+    internal static Vector4 Border => DarkMode ? (highContrast ? new(.56f, .48f, .54f, 1) : new(.37f, .30f, .35f, 1))
+        : (highContrast ? new(.48f, .40f, .46f, 1) : new(.78f, .72f, .76f, 1));
+    internal static Vector4 Outline => DarkMode ? (highContrast ? new(.72f, .65f, .70f, 1) : new(.51f, .43f, .49f, 1))
+        : (highContrast ? new(.36f, .30f, .35f, 1) : new(.58f, .51f, .56f, 1));
+    internal static Vector4 Shadow => new(0, 0, 0, DarkMode ? .20f : .08f);
+    internal static float OutlineWidth => Px(highContrast ? 1.5f : 1);
     internal static Vector4 Text => DarkMode ? new(.969f, .929f, .957f, 1) : new(.208f, .165f, .208f, 1);
     internal static Vector4 Muted => DarkMode ? (highContrast ? new(.86f, .80f, .84f, 1) : new(.784f, .714f, .769f, 1))
         : (highContrast ? new(.32f, .26f, .31f, 1) : new(.451f, .380f, .439f, 1));
@@ -43,6 +48,7 @@ internal static partial class TraderStyle
     internal static float FontPixels(int size) => size switch { 0 => 18, 2 => 23, _ => 20 };
     internal static float Scale => ImGuiHelpers.GlobalScale * TextScale;
     internal static float Px(float value) => value * Scale;
+    internal static float FramePaddingY => Math.Max(Px(6), (Px(ControlHeight) - ImGui.GetFontSize()) * .5f);
     private static readonly Stack<bool> Sections = [];
     private static readonly Stack<(Vector2 Start, float Width, bool Open)> Surfaces = [];
     internal static ThemeScope Theme(int accent = 3, bool contrast = false, bool darkMode = false, int textSize = 1)
@@ -108,9 +114,20 @@ internal static partial class TraderStyle
         var draw = ImGui.GetWindowDrawList();
         draw.ChannelsSetCurrent(0);
         if (surface.Open)
-            draw.AddRectFilled(surface.Start, new(surface.Start.X + surface.Width, ImGui.GetCursorScreenPos().Y - ImGui.GetStyle().ItemSpacing.Y),
-                ImGui.GetColorU32(Surface), Px(SurfaceRadius));
+        {
+            var end = new Vector2(surface.Start.X + surface.Width, ImGui.GetCursorScreenPos().Y - ImGui.GetStyle().ItemSpacing.Y);
+            SurfaceShadow(surface.Start, end - surface.Start);
+            draw.AddRectFilled(surface.Start, end, ImGui.GetColorU32(Surface), Px(SurfaceRadius));
+            // Inset the stroke so it remains inside the parent clip rectangle.
+            var inset = new Vector2(OutlineWidth * .5f);
+            draw.AddRect(surface.Start + inset, end - inset, ImGui.GetColorU32(Outline), Px(SurfaceRadius), ImDrawFlags.None, OutlineWidth);
+        }
         draw.ChannelsMerge(); ImGui.Spacing();
+    }
+    internal static void SurfaceShadow(Vector2 position, Vector2 size)
+    {
+        var offset = new Vector2(0, Px(2));
+        ImGui.GetWindowDrawList().AddRectFilled(position + offset, position + size + offset, ImGui.GetColorU32(Shadow), Px(SurfaceRadius));
     }
     internal static bool PrimaryButton(string label, Vector2 size = default)
         => Button(label, size, Accent, Vector4.Lerp(Accent, Vector4.One, .12f), Vector4.Lerp(Accent, OnAccent, .12f), OnAccent);
@@ -131,6 +148,7 @@ internal static partial class TraderStyle
         var size = ImGui.CalcTextSize(text) + new Vector2(Px(28), Px(8));
         var draw = ImGui.GetWindowDrawList();
         draw.AddRectFilled(position, position + size, ImGui.GetColorU32(Vector4.Lerp(Surface, color, .12f)), size.Y * .5f);
+        draw.AddRect(position, position + size, ImGui.GetColorU32(Vector4.Lerp(Outline, color, .25f)), size.Y * .5f, ImDrawFlags.None, OutlineWidth);
         draw.AddCircleFilled(position + new Vector2(Px(9),size.Y*.5f),Px(3),ImGui.GetColorU32(color));
         draw.AddText(position + new Vector2(Px(18), Px(4)), ImGui.GetColorU32(color), text);
         ImGui.Dummy(size);
@@ -159,7 +177,7 @@ internal static partial class TraderStyle
         {
             this.active = active;
             ImGui.PushStyleColor(ImGuiCol.WindowBg, Background); ImGui.PushStyleColor(ImGuiCol.ChildBg, Background); ImGui.PushStyleColor(ImGuiCol.PopupBg, Surface);
-            ImGui.PushStyleColor(ImGuiCol.Text, Text); ImGui.PushStyleColor(ImGuiCol.TextDisabled, Muted); ImGui.PushStyleColor(ImGuiCol.Border, Border);
+            ImGui.PushStyleColor(ImGuiCol.Text, Text); ImGui.PushStyleColor(ImGuiCol.TextDisabled, Muted); ImGui.PushStyleColor(ImGuiCol.Border, Outline);
             ImGui.PushStyleColor(ImGuiCol.TitleBg, Sidebar); ImGui.PushStyleColor(ImGuiCol.TitleBgActive, Sidebar); ImGui.PushStyleColor(ImGuiCol.TitleBgCollapsed, Sidebar);
             ImGui.PushStyleColor(ImGuiCol.FrameBg, Elevated); ImGui.PushStyleColor(ImGuiCol.FrameBgHovered, Hover); ImGui.PushStyleColor(ImGuiCol.FrameBgActive, Active);
             ImGui.PushStyleColor(ImGuiCol.Button, Elevated); ImGui.PushStyleColor(ImGuiCol.ButtonHovered, Hover); ImGui.PushStyleColor(ImGuiCol.ButtonActive, Active);
@@ -174,15 +192,15 @@ internal static partial class TraderStyle
             ImGui.PushStyleColor(ImGuiCol.TabActive, Elevated); ImGui.PushStyleColor(ImGuiCol.TabUnfocused, Sidebar); ImGui.PushStyleColor(ImGuiCol.TabUnfocusedActive, Elevated);
             ImGui.PushStyleColor(ImGuiCol.NavHighlight, Accent);
             ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(Px(16), Px(16)));
-            ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(Px(12), Px(6)));
+            ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(Px(12), FramePaddingY));
             ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(Px(8), Px(8)));
             ImGui.PushStyleVar(ImGuiStyleVar.ItemInnerSpacing, new Vector2(Px(8), Px(4)));
             ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, new Vector2(Px(12), Px(6)));
             ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, Px(18)); ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding, Px(SurfaceRadius));
             ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, Px(Radius)); ImGui.PushStyleVar(ImGuiStyleVar.PopupRounding, Px(12));
             ImGui.PushStyleVar(ImGuiStyleVar.ScrollbarRounding, Px(6)); ImGui.PushStyleVar(ImGuiStyleVar.GrabRounding, Px(6));
-            ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, Px(1)); ImGui.PushStyleVar(ImGuiStyleVar.ChildBorderSize, Px(1));
-            ImGui.PushStyleVar(ImGuiStyleVar.FrameBorderSize, highContrast ? Px(1) : 0); ImGui.PushStyleVar(ImGuiStyleVar.IndentSpacing, Px(16));
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, OutlineWidth); ImGui.PushStyleVar(ImGuiStyleVar.ChildBorderSize, OutlineWidth);
+            ImGui.PushStyleVar(ImGuiStyleVar.FrameBorderSize, OutlineWidth); ImGui.PushStyleVar(ImGuiStyleVar.IndentSpacing, Px(16));
             ImGui.PushStyleVar(ImGuiStyleVar.ScrollbarSize, Px(10));
         }
         public void Dispose() { if (active) { ImGui.PopStyleVar(16); ImGui.PopStyleColor(41); } }

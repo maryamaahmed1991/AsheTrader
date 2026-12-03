@@ -44,6 +44,8 @@ internal sealed class WorkspaceShell
             }
             ImGui.PushStyleColor(ImGuiCol.Button, moreLabel != "More" ? TraderStyle.AccentSurface : Vector4.Zero);
             ImGui.PushStyleColor(ImGuiCol.Text, moreLabel != "More" ? TraderStyle.Accent : TraderStyle.Muted);
+            ImGui.PushStyleColor(ImGuiCol.Border, TraderStyle.Accent);
+            ImGui.PushStyleVar(ImGuiStyleVar.FrameBorderSize, moreLabel != "More" ? TraderStyle.OutlineWidth : 0);
             var morePosition = ImGui.GetCursorScreenPos();
             if (ImGui.Button("##MoreAreas", new(moreWidth, height))) ImGui.OpenPopup("MoreWorkspaces");
             var moreColor = ImGui.GetColorU32(moreLabel != "More" ? TraderStyle.Accent : TraderStyle.Muted);
@@ -51,7 +53,8 @@ internal sealed class WorkspaceShell
             draw.AddText(morePosition + new Vector2(TraderStyle.Px(12), (height - ImGui.GetTextLineHeight()) * .5f), moreColor, moreLabel);
             var chevron = morePosition + new Vector2(moreWidth - TraderStyle.Px(13), height * .5f);
             draw.AddTriangleFilled(chevron + new Vector2(-TraderStyle.Px(4), -TraderStyle.Px(2)), chevron + new Vector2(TraderStyle.Px(4), -TraderStyle.Px(2)), chevron + new Vector2(0, TraderStyle.Px(3)), moreColor);
-            ImGui.PopStyleColor(2);
+            ImGui.PopStyleColor(3);
+            ImGui.PopStyleVar();
             if (ImGui.BeginPopup("MoreWorkspaces"))
             {
                 foreach (var i in MoreAreas)
@@ -95,8 +98,9 @@ internal sealed class WorkspaceShell
     {
         var p = ImGui.GetCursorScreenPos();
         ImGui.PushStyleColor(ImGuiCol.Button, Vector4.Zero);
+        ImGui.PushStyleVar(ImGuiStyleVar.FrameBorderSize, 0);
         var clicked = ImGui.Button("##" + id, new(height));
-        ImGui.PopStyleColor();
+        ImGui.PopStyleVar(); ImGui.PopStyleColor();
         TraderStyle.DrawIcon(icon, p + new Vector2(height * .5f), tone, 9);
         return clicked;
     }
@@ -105,10 +109,11 @@ internal sealed class WorkspaceShell
         var p = ImGui.GetCursorScreenPos();
         var size = new Vector2(ImGui.CalcTextSize(label).X + TraderStyle.Px(36), height);
         ImGui.PushStyleColor(ImGuiCol.Button, selected ? TraderStyle.AccentSurface : Vector4.Zero);
-        ImGui.PushStyleVar(ImGuiStyleVar.FrameBorderSize, 0);
+        ImGui.PushStyleVar(ImGuiStyleVar.FrameBorderSize, selected ? TraderStyle.OutlineWidth : 0);
+        ImGui.PushStyleColor(ImGuiCol.Border, TraderStyle.Accent);
         ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, height * .5f);
         var clicked = ImGui.Button("##" + label, size);
-        ImGui.PopStyleVar(2); ImGui.PopStyleColor();
+        ImGui.PopStyleVar(2); ImGui.PopStyleColor(2);
         var tone = selected ? TraderStyle.Accent : TraderStyle.Muted;
         TraderStyle.DrawIcon(icon switch { 1 => UiIcon.Search, 2 => UiIcon.Store, 3 => UiIcon.Fuel, 6 => UiIcon.Receipt, _ => UiIcon.Transfer }, p + new Vector2(TraderStyle.Px(15), height * .5f), tone, 7);
         ImGui.GetWindowDrawList().AddText(p + new Vector2(TraderStyle.Px(29), (height - ImGui.GetTextLineHeight()) * .5f), ImGui.GetColorU32(tone), label);

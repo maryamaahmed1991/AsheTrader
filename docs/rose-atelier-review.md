@@ -1,6 +1,17 @@
-# Rose Atelier — implementation review, 0.12.0.0
+# Rose Atelier — implementation review, 0.12.1.0
 
 The user selected Rose Atelier from five concepts. This pass translates that concept into the real C#/ImGui plugin, with shared styling and workflow-specific usability corrections.
+
+## In-game feedback refinements — 0.12.1.0
+
+- Ledger Items uses one dropdown and Edit. A staged list editor contains filters, naming, creation and confirmed deletion, with a pinned Save & use / Cancel footer. Cancel leaves preferences/history unchanged.
+- Daily/Monthly is centered in Ledger's title row. Transfers, Fuel, Stores, Connections and Settings share the same measured, responsive page header. Long selectors move below the title on narrow windows; they never crowd Stop all.
+- Summary bubbles, work surfaces and the navigation bar have visible warm charcoal outlines and a small shadow. Inputs and buttons have native outlines and matching heights. Selected navigation pills and provider rows have clearer boundaries; table dividers remain quieter.
+- No service, database, accounting or task-dispatch changes. Current screenshot fixtures use sample data, not a live game session.
+
+The Ledger list editor:
+
+![Ledger list editor](images/rose-atelier-ledger-lists.png)
 
 ## Audit and changes
 
@@ -41,7 +52,9 @@ These are screenshots of native ImGui production panels with sample data and fix
 
 ## Verification
 
-**Release validation:** 1,223 Core tests and all six native dispatch checks passed; the 0.12.0.0 Release ZIP built successfully. The sandboxed test host could not establish its local connection; the identical compiled tests passed outside the sandbox. NuGet’s online audit metadata was also checked with network access; no package version change was needed. Native fixture review covered normal/minimum windows, Large text, light/dark, 125–150% scale, scrolled views and large lists. Permission tests verify review-before-save, retained selections after a failed save and no save on Cancel. Wizard tests verify Exit/reopen state. Enabled-text token checks cover 56 foreground/background combinations; all meet 4.5:1, lowest 4.54:1.
+**0.12.1.0 refinement validation:** 1,223 Core tests and six native dispatch checks passed. Eleven native Ledger editor interaction checks cover save, update, cancel, duplicate names, deletion and preserved history. Six shared-control interaction checks include centered header alignment and clickable Stop all at narrow fallback widths. The current Ledger, Fuel and provider images above were refreshed from native fixtures; the Inventory image shows the preceding layout pass. Visual review covered light/dark, high contrast, minimum windows, Large text and 150% scale. Final release build completed with zero warnings or errors.
+
+**0.12.0.0 baseline validation:** 1,223 Core tests and all six native dispatch checks passed; the Release ZIP built successfully. The sandboxed test host could not establish its local connection; the identical compiled tests passed outside the sandbox. NuGet’s online audit metadata was also checked with network access; no package version change was needed. Native fixture review covered normal/minimum windows, Large text, light/dark, 125–150% scale, scrolled views and large lists. Permission tests verify review-before-save, retained selections after a failed save and no save on Cancel. Wizard tests verify Exit/reopen state. Enabled-text token checks cover 56 foreground/background combinations; all meet 4.5:1, lowest 4.54:1.
 
 No game actions were executed. Live Dalamud fonts, actual item icons, controller navigation and every possible data-dependent branch remain a user test. No backend/service/schema behavior is intentionally changed. Pairing, ownership, permissions, completion options, transaction evidence and confirmations remain in place.
 
