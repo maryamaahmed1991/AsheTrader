@@ -8,7 +8,7 @@ public sealed class WorkspacePreferencesTests
     [Fact]
     public void ReloadRestoresWorkspaceAndIndependentSubpages()
     {
-        var original = new WorkspacePreferences { Page = 10, TransferPage = 10, ConnectionPage = 12, FuelPage = 3, ConnectionSection = 2, PreferencesView = 1, ManualView = 1, InvoiceView = 2, StorePage = 3, Accent = 2, HighContrast = true };
+        var original = new WorkspacePreferences { Page = 10, TransferPage = 10, ConnectionPage = 12, FuelPage = 3, ConnectionSection = 2, PreferencesView = 1, ManualView = 1, InvoiceView = 2, StorePage = 3, Accent = 2, HighContrast = true, DarkMode = true };
         var restored = JsonSerializer.Deserialize<WorkspacePreferences>(JsonSerializer.Serialize(original))!;
         restored.Normalize();
         Assert.Equal(10, restored.Page);
@@ -22,6 +22,7 @@ public sealed class WorkspacePreferencesTests
         Assert.Equal(3, restored.StorePage);
         Assert.Equal(2, restored.Accent);
         Assert.True(restored.HighContrast);
+        Assert.True(restored.DarkMode);
     }
 
     [Fact]
@@ -30,6 +31,8 @@ public sealed class WorkspacePreferencesTests
         var restored = JsonSerializer.Deserialize<WorkspacePreferences>("{}")!;
         restored.Normalize();
         Assert.Equal(1, restored.Page);
+        Assert.False(restored.DarkMode);
+        Assert.Equal(3, restored.Accent);
         Assert.Equal(-1, restored.StorePage); // First visit chooses the page appropriate for this PC's role.
         Assert.All(WorkspaceNavigation.TransferPages, page => Assert.Equal("Transfers", WorkspaceNavigation.Get(page).Area));
     }

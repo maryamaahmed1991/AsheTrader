@@ -21,7 +21,8 @@ public sealed class WorkspacePreferences
     public HashSet<string> CollapsedProviderWorlds { get; set; } = [];
     public int InvoiceSide { get; set; } = -1;
     public string InvoiceStoreUrl { get; set; } = "";
-    public int Accent { get; set; }
+    public int Accent { get; set; } = 3;
+    public bool DarkMode { get; set; }
     public bool HighContrast { get; set; }
     public ConnectionSetupProgress ConnectionSetup { get; set; } = new();
 

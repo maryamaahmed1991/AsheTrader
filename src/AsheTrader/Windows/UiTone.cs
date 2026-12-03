@@ -6,10 +6,10 @@ namespace AsheTrader.Windows;
 /// <summary>Colors supplement explicit status labels; ordinary instructions keep the theme's text color.</summary>
 internal static class UiTone
 {
-    internal static readonly Vector4 Good = TraderStyle.Success;
-    internal static readonly Vector4 Warning = TraderStyle.Gold;
-    internal static readonly Vector4 Error = TraderStyle.Danger;
-    internal static readonly Vector4 Info = TraderStyle.Information;
+    internal static Vector4 Good => TraderStyle.Success;
+    internal static Vector4 Warning => TraderStyle.Gold;
+    internal static Vector4 Error => TraderStyle.Danger;
+    internal static Vector4 Info => TraderStyle.Information;
     private static readonly string[] ErrorWords = ["failed", "error", "invalid", "unavailable", "could not", "cannot", "mismatch", "blocked", "missing"];
     private static readonly string[] WarningWords = ["paused", "unknown", "uncertain", "waiting", "needs attention", "not ready", "not been checked", "unmet", "short", "incomplete", "unverified", "not verified", "not complete", "disabled"];
     private static readonly string[] GoodWords = ["complete", "verified", "ready", "available and idle", "refreshed"];
@@ -34,7 +34,7 @@ internal static class UiTone
 
     internal static void Progress(float fraction, Vector2 size, bool warning = false)
     {
-        // Dark semantic fills keep light progress labels legible.
+        // Semantic fills use the active theme to keep progress labels legible.
         var tone = warning ? Warning : fraction >= 1 ? Good : Info;
         ImGui.PushStyleColor(ImGuiCol.PlotHistogram, Vector4.Lerp(TraderStyle.Surface, tone, .32f));
         ImGui.ProgressBar(Math.Clamp(fraction, 0, 1), size, size.Y > 0 && size.Y < ImGui.GetTextLineHeight() ? "" : null);

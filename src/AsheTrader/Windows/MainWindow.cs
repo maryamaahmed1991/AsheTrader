@@ -78,7 +78,7 @@ public sealed class MainWindow : Window
         Flags |= ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse;
     }
 
-    public override void PreDraw() => theme = TraderStyle.Theme(plugin.Config.Ui.Accent, plugin.Config.Ui.HighContrast);
+    public override void PreDraw() => theme = TraderStyle.Theme(plugin.Config.Ui.Accent, plugin.Config.Ui.HighContrast, plugin.Config.Ui.DarkMode);
 
     public override void PostDraw()
     {
@@ -199,18 +199,7 @@ public sealed class MainWindow : Window
         if (TraderStyle.Tabs("PreferenceViews", PreferenceViews, ref preferencesView)) { plugin.Config.Ui.PreferencesView = preferencesView; plugin.Save(); }
         if (preferencesView == 0)
         {
-            TraderStyle.Section("Accent color", "Applied across every workspace");
-            var accent = plugin.Config.Ui.Accent;
-            for (var i = 0; i < TraderStyle.AccentNames.Length; i++)
-            {
-                if (i > 0) TraderStyle.NextAction(38);
-                if (TraderStyle.AccentChoice(i, accent == i)) { plugin.Config.Ui.Accent = i; plugin.Save(); }
-            }
-            ImGui.Spacing();
-            var contrast = plugin.Config.Ui.HighContrast;
-            if (TraderStyle.Toggle("Higher contrast", ref contrast)) { plugin.Config.Ui.HighContrast = contrast; plugin.Save(); }
-            ImGui.TextWrapped("Strengthens borders and secondary text. Sizes follow your Dalamud UI scale.");
-            ImGui.Spacing();
+            TraderStyle.Appearance(plugin.Config.Ui, plugin.Save);
             var showArt = plugin.Config.ShowMascotIllustrations;
             if (TraderStyle.Toggle("Illustrations in help popups", ref showArt)) { plugin.Config.ShowMascotIllustrations = showArt; plugin.Save(); }
             TraderStyle.Help("HelpPreview", "Contextual help", "The i buttons explain the current task. Illustrations only appear in help, keeping the workspace focused.");

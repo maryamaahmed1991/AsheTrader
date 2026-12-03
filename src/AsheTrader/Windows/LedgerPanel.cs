@@ -34,7 +34,7 @@ internal sealed class LedgerPanel(Plugin plugin)
                 Rebuild();
                 if (overlap.Length > 0) UiTone.Wrapped(TraderStyle.Gold, overlap);
                 var tab = p.Tab;
-                if (TraderStyle.Tabs("LedgerSections", Tabs, ref tab)) { p.Tab = tab; page = 0; plugin.Save(); }
+                if (TraderStyle.Segmented("LedgerSections", Tabs, ref tab)) { p.Tab = tab; page = 0; plugin.Save(); }
                 if (batches.Length == 0) TraderStyle.EmptyState("Your ledger starts here", "Complete cached character and retainer balances become opening stock. Leave Allagan Tools and AutoRetainer enabled; no character visits are needed.");
                 else if (tab == 0) DrawOverview();
                 else DrawItems(tab == 2);
@@ -59,8 +59,11 @@ internal sealed class LedgerPanel(Plugin plugin)
     }
     private void DrawControls()
     {
+        TraderStyle.DisplayText("Your books, at a glance", 1.4f, TraderStyle.Text);
+        ImGui.TextColored(TraderStyle.Muted, "Gil, inventory and treasure across your accounts");
+        ImGui.Spacing();
         var p = plugin.Config.Ledger; var period = p.Monthly ? 1 : 0;
-        if (TraderStyle.Tabs("LedgerPeriod", Periods, ref period)) { p.Monthly = period == 1; page = historyPage = 0; plugin.Save(); }
+        if (TraderStyle.Segmented("LedgerPeriod", Periods, ref period)) { p.Monthly = period == 1; page = historyPage = 0; plugin.Save(); }
         if (TraderStyle.SmallAction("<##LedgerPrevious")) MoveDate(-1);
         ImGui.SameLine(); ImGui.SetNextItemWidth(TraderStyle.Px(120));
         if (ImGui.InputText("##LedgerDate", ref dateText, 10, ImGuiInputTextFlags.EnterReturnsTrue))
@@ -129,24 +132,39 @@ internal sealed class LedgerPanel(Plugin plugin)
     private void DrawOverview()
     {
         var gil = rows.FirstOrDefault(r => r.Key.ItemId == 1);
-        Metrics(("Gil on hand", gil == null ? "Not observed" : $"{gil.Closing:N0}", UiIcon.Store),
-            ("Net gil change", gil == null ? "—" : Signed(gil.Net), UiIcon.Transfer), ("Treasure held · NPC value", $"{Value(r => r.Closing):N0}", UiIcon.Items));
+        Metrics(("Gil on hand", gil == null ? "Not observed" : $"{gil.Closing:N0}", UiIcon.Store, TraderStyle.Accent, "Current recorded balance"),
+            ("Net gil change", gil == null ? "—" : Signed(gil.Net), UiIcon.Transfer, gil == null ? TraderStyle.Muted : Tone(gil.Net), "Gains less losses this period"),
+            ("Treasures held", $"{Value(r => r.Closing):N0}", UiIcon.Items, TraderStyle.Gold, "Gil value at NPC sale prices"));
         if (gil != null)
         {
             ImGui.Spacing();
-            ImGui.TextWrapped($"Opening {gil.Opening:N0}  +  baseline adjustments {Signed(gil.AddedBaseline)}  +  gained {gil.Gained:N0}  −  lost/spent {gil.Lost:N0}  =  {gil.Closing:N0} gil");
+            var columns = ImGui.GetContentRegionAvail().X >= TraderStyle.Px(720) ? 4 : 2;
+            if (ImGui.BeginTable("GilBreakdown", columns, ImGuiTableFlags.SizingStretchSame))
+            {
+                ImGui.TableNextColumn(); TraderStyle.SummaryBubble("Opening", UiIcon.None, "Opening gil", $"{gil.Opening:N0}", "", TraderStyle.Text, true);
+                ImGui.TableNextColumn(); TraderStyle.SummaryBubble("Gained", UiIcon.None, "Gained", gil.Gained == 0 ? "0" : $"+{gil.Gained:N0}", "", Tone(gil.Gained), true);
+                ImGui.TableNextColumn(); TraderStyle.SummaryBubble("Lost", UiIcon.None, "Lost / spent", gil.Lost == 0 ? "0" : $"-{gil.Lost:N0}", "", Tone(-gil.Lost), true);
+                ImGui.TableNextColumn(); TraderStyle.SummaryBubble("Closing", UiIcon.None, "Current gil", $"{gil.Closing:N0}", "", TraderStyle.Text, true);
+                ImGui.EndTable();
+            }
+            if (gil.AddedBaseline != 0) UiTone.Wrapped(TraderStyle.Muted, $"Opening / coverage adjustments: {Signed(gil.AddedBaseline)} gil · excluded from gains and losses");
         }
         ImGui.TextDisabled("Net balance change is not a profit calculation.");
-        TraderStyle.Help("LedgerEvidence", "What changed, and why", Help);
-        ImGui.Spacing(); ImGui.Separator(); ImGui.Spacing();
+        ImGui.SameLine(); TraderStyle.Help("LedgerEvidence", "What changed, and why", Help);
+        ImGui.Dummy(new(0, TraderStyle.Px(12)));
         TraderStyle.Section("Observed changes", "Select an observation to inspect its item and gil changes.");
         DrawHistory();
     }
-    private static void Metrics(params (string Label, string Value, UiIcon Icon)[] metrics)
+    private static void Metrics(params (string Label, string Value, UiIcon Icon, Vector4 Tone, string Caption)[] metrics)
     {
-        var cols = ImGui.GetContentRegionAvail().X < TraderStyle.Px(620) ? 1 : metrics.Length;
+        var available = ImGui.GetContentRegionAvail().X;
+        var cols = available >= TraderStyle.Px(780) ? metrics.Length : available >= TraderStyle.Px(520) ? 2 : 1;
+        ImGui.Spacing();
         if (!ImGui.BeginTable("LedgerMetrics", cols, ImGuiTableFlags.SizingStretchSame)) return;
-        foreach (var m in metrics) { ImGui.TableNextColumn(); TraderStyle.Metric(m.Icon, m.Value, m.Label); }
+        foreach (var m in metrics)
+        {
+            ImGui.TableNextColumn(); TraderStyle.SummaryBubble(m.Label, m.Icon, m.Label, m.Value, m.Caption, m.Tone);
+        }
         ImGui.EndTable();
     }
     private void DrawHistory()
@@ -180,9 +198,9 @@ internal sealed class LedgerPanel(Plugin plugin)
         if (!treasures) DrawLists();
         else
         {
-            Metrics(("Treasure held · NPC value", $"{Value(r => r.Closing):N0}", UiIcon.Items),
-                ("Observed value change", Signed(Value(r => r.Net)), UiIcon.Transfer),
-                ("Opening / coverage adjustment", Signed(Value(r => r.AddedBaseline)), UiIcon.Info));
+            Metrics(("Treasures held", $"{Value(r => r.Closing):N0}", UiIcon.Items, TraderStyle.Gold, "Gil value at NPC sale prices"),
+                ("Value change", Signed(Value(r => r.Net)), UiIcon.Transfer, Tone(Value(r => r.Net)), "Gains less losses this period"),
+                ("Coverage adjustment", Signed(Value(r => r.AddedBaseline)), UiIcon.Info, TraderStyle.Muted, "Opening stock, not earnings"));
             ImGui.TextWrapped("Salvaged and Extravagant Salvaged items at the game's NPC sale price. Removed treasures are not automatically labeled sales. Sale proceeds, when reflected by the cache, are already part of gil change.");
             if (rows.FirstOrDefault(r => r.Key.ItemId == 1) is { } gil)
                 ImGui.TextColored(TraderStyle.Accent, $"Gil + held treasures: {checked(gil.Closing + Value(r => r.Closing)):N0} gil");
@@ -209,7 +227,10 @@ internal sealed class LedgerPanel(Plugin plugin)
                 TraderStyle.Tooltip(Name(r.Key));
                 ImGui.TableNextColumn(); ImGui.TextUnformatted($"{r.Closing:N0}");
                 ImGui.TableNextColumn(); ImGui.TextColored(treasures ? TraderStyle.Accent : Tone(r.Net), treasures ? $"{checked(r.Closing * plugin.Ledger.Item(r.Key.ItemId).VendorPrice):N0}" : Signed(r.Net));
-                foreach (var n in new[] { r.Gained, r.Lost, r.Opening, r.AddedBaseline }) { ImGui.TableNextColumn(); ImGui.TextUnformatted($"{n:N0}"); }
+                ImGui.TableNextColumn(); ImGui.TextColored(Tone(r.Gained), Signed(r.Gained));
+                ImGui.TableNextColumn(); ImGui.TextColored(Tone(-r.Lost), Signed(-r.Lost));
+                ImGui.TableNextColumn(); ImGui.TextUnformatted($"{r.Opening:N0}");
+                ImGui.TableNextColumn(); ImGui.TextColored(TraderStyle.Muted, Signed(r.AddedBaseline));
                 ImGui.PopID();
             }
             ImGui.EndTable();

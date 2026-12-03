@@ -7,32 +7,38 @@ namespace AsheTrader.Windows;
 /// <summary>Native design tokens and scoped components. Logical dimensions scale exactly once.</summary>
 internal static partial class TraderStyle
 {
-    internal static readonly Vector4 Background = new(.098f, .106f, .125f, 1);
-    internal static readonly Vector4 Sidebar = new(.075f, .082f, .100f, 1);
-    internal static readonly Vector4 Surface = new(.125f, .137f, .161f, 1);
-    internal static readonly Vector4 Elevated = new(.17f, .185f, .216f, 1);
-    internal static Vector4 Border => highContrast ? new(.40f, .42f, .46f, 1) : new(.23f, .245f, .275f, 1);
-    internal static readonly Vector4 Text = new(.925f, .937f, .957f, 1);
-    internal static Vector4 Muted => highContrast ? new(.77f, .79f, .83f, 1) : new(.65f, .68f, .73f, 1);
-    internal static Vector4 Accent { get; private set; } = new(.62f, .66f, .96f, 1);
-    internal static Vector4 Rose => Accent; // Legacy call sites share the selected accent.
-    internal static readonly Vector4 Gold = new(.93f, .73f, .40f, 1);
-    internal static readonly Vector4 Danger = new(.98f, .53f, .55f, 1);
-    internal static readonly Vector4 Success = new(.43f, .80f, .64f, 1);
-    internal static readonly Vector4 Information = new(.55f, .74f, .98f, 1);
-    private static readonly Vector4 Hover = new(.19f, .20f, .23f, 1);
-    private static readonly Vector4 Active = new(.23f, .25f, .29f, 1);
-    private static readonly Vector4 OnAccent = new(.045f, .05f, .07f, 1);
+    internal static bool DarkMode { get; private set; }
+    internal static Vector4 Background => DarkMode ? new(.098f, .106f, .125f, 1) : new(.980f, .980f, .988f, 1);
+    internal static Vector4 Sidebar => DarkMode ? new(.078f, .086f, .102f, 1) : new(.945f, .949f, .961f, 1);
+    internal static Vector4 Surface => DarkMode ? new(.125f, .137f, .165f, 1) : Vector4.One;
+    internal static Vector4 Elevated => DarkMode ? new(.17f, .185f, .216f, 1) : new(.938f, .941f, .957f, 1);
+    internal static Vector4 Border => DarkMode ? (highContrast ? new(.40f, .42f, .46f, 1) : new(.23f, .245f, .275f, 1))
+        : (highContrast ? new(.49f, .51f, .57f, 1) : new(.855f, .863f, .894f, 1));
+    internal static Vector4 Text => DarkMode ? new(.94f, .94f, .96f, 1) : new(.145f, .157f, .192f, 1);
+    internal static Vector4 Muted => DarkMode ? (highContrast ? new(.80f, .82f, .86f, 1) : new(.68f, .70f, .76f, 1))
+        : (highContrast ? new(.27f, .29f, .34f, 1) : new(.388f, .412f, .467f, 1));
+    internal static Vector4 Accent { get; private set; } = new(.608f, .255f, .420f, 1);
+    internal static Vector4 Rose => Accent;
+    internal static Vector4 Gold => DarkMode ? new(.93f, .73f, .40f, 1) : new(.53f, .35f, .08f, 1);
+    internal static Vector4 Danger => DarkMode ? new(.97f, .59f, .63f, 1) : new(.70f, .20f, .27f, 1);
+    internal static Vector4 Success => DarkMode ? new(.48f, .85f, .66f, 1) : new(.09f, .43f, .27f, 1);
+    internal static Vector4 Information => DarkMode ? new(.55f, .74f, .98f, 1) : new(.19f, .39f, .69f, 1);
+    private static Vector4 Hover => Vector4.Lerp(Elevated, Accent, .09f);
+    private static Vector4 Active => Vector4.Lerp(Elevated, Accent, .17f);
+    private static Vector4 OnAccent => DarkMode ? new(.045f, .05f, .07f, 1) : Vector4.One;
     internal static readonly string[] AccentNames = ["Iris", "Blue", "Jade", "Rose", "Amber"];
-    private static readonly Vector4[] Accents = [new(.62f, .66f, .96f, 1), new(.48f, .72f, .98f, 1), new(.43f, .80f, .68f, 1), new(.91f, .61f, .74f, 1), new(.93f, .73f, .40f, 1)];
+    private static readonly Vector4[] DarkAccents = [new(.62f, .66f, .96f, 1), new(.48f, .72f, .98f, 1), new(.43f, .80f, .68f, 1), new(.94f, .66f, .78f, 1), new(.93f, .73f, .40f, 1)];
+    private static readonly Vector4[] LightAccents = [new(.38f, .34f, .70f, 1), new(.18f, .38f, .68f, 1), new(.08f, .43f, .33f, 1), new(.608f, .255f, .420f, 1), new(.53f, .35f, .08f, 1)];
+    private static Vector4[] Accents => DarkMode ? DarkAccents : LightAccents;
     private static bool highContrast;
-    internal const float ControlHeight = 32;
-    internal const float Radius = 6;
+    internal const float ControlHeight = 34;
+    internal const float Radius = 10;
     internal static float Scale => ImGuiHelpers.GlobalScale;
     internal static float Px(float value) => value * Scale;
     private static readonly Stack<bool> Sections = [];
-    internal static ThemeScope Theme(int accent = 0, bool contrast = false)
+    internal static ThemeScope Theme(int accent = 3, bool contrast = false, bool darkMode = false)
     {
+        DarkMode = darkMode;
         Accent = Accents[Math.Clamp(accent, 0, Accents.Length - 1)];
         highContrast = contrast;
         return new ThemeScope(true);
@@ -123,7 +129,7 @@ internal static partial class TraderStyle
             ImGui.PushStyleColor(ImGuiCol.Separator, Border); ImGui.PushStyleColor(ImGuiCol.SeparatorHovered, Accent); ImGui.PushStyleColor(ImGuiCol.SeparatorActive, Accent);
             ImGui.PushStyleColor(ImGuiCol.ScrollbarBg, Background); ImGui.PushStyleColor(ImGuiCol.ScrollbarGrab, Border); ImGui.PushStyleColor(ImGuiCol.ScrollbarGrabHovered, Muted); ImGui.PushStyleColor(ImGuiCol.ScrollbarGrabActive, Accent);
             ImGui.PushStyleColor(ImGuiCol.TableHeaderBg, Surface); ImGui.PushStyleColor(ImGuiCol.TableBorderStrong, Border); ImGui.PushStyleColor(ImGuiCol.TableBorderLight, new Vector4(Border.X, Border.Y, Border.Z, .45f));
-            ImGui.PushStyleColor(ImGuiCol.TableRowBg, new Vector4(0, 0, 0, 0)); ImGui.PushStyleColor(ImGuiCol.TableRowBgAlt, new Vector4(1, 1, 1, .018f));
+            ImGui.PushStyleColor(ImGuiCol.TableRowBg, new Vector4(0, 0, 0, 0)); ImGui.PushStyleColor(ImGuiCol.TableRowBgAlt, DarkMode ? new Vector4(1, 1, 1, .018f) : new Vector4(.15f, .17f, .22f, .025f));
             ImGui.PushStyleColor(ImGuiCol.TextSelectedBg, new Vector4(Accent.X, Accent.Y, Accent.Z, .3f)); ImGui.PushStyleColor(ImGuiCol.PlotHistogram, Accent);
             ImGui.PushStyleColor(ImGuiCol.Tab, Background); ImGui.PushStyleColor(ImGuiCol.TabHovered, Hover);
             ImGui.PushStyleColor(ImGuiCol.TabActive, Elevated); ImGui.PushStyleColor(ImGuiCol.TabUnfocused, Sidebar); ImGui.PushStyleColor(ImGuiCol.TabUnfocusedActive, Elevated);
@@ -133,11 +139,11 @@ internal static partial class TraderStyle
             ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(Px(8), Px(8)));
             ImGui.PushStyleVar(ImGuiStyleVar.ItemInnerSpacing, new Vector2(Px(8), Px(4)));
             ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, new Vector2(Px(12), Px(6)));
-            ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, Px(8)); ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding, Px(Radius));
-            ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, Px(Radius)); ImGui.PushStyleVar(ImGuiStyleVar.PopupRounding, Px(8));
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, Px(14)); ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding, Px(Radius));
+            ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, Px(Radius)); ImGui.PushStyleVar(ImGuiStyleVar.PopupRounding, Px(12));
             ImGui.PushStyleVar(ImGuiStyleVar.ScrollbarRounding, Px(4)); ImGui.PushStyleVar(ImGuiStyleVar.GrabRounding, Px(4));
             ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, Px(1)); ImGui.PushStyleVar(ImGuiStyleVar.ChildBorderSize, Px(1));
-            ImGui.PushStyleVar(ImGuiStyleVar.FrameBorderSize, Px(1)); ImGui.PushStyleVar(ImGuiStyleVar.IndentSpacing, Px(16));
+            ImGui.PushStyleVar(ImGuiStyleVar.FrameBorderSize, highContrast ? Px(1) : 0); ImGui.PushStyleVar(ImGuiStyleVar.IndentSpacing, Px(16));
             ImGui.PushStyleVar(ImGuiStyleVar.ScrollbarSize, Px(8));
         }
         public void Dispose() { if (active) { ImGui.PopStyleVar(16); ImGui.PopStyleColor(41); } }

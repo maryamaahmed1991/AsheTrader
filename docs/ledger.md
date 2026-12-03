@@ -34,3 +34,11 @@ If both clients track any of the same character IDs, the combined view uses only
 - Native ImGui fixture renders inspected Overview, Items and Treasures at 1180×820/860; Items at 880×640 and 1320×960 with 150% UI scale; large dataset fixture has more than 1,900 item types and paginated rows. Fixtures use sample data and placeholder item icons, not live game screenshots.
 - Live two-client cache timing and transport still require in-game validation. After updating both clients, establish baselines, wait through an ordinary transfer, and compare combined totals after both scans settle. Check a known gil change and a vendor sale of treasure. Switch saved lists and reload to verify preferences/history persist.
 - No Worker deployment or database migration is needed.
+
+## Appearance (0.11.1)
+
+The default workspace uses a light neutral palette with a Rose accent. Settings → Appearance includes a saved Dark mode toggle and Use default appearance (light / Rose / normal contrast). Existing accent selections are preserved when upgrading; the reset action restores the mockup palette. Both themes apply to every workspace.
+
+The Ledger has larger rounded balance summaries and pill-shaped period/view selectors. Opening, gained, lost/spent and current gil have their own tiles; coverage adjustments remain separate from earnings. Positive changes use green and a plus sign, negative changes use red and a minus sign, and zero/baselines remain neutral. This also applies to the item/treasure tables and observation details. Summary tiles wrap to two or one column on narrower windows and follow Dalamud UI scaling.
+
+Validation: production ImGui components rendered with sample data in light/dark modes, narrow/wide windows, 150% scale and a 1,906-item fixture. Native fixtures exercise appearance controls and theme changes; live game rendering remains a user validation step. Recording, synchronization and accounting calculations are unchanged.
