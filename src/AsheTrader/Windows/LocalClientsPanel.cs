@@ -9,7 +9,7 @@ public sealed partial class WorkflowPanel
         ImGui.BeginDisabled(Service.PairingEnabled || EditingLocked || Service.HasQueuedTransfer || Service.DeviceSetupBusy);
         var same = Settings.SameComputer;
         if (TraderStyle.Choice("SeparateClients","Separate PCs",UiIcon.Clients,!same)) same = false;
-        ImGui.SameLine();
+        TraderStyle.NextAction("Same PC");
         if (TraderStyle.Choice("LocalClients","Same PC",UiIcon.Clients,same)) same = true;
         if (same != Settings.SameComputer)
         {
@@ -28,16 +28,18 @@ public sealed partial class WorkflowPanel
         ImGui.TextDisabled($"This game process: {Environment.ProcessId}");
         ImGui.BeginDisabled(Service.PairingEnabled || EditingLocked || Service.HasQueuedTransfer || Service.DeviceSetupBusy);
         var name = Settings.PeerName;
-        if (ImGui.InputText("Instance name", ref name, 80)) { Settings.PeerName = name; plugin.Save(); }
+        TraderStyle.FieldLabel("Instance name");
+        if (ImGui.InputText("##InstanceName", ref name, 80)) { Settings.PeerName = name; plugin.Save(); }
         if (!Service.HasHostedDeviceLink)
         {
             if (TraderStyle.Choice("LocalCoordinator","Coordinator",UiIcon.Settings,CoordinatorRole)) coordinatorRole = true;
             TraderStyle.Tooltip("Create and manage transfer jobs on this client.");
-            ImGui.SameLine();
+            TraderStyle.NextAction("Worker");
             if (TraderStyle.Choice("LocalWorker","Worker",UiIcon.Clients,!CoordinatorRole)) coordinatorRole = false;
             TraderStyle.Tooltip("Follow transfer jobs from your coordinator.");
             var key = Settings.PairingKey;
-            if (ImGui.InputText("Pairing key", ref key, 128, ImGuiInputTextFlags.Password))
+            TraderStyle.FieldLabel("Pairing key");
+            if (ImGui.InputText("##PairingKey", ref key, 128, ImGuiInputTextFlags.Password))
             { Settings.PairingKey = key.Trim(); plugin.Save(); }
         }
         ImGui.EndDisabled();

@@ -1,3 +1,5 @@
+> Current visual system: [Rose Atelier handoff](rose-atelier-handoff.md) and [0.12.0.0 review](rose-atelier-review.md). The records below describe earlier iterations.
+
 # Workspace usability review — 0.9.9.0
 
 ## Goals

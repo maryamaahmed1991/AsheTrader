@@ -66,6 +66,8 @@ public sealed class MainWindow : Window, IDisposable
         this.plugin = plugin;
         fonts = new(Plugin.PluginInterface.UiBuilder.FontAtlas);
         TraderStyle.PushHeadingFont = fonts.PushHeading;
+        TraderStyle.PushTitleFont = fonts.PushTitle;
+        TraderStyle.PushDisplayFont = fonts.PushDisplay;
         timelinePanel = new(plugin);
         ledgerPanel = new(plugin);
         selectedPage = plugin.Config.Ui.Page;
@@ -92,6 +94,8 @@ public sealed class MainWindow : Window, IDisposable
     public void Dispose()
     {
         TraderStyle.PushHeadingFont = null;
+        TraderStyle.PushTitleFont = null;
+        TraderStyle.PushDisplayFont = null;
         fonts.Dispose();
     }
 
@@ -106,18 +110,16 @@ public sealed class MainWindow : Window, IDisposable
     public override void Draw()
     {
         var oldPage = selectedPage;
-        ImGui.PushStyleColor(ImGuiCol.ChildBg, TraderStyle.Sidebar);
-        if (ImGui.BeginChild("Navigation", new Vector2(TraderStyle.Px(176), 0), false,
-            ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.AlwaysUseWindowPadding))
+        ImGui.PushStyleColor(ImGuiCol.ChildBg, TraderStyle.Surface);
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(TraderStyle.Px(12), TraderStyle.Px(10)));
+        if (ImGui.BeginChild("Navigation", new Vector2(0, TraderStyle.Px(56)), false,
+            ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse | ImGuiWindowFlags.AlwaysUseWindowPadding))
         {
-            var active = (plugin.Workflow.Busy || plugin.Listings.Busy) || plugin.Trader.IsRunning || plugin.Fuel.Active || plugin.FuelQueue.Active || plugin.Utilities.Active;
-            var paused = plugin.Workflow.Run is { Paused: true, Step: not Workflow.CoordinatorStep.Finished }
-                || plugin.FuelQueue.HasUnfinishedRun && !plugin.FuelQueue.Active || plugin.Utilities.HasUnfinishedRun && !plugin.Utilities.Active;
             plugin.Config.Ui.Page = selectedPage;
             selectedPage = shell.Navigation(plugin.Config.Ui, plugin.Workflow.Connected, plugin.ActivityFeed.Overall, Version);
         }
-        ImGui.EndChild(); ImGui.PopStyleColor();
-        ImGui.SameLine(0, TraderStyle.Px(16));
+        ImGui.EndChild(); ImGui.PopStyleVar(); ImGui.PopStyleColor();
+        ImGui.Dummy(new(0, TraderStyle.Px(4)));
         if (ImGui.BeginChild("Workspace", new Vector2(0, 0), false, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
         {
             DrawPageHeader();
@@ -196,7 +198,7 @@ public sealed class MainWindow : Window, IDisposable
             var heading = ImGui.GetCursorScreenPos();
             TraderStyle.DrawIcon(icon,heading+new Vector2(TraderStyle.Px(15),TraderStyle.Px(16)),TraderStyle.Accent,10);
             ImGui.Dummy(new(TraderStyle.Px(30),TraderStyle.Px(32))); ImGui.SameLine();
-            using (fonts.PushHeading())
+            using (fonts.PushTitle())
             { ImGui.AlignTextToFramePadding(); ImGui.TextUnformatted(route.Area); }
             TraderStyle.Tooltip(route.Detail);
             ImGui.TableNextColumn();
@@ -210,7 +212,7 @@ public sealed class MainWindow : Window, IDisposable
             TraderStyle.Tooltip("Immediately stop actions on this PC and pause the paired workflow. Saved progress is retained.");
             ImGui.EndTable();
         }
-        ImGui.Separator(); ImGui.Dummy(new(0, TraderStyle.Px(8)));
+        ImGui.Dummy(new(0, TraderStyle.Px(8)));
     }
     private void DrawPreferences()
     {
@@ -247,7 +249,7 @@ public sealed class MainWindow : Window, IDisposable
     {
         if (TraderStyle.Tabs("ManualTradeViews", ManualViews, ref manualView)) { plugin.Config.Ui.ManualView = manualView; plugin.Save(); }
         var target = Plugin.TargetManager.Target as IPlayerCharacter;
-        ImGui.TextUnformatted(target == null ? "Target one of your other characters in-game." : $"Selected partner: {target.Name}@{target.HomeWorld.Value.Name}");
+        ImGui.TextWrapped(target == null ? "Target one of your other characters in-game." : $"Selected partner: {target.Name}@{target.HomeWorld.Value.Name}");
         TraderStyle.HelpText("Manual trade", "Both characters must target one another. Arm Receive items on the receiving client, then start Send items on the sender. Only your four main inventory bags are used.");
         if (manualView == 1)
         {
@@ -271,7 +273,8 @@ public sealed class MainWindow : Window, IDisposable
         }
         ImGui.BeginDisabled(plugin.Trader.IsRunning || plugin.Fuel.Active);
         var list = plugin.Config.TradeLists.FirstOrDefault(x => x.Id == selectedList);
-        if (ImGui.BeginCombo("Saved list", list?.Name ?? "Select a list"))
+        TraderStyle.FieldLabel("Saved list");
+        if (ImGui.BeginCombo("##SavedList", list?.Name ?? "Select a list"))
         {
             foreach (var candidate in plugin.Config.TradeLists)
                 if (ImGui.Selectable($"{candidate.Name}##{candidate.Id}", candidate.Id == selectedList)) { selectedList = candidate.Id; list = candidate; }
@@ -285,32 +288,45 @@ public sealed class MainWindow : Window, IDisposable
         if (list != null)
         {
             var name = list.Name;
-            if (ImGui.InputText("List name", ref name, 100)) { list.Name = name; plugin.Save(); }
-            for (var index = 0; index < list.Items.Count; index++)
+            TraderStyle.FieldLabel("List name");
+            if (ImGui.InputText("##ListName", ref name, 100)) { list.Name = name; plugin.Save(); }
+            if (list.Items.Count > 0 && ImGui.BeginTable("ManualItems", 3, TraderStyle.DataTable | ImGuiTableFlags.ScrollY,
+                new(0, Math.Min(TraderStyle.Px(280), (Math.Min(list.Items.Count, 6) + 1) * ImGui.GetFrameHeightWithSpacing()))))
             {
-                var line = list.Items[index];
-                ImGui.PushID(index);
-                if (TraderStyle.SmallAction("Remove")) { list.Items.RemoveAt(index--); plugin.Save(); ImGui.PopID(); continue; }
-                ImGui.SameLine();
-                ImGui.TextUnformatted($"{ItemName(line.ItemId)}{(line.HighQuality ? " HQ" : "")}  × {line.Quantity:N0}");
-                ImGui.PopID();
+                ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch);
+                ImGui.TableSetupColumn("Quantity", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(100));
+                ImGui.TableSetupColumn("Action", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(96));
+                ImGui.TableSetupScrollFreeze(0, 1); ImGui.TableHeadersRow();
+                for (var index = 0; index < list.Items.Count; index++)
+                {
+                    var line = list.Items[index]; ImGui.PushID(index);
+                    ImGui.TableNextRow(); ImGui.TableNextColumn();
+                    ImGui.TextWrapped($"{ItemName(line.ItemId)}{(line.HighQuality ? " · HQ" : "")}");
+                    ImGui.TableNextColumn(); ImGui.TextUnformatted($"{line.Quantity:N0}");
+                    ImGui.TableNextColumn();
+                    if (TraderStyle.SmallAction("Remove")) { list.Items.RemoveAt(index--); plugin.Save(); }
+                    ImGui.PopID();
+                }
+                ImGui.EndTable();
             }
             ImGui.Spacing();
-            ImGui.InputText("Find item", ref search, 100);
+            TraderStyle.SearchField("##FindManualItem", "Find an item to add…", ref search, 100);
             if (search.Length >= 2)
             {
                 catalog ??= Plugin.DataManager.GetExcelSheet<Item>()
                     .Where(x => x.RowId > 19 && !x.IsUntradable && !x.Name.IsEmpty)
                     .Select(x => (x.RowId, x.Name.ToString())).ToList();
-                if (ImGui.BeginCombo("Item", selectedItem == 0 ? "Select matching item" : ItemName(selectedItem)))
+                TraderStyle.FieldLabel("Matching item");
+                if (ImGui.BeginCombo("##ManualItem", selectedItem == 0 ? "Select matching item" : ItemName(selectedItem)))
                 {
                     foreach (var item in catalog.Where(x => x.Name.Contains(search, StringComparison.OrdinalIgnoreCase)).Take(100))
                         if (ImGui.Selectable($"{item.Name}##{item.Id}", selectedItem == item.Id)) selectedItem = item.Id;
                     ImGui.EndCombo();
                 }
             }
-            ImGui.Checkbox("High quality", ref highQuality);
-            ImGui.InputInt("Total quantity", ref quantity, 1, 99);
+            TraderStyle.Toggle("High quality", ref highQuality);
+            TraderStyle.FieldLabel("Total quantity");
+            ImGui.InputInt("##ManualQuantity", ref quantity, 1, 99);
             ImGui.BeginDisabled(selectedItem == 0 || quantity < 1);
             if (TraderStyle.ActionButton("Add item"))
             {
@@ -327,7 +343,7 @@ public sealed class MainWindow : Window, IDisposable
                 plugin.QueueAction(() => { EnsureArIdle(); plugin.Trader.StartSending(lines, partner); });
             }
             ImGui.EndDisabled();
-            ImGui.TextWrapped("Transfers use your four main inventory bags. List quantities are per run; the saved list stays unchanged. Stop or logout ends the run.");
+            TraderStyle.HelpText("How manual trades work", "Transfers use your four main inventory bags. List quantities are per run; the saved list stays unchanged. Stop or logout ends the run.");
         }
         ImGui.EndDisabled();
     }
@@ -360,26 +376,33 @@ public sealed class MainWindow : Window, IDisposable
         var rows = characterRows;
         TraderStyle.Pagination("CharacterPages", rows.Length, 50, ref characterPage);
         if (rows.Length == 0) { TraderStyle.EmptyState("No characters to show", "Import your roster or try another search."); return; }
-        if (!ImGui.BeginTable("Characters", 5, TraderStyle.DataTable | ImGuiTableFlags.ScrollX, new Vector2(0, Math.Max(TraderStyle.Px(180), ImGui.GetContentRegionAvail().Y)), TraderStyle.Px(650))) return;
-        ImGui.TableSetupColumn("Character"); ImGui.TableSetupColumn("Home world"); ImGui.TableSetupColumn("Account label"); ImGui.TableSetupColumn("AR account"); ImGui.TableSetupColumn("Switch"); ImGui.TableHeadersRow();
+        var wide = ImGui.GetContentRegionAvail().X >= TraderStyle.Px(760);
+        if (!ImGui.BeginTable("Characters", wide ? 5 : 3, TraderStyle.DataTable | ImGuiTableFlags.ScrollY,
+            new Vector2(0, Math.Max(TraderStyle.Px(180), ImGui.GetContentRegionAvail().Y)))) return;
+        ImGui.TableSetupColumn("Character", ImGuiTableColumnFlags.WidthStretch, 1.4f);
+        if (wide) ImGui.TableSetupColumn("Home world");
+        ImGui.TableSetupColumn("Account label", ImGuiTableColumnFlags.WidthStretch);
+        if (wide) ImGui.TableSetupColumn("AR account", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(100));
+        ImGui.TableSetupColumn("Switch", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(140));
+        ImGui.TableSetupScrollFreeze(0, 1); ImGui.TableHeadersRow();
         foreach (var character in rows.Skip(characterPage * 50).Take(50))
         {
             ImGui.PushID(character.ContentId.ToString());
-            ImGui.TableNextRow(); ImGui.TableNextColumn(); ImGui.TextUnformatted(character.Name);
-            ImGui.TableNextColumn(); ImGui.TextUnformatted(character.World);
+            ImGui.TableNextRow(); ImGui.TableNextColumn(); ImGui.TextWrapped(character.Name);
+            if (wide) { ImGui.TableNextColumn(); ImGui.TextWrapped(character.World); }
+            else UiTone.Wrapped(TraderStyle.Muted, $"{character.World} · AR {character.ServiceAccount + 1}");
             ImGui.TableNextColumn(); var label = character.AccountLabel;
             ImGui.SetNextItemWidth(-1);
             if (ImGui.InputText("##account", ref label, 80)) { character.AccountLabel = label; plugin.Save(); }
-            ImGui.TableNextColumn(); ImGui.TextUnformatted((character.ServiceAccount + 1).ToString());
             ImGui.TableNextColumn();
+            if (wide) { ImGui.TextUnformatted((character.ServiceAccount + 1).ToString()); ImGui.TableNextColumn(); }
             ImGui.BeginDisabled(plugin.Trader.IsRunning || plugin.Fuel.Active);
             if (TraderStyle.SmallAction("Log in via AR"))
             {
                 var identity = $"{character.Name}@{character.World}";
                 plugin.QueueAction(() => { if (!plugin.AutoRetainer.TryRelog(identity, out var reason)) plugin.Record(reason); });
             }
-            ImGui.EndDisabled();
-            ImGui.PopID();
+            ImGui.EndDisabled(); ImGui.PopID();
         }
         ImGui.EndTable();
     }

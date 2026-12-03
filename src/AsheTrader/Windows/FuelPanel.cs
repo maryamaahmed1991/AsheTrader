@@ -87,7 +87,7 @@ internal sealed partial class FuelPanel(Plugin plugin)
                 ImGui.BeginDisabled(SettingsLocked);
                 if (TraderStyle.SecondaryButton("Refresh setup")) Refresh();
                 ImGui.EndDisabled();
-                UiTone.Wrapped(TraderStyle.Muted, "Imports this PC's AutoRetainer roster and Lifestream houses. Access is learned on normal logins; refreshing never switches characters.");
+                TraderStyle.HelpText("What refreshes?", "Imports this PC's AutoRetainer roster and Lifestream houses. Access is learned on normal logins; refreshing never switches characters.");
             }
         }
         ImGui.EndChild(); ImGui.PopID();
@@ -108,7 +108,7 @@ internal sealed partial class FuelPanel(Plugin plugin)
         var preview = CachedPreview();
         var selected = preview.Count;
         var configured = preview.Count(entry => entry.Status != FuelQueueEntryStatus.Skipped);
-        if (TraderStyle.BeginCard("FuelRunControls"))
+        if (TraderStyle.BeginSurface("FuelRunControls"))
         {
             if (run != null && queue.HasUnfinishedRun)
             {
@@ -123,19 +123,20 @@ internal sealed partial class FuelPanel(Plugin plugin)
             if (queue.HasUnfinishedRun)
             {
                 ImGui.BeginDisabled(TransferLocked || plugin.Trader.IsRunning);
-                if (TraderStyle.PrimaryButton(queue.Active ? "Pause run" : "Resume run", new(140, 32)))
+                if (TraderStyle.PrimaryButton(queue.Active ? "Pause run" : "Resume run"))
                     plugin.QueueAction(() => { if (queue.Active) queue.Pause(); else queue.Resume(); });
-                ImGui.EndDisabled(); ImGui.SameLine();
+                ImGui.EndDisabled(); TraderStyle.NextAction("End queue…");
                 if (TraderStyle.ConfirmButton("EndFuelQueue", "End queue…", "End this fuel queue?", "Completed purchases and deposits stay recorded. Remaining buyers will not run.", "End queue")) plugin.QueueAction(queue.End);
             }
             else
             {
                 ImGui.BeginDisabled(TransferLocked || plugin.Trader.IsRunning || plugin.Fuel.Active || configured == 0);
-                if (TraderStyle.PrimaryButton("Start fuel run", new(150, 32))) plugin.QueueAction(queue.Start);
+                if (TraderStyle.PrimaryButton("Start fuel run")) plugin.QueueAction(queue.Start);
                 ImGui.EndDisabled();
             }
             TraderStyle.NextAction("Run options");
-            if (TraderStyle.SmallAction("Run options")) ImGui.OpenPopup("FuelRunOptions");
+            if (TraderStyle.SecondaryButton("Run options")) ImGui.OpenPopup("FuelRunOptions");
+            TraderStyle.DialogSize(440, 180);
             if (ImGui.BeginPopup("FuelRunOptions"))
             {
                 var enableAr = queue.HasUnfinishedRun ? queue.Run!.EnableAutoRetainerAfterCompletion : plugin.Config.FuelSettings.EnableAutoRetainerAfterCompletion;
@@ -147,7 +148,7 @@ internal sealed partial class FuelPanel(Plugin plugin)
             {
                 TraderStyle.NextAction("Copy diagnostics");
             ImGui.BeginDisabled(Volatile.Read(ref diagnosticCopyPending) != 0);
-            if (TraderStyle.SecondaryButton(diagnosticsCopied ? "Diagnostics copied" : "Copy diagnostics", new(165, 32)))
+            if (TraderStyle.SecondaryButton(diagnosticsCopied ? "Diagnostics copied" : "Copy diagnostics"))
             {
                 diagnosticsCopied = false; Interlocked.Exchange(ref diagnosticCopyPending, 1);
                 plugin.QueueAction(() =>
@@ -164,14 +165,14 @@ internal sealed partial class FuelPanel(Plugin plugin)
             if (TransferLocked) UiTone.Wrapped(UiTone.Warning, "Finish the transfer job before starting fuel purchases.");
             if (!string.IsNullOrEmpty(queue.HistoryStatus)) UiTone.Wrapped(UiTone.Warning, queue.HistoryStatus);
         }
-        TraderStyle.EndCard();
+        TraderStyle.EndSurface();
     }
 
     private void DrawCharacters()
     {
         ImGui.SetNextItemWidth(-1);
         TraderStyle.SearchField("##FuelRosterSearch", "Find a world, company or buyer…", ref filter, 200);
-        ImGui.Checkbox("Companies with selected buyers", ref selectedOnly);
+        TraderStyle.Toggle("Selected companies only", ref selectedOnly);
         if (companyQuery != filter || companySelectedOnly != selectedOnly || Environment.TickCount64 >= companyRefreshAfter)
         {
             companyQuery = filter; companySelectedOnly = selectedOnly; companyRefreshAfter = Environment.TickCount64 + 1000;
@@ -247,7 +248,7 @@ internal sealed partial class FuelPanel(Plugin plugin)
         var first = characters[0];
         var rule = plugin.Config.FuelSettings.Companies.GetValueOrDefault(companyKey) ?? new FuelCompanyRule();
         ImGui.PushID(companyKey);
-        if (TraderStyle.BeginCard("FuelCompany"))
+        if (TraderStyle.BeginSurface("FuelCompany"))
         {
             TraderStyle.Section(CompanyName(first), $"{first.World} · {characters.Count(c => c.Fuel.Enabled)} of {characters.Count} buyers selected");
             var snapshot = characters.Where(c => c.FreeCompanyCredits.HasValue).OrderByDescending(c => c.FreeCompanyCreditsObservedAt).FirstOrDefault();
@@ -258,20 +259,19 @@ internal sealed partial class FuelPanel(Plugin plugin)
             }
             if (first.FreeCompanyId == 0) UiTone.Wrapped(UiTone.Warning, "No FC membership. These buyers will be skipped.");
             else if (!first.FreeCompanyId.HasValue) UiTone.Wrapped(UiTone.Warning, "FC membership will be checked on login.");
-            ImGui.Spacing(); ImGui.TextUnformatted("Destination & budget");
+            ImGui.Spacing(); TraderStyle.Section("Destination & budget");
             ImGui.BeginDisabled(SettingsLocked);
             DrawCompanyDestination(companyKey, first.World, rule);
             var reserve = rule.CreditReserve;
-            ImGui.SetNextItemWidth(TraderStyle.Px(150));
-            if (EditUInt("FC credits to keep", ref reserve)) { rule.CreditReserve = reserve; SaveRule(companyKey, rule); }
+            TraderStyle.FieldLabel("FC credits to keep");
+            if (EditUInt("##CreditReserve", ref reserve)) { rule.CreditReserve = reserve; SaveRule(companyKey, rule); }
             if (ImGui.IsItemHovered()) ImGui.SetTooltip("Shared by every buyer in this FC. Set zero to spend all affordable credits.");
             ImGui.EndDisabled();
             ImGui.Spacing(); ImGui.Separator(); ImGui.Spacing();
-            ImGui.TextUnformatted("Buyers & priority");
-            UiTone.Wrapped(TraderStyle.Muted, "Buyers run from top to bottom. Select a name to edit its purchase and storage settings.");
+            TraderStyle.Guide("Buyers & priority", "Buyers run from top to bottom. Select a name to edit its purchase and storage settings.");
             ImGui.BeginDisabled(SettingsLocked);
             if (TraderStyle.SmallAction("Select all in FC")) { foreach (var c in characters) Enable(c, true); plugin.Save(); }
-            ImGui.SameLine();
+            TraderStyle.NextAction("Clear FC selection");
             if (TraderStyle.SmallAction("Clear FC selection")) { foreach (var c in characters) c.Fuel.Enabled = false; plugin.Save(); }
             ImGui.EndDisabled();
             foreach (var character in characters) DrawCharacter(character, characters, rule);
@@ -284,7 +284,7 @@ internal sealed partial class FuelPanel(Plugin plugin)
                 ImGui.TreePop();
             }
         }
-        TraderStyle.EndCard(); ImGui.PopID();
+        TraderStyle.EndSurface(); ImGui.PopID();
     }
 
     private void DrawCharacter(CharacterProfile character, IReadOnlyList<CharacterProfile> siblings, FuelCompanyRule rule)
@@ -294,7 +294,7 @@ internal sealed partial class FuelPanel(Plugin plugin)
         {
             ImGui.TableSetupColumn("Select", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(26));
             ImGui.TableSetupColumn("Character", ImGuiTableColumnFlags.WidthStretch);
-            ImGui.TableSetupColumn("Order", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(115));
+            ImGui.TableSetupColumn("Order", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(145));
             ImGui.TableNextRow(); ImGui.TableNextColumn();
             var enabled = character.Fuel.Enabled;
             ImGui.BeginDisabled(SettingsLocked);
@@ -319,7 +319,7 @@ internal sealed partial class FuelPanel(Plugin plugin)
             ImGui.BeginDisabled(SettingsLocked || index <= 0);
             if (TraderStyle.SmallAction("Up")) MoveCharacter(siblings, index, -1);
             ImGui.EndDisabled();
-            ImGui.SameLine();
+            TraderStyle.NextAction("Down");
             ImGui.BeginDisabled(SettingsLocked || index < 0 || index + 1 >= siblings.Count);
             if (TraderStyle.SmallAction("Down")) MoveCharacter(siblings, index, 1);
             ImGui.EndDisabled();
@@ -337,7 +337,7 @@ internal sealed partial class FuelPanel(Plugin plugin)
         ImGui.Indent(TraderStyle.Px(12));
         TraderStyle.Section("Buyer preferences", character.Name);
         var overrideHouse = fuel.HouseId.HasValue;
-        if (ImGui.Checkbox("Override the FC destination with a house", ref overrideHouse))
+        if (TraderStyle.Toggle("Use a different house", ref overrideHouse))
         {
             fuel.HouseId = overrideHouse ? HousesForWorld(character.World).FirstOrDefault()?.Id : null;
             plugin.Save();
@@ -362,7 +362,7 @@ internal sealed partial class FuelPanel(Plugin plugin)
         var exhaust = fuel.ExhaustCredits;
         var changed = false;
         if (TraderStyle.Choice("FuelBudget","Use FC budget",UiIcon.Fuel,exhaust)) { exhaust = true; changed = true; }
-        ImGui.SameLine();
+        TraderStyle.NextAction("Restock to amount");
         if (TraderStyle.Choice("FuelTarget","Restock to amount",UiIcon.Items,!exhaust)) { exhaust = false; changed = true; }
         if (changed)
         {
@@ -370,26 +370,26 @@ internal sealed partial class FuelPanel(Plugin plugin)
             if (!exhaust && fuel.TargetQuantity == 0) { fuel.BuyBelow = 1; fuel.TargetQuantity = 999; }
             plugin.Save();
         }
-        if (exhaust) UiTone.Wrapped(TraderStyle.Muted, "Keep buying until the FC credit reserve is reached or storage is full.");
+        if (exhaust) TraderStyle.HelpText("FC budget", "Keep buying until the FC credit reserve is reached or storage is full.");
         if (!exhaust)
         {
             var below = fuel.BuyBelow;
-            ImGui.SetNextItemWidth(TraderStyle.Px(160));
-            if (EditUInt("Buy when carrying fewer than", ref below)) { fuel.BuyBelow = below; plugin.Save(); }
+            TraderStyle.FieldLabel("Buy when carrying fewer than");
+            if (EditUInt("##BuyBelow", ref below)) { fuel.BuyBelow = below; plugin.Save(); }
             var target = fuel.TargetQuantity;
-            ImGui.SetNextItemWidth(TraderStyle.Px(160));
-            if (EditUInt("Restock to", ref target)) { fuel.TargetQuantity = target; plugin.Save(); }
+            TraderStyle.FieldLabel("Restock to");
+            if (EditUInt("##TargetQuantity", ref target)) { fuel.TargetQuantity = target; plugin.Save(); }
         }
         ImGui.Spacing();
         ImGui.TextUnformatted("Storage");
         var deposit = fuel.DepositToRetainers;
-        if (ImGui.Checkbox("Store fuel in retainers and continue buying", ref deposit)) { fuel.DepositToRetainers = deposit; plugin.Save(); }
+        if (TraderStyle.Toggle("Store in retainers", ref deposit)) { fuel.DepositToRetainers = deposit; plugin.Save(); }
         if (deposit)
         {
             var keep = fuel.KeepCarried;
-            ImGui.SetNextItemWidth(TraderStyle.Px(160));
-            if (EditUInt("Tanks to keep carried", ref keep)) { fuel.KeepCarried = keep; plugin.Save(); }
-            UiTone.Wrapped(TraderStyle.Muted, "Stores all carried tanks above this amount, including fuel already in your bags. Uses this character's home-world bell and configured retainer selection.");
+            TraderStyle.FieldLabel("Tanks to keep carried");
+            if (EditUInt("##KeepCarried", ref keep)) { fuel.KeepCarried = keep; plugin.Save(); }
+            TraderStyle.HelpText("Storage behavior", "Stores all carried tanks above this amount, including fuel already in your bags, then continues buying. Uses this character's home-world bell and configured retainer selection.");
         }
         ImGui.Unindent(TraderStyle.Px(12));
     }
@@ -459,16 +459,16 @@ internal sealed partial class FuelPanel(Plugin plugin)
         if (TraderStyle.BeginCard("FuelReceipt"))
         {
             TraderStyle.Badge(receipt.EndedByUser ? "ENDED BY USER" : "FINISHED", receipt.EndedByUser ? TraderStyle.Gold : TraderStyle.Accent);
-            UiTone.Wrapped(TraderStyle.Accent, $"{receipt.Purchased:N0} tanks purchased · {receipt.Deposited:N0} stored");
+            TraderStyle.Metrics("FuelReceiptTotals", UiIcon.Fuel, $"{receipt.Purchased:N0}", "Tanks purchased", UiIcon.Items, $"{receipt.Deposited:N0}", "Tanks stored", UiIcon.Person, $"{receipt.Buyers.Count}", "Buyers");
             UiTone.Wrapped(TraderStyle.Muted, receipt.CreditsSpent is { } credits ? $"{credits:N0} FC credits spent on confirmed purchases" : "Credit spending was not recorded for this older run.");
             if (receipt.StartedAtUtc is { } started)
                 UiTone.Wrapped(TraderStyle.Muted, $"Elapsed: {Math.Floor((receipt.FinishedAtUtc - started).TotalHours):00}:{(receipt.FinishedAtUtc - started).Minutes:00}:{(receipt.FinishedAtUtc - started).Seconds:00} (includes pauses). Started {started.ToLocalTime():g}");
             if (receipt.FinishTimeEstimated)
                 UiTone.Wrapped(TraderStyle.Muted, "Imported older saved run: the date shown is its import date; original finish time was not recorded.");
-            if (TraderStyle.SecondaryButton("Copy receipt", new(140, 32))) ImGui.SetClipboardText(FuelRunHistory.Format(receipt));
-            ImGui.SameLine();
+            if (TraderStyle.SecondaryButton("Copy receipt")) ImGui.SetClipboardText(FuelRunHistory.Format(receipt));
+            TraderStyle.NextAction("Retry skipped buyers");
             ImGui.BeginDisabled(SettingsLocked || !receipt.Buyers.Any(b => b.Status == FuelQueueEntryStatus.Skipped));
-            if (TraderStyle.SecondaryButton("Retry skipped buyers", new(190, 32)))
+            if (TraderStyle.SecondaryButton("Retry skipped buyers"))
             { var id = receipt.Id; plugin.QueueAction(() => plugin.FuelQueue.RetrySkipped(id)); page = 2; }
             ImGui.EndDisabled();
             if (ImGui.IsItemHovered()) ImGui.SetTooltip("Starts a new queue for these skipped buyers using current destinations and budgets. Completed buyers are excluded. Your saved selection stays unchanged.");
@@ -503,19 +503,20 @@ internal sealed partial class FuelPanel(Plugin plugin)
         }
         if (TraderStyle.BeginCard("FuelQueuePreview"))
         {
-            TraderStyle.Section(run is { Finished: false } ? "Live itinerary" : showingRun ? "Last run results" : "Your next run",
+            TraderStyle.Guide(run is { Finished: false } ? "Live itinerary" : showingRun ? "Last run results" : "Your next run",
                 "Grouped by world and company. When storage fills, the next buyer in that FC takes over.");
             TraderStyle.Pagination("FuelQueuePages", entries.Count, 50, ref fuelQueuePage);
-            if (ImGui.BeginTable("FuelQueueRows", 3, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
+            var wide = ImGui.GetContentRegionAvail().X >= TraderStyle.Px(620);
+            if (ImGui.BeginTable("FuelQueueRows", wide ? 3 : 2, TraderStyle.DataTable))
             {
                 ImGui.TableSetupColumn("Character", ImGuiTableColumnFlags.WidthStretch);
-                ImGui.TableSetupColumn("Result", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(105));
-                ImGui.TableSetupColumn(showingRun ? "Tanks" : "Purchase plan", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(145));
+                if (wide) ImGui.TableSetupColumn("Result", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(125));
+                ImGui.TableSetupColumn(showingRun ? wide ? "Tanks" : "Result & tanks" : "Purchase plan", ImGuiTableColumnFlags.WidthStretch, .8f);
                 ImGui.TableHeadersRow();
                 foreach (var entry in entries.Skip(fuelQueuePage * 50).Take(50))
                 {
                     ImGui.TableNextRow(); ImGui.TableNextColumn();
-                    ImGui.TextUnformatted(entry.CharacterName);
+                    ImGui.TextWrapped(entry.CharacterName);
                     UiTone.Wrapped(TraderStyle.Muted, $"{entry.World} · {(entry.AutomaticDestination ? "Auto: " : "")}{DestinationLabel(entry)}");
                     if (!string.IsNullOrWhiteSpace(entry.Note)) UiTone.Wrapped(TraderStyle.Muted, entry.Note);
                     if (!showingRun && plugin.Config.Characters.FirstOrDefault(character => character.ContentId == entry.CharacterId) is { } buyer)
@@ -528,12 +529,12 @@ internal sealed partial class FuelPanel(Plugin plugin)
                         FuelQueueEntryStatus.Skipped or FuelQueueEntryStatus.StorageFull => UiTone.Warning,
                         _ => TraderStyle.Muted,
                     };
-                    ImGui.TextColored(tone, entry.Status == FuelQueueEntryStatus.StorageFull ? "Storage full" : entry.Status.ToString());
-                    ImGui.TableNextColumn();
+                    UiTone.Wrapped(tone, entry.Status == FuelQueueEntryStatus.StorageFull ? "Storage full" : entry.Status.ToString());
+                    if (wide) ImGui.TableNextColumn();
                     if (showingRun)
-                    { ImGui.TextColored(TraderStyle.Accent, $"{entry.Purchased:N0} bought"); ImGui.TextDisabled($"{entry.Deposited:N0} stored"); }
+                    { UiTone.Wrapped(TraderStyle.Accent, $"{entry.Purchased:N0} bought"); UiTone.Wrapped(TraderStyle.Muted, $"{entry.Deposited:N0} stored"); }
                     else
-                    { ImGui.TextUnformatted(entry.ExhaustCredits ? "Use FC budget" : $"To {entry.TargetQuantity:N0}"); ImGui.TextDisabled(entry.DepositToRetainers ? "Retainer storage" : "Carry only"); }
+                    { ImGui.TextWrapped(entry.ExhaustCredits ? "Use FC budget" : $"To {entry.TargetQuantity:N0}"); UiTone.Wrapped(TraderStyle.Muted, entry.DepositToRetainers ? "Retainer storage" : "Carry only"); }
                 }
                 ImGui.EndTable();
             }
@@ -545,11 +546,10 @@ internal sealed partial class FuelPanel(Plugin plugin)
     {
         if (TraderStyle.BeginCard("FuelHouseLibrary"))
         {
-            TraderStyle.Section("Your destination library", "Saved workshops are available to every buyer on the same world.");
-            if (TraderStyle.PrimaryButton("Add a house", new(140, 32))) { addingHouse = true; ImGui.OpenPopup("Add destination"); }
+            TraderStyle.Guide("Destination library", "Saved workshops are available to every buyer on the same world. Lifestream houses are imported automatically. No workshop? Choose Resident Caretaker in the Buyers view instead.");
+            if (TraderStyle.PrimaryButton("Add a house")) { addingHouse = true; ImGui.OpenPopup("Add destination"); }
             TraderStyle.NextAction("Record this workshop");
-            if (TraderStyle.SecondaryButton("Record this workshop", new(190, 32))) plugin.QueueAction(plugin.FuelQueue.CaptureHouse);
-            UiTone.Wrapped(TraderStyle.Muted, "Lifestream houses are imported automatically. No workshop? Choose Resident Caretaker in the Buyers view instead.");
+            if (TraderStyle.SecondaryButton("Record this workshop")) plugin.QueueAction(plugin.FuelQueue.CaptureHouse);
             TraderStyle.DialogSize(520, 570);
             if (ImGui.BeginPopupModal("Add destination", ImGuiWindowFlags.NoResize))
             {
@@ -621,15 +621,15 @@ internal sealed partial class FuelPanel(Plugin plugin)
         ImGui.SetNextItemWidth(TraderStyle.Px(140));
         if (ImGui.InputInt("Plot", ref housePlot)) housePlot = Math.Clamp(housePlot, 1, 60);
         ImGui.BeginDisabled(houseWorld == 0 || string.IsNullOrWhiteSpace(houseName));
-        if (TraderStyle.PrimaryButton("Register house", new(155, 32)))
+        if (TraderStyle.PrimaryButton("Register house"))
         {
             var name = houseName.Trim(); var world = houseWorld; var city = houseCity; var ward = houseWard; var plot = housePlot;
             plugin.QueueAction(() => plugin.FuelQueue.RegisterHouse(name, (uint)world, city, ward, plot));
             addingHouse = false; houseName = "";
         }
         ImGui.EndDisabled();
-        ImGui.SameLine();
-        if (TraderStyle.SecondaryButton("Cancel", new(90, 32))) addingHouse = false;
+        TraderStyle.NextAction("Cancel");
+        if (TraderStyle.SecondaryButton("Cancel")) addingHouse = false;
     }
 
     private bool HouseSelector(string id, string world, ref Guid? value, string empty)
@@ -654,14 +654,13 @@ internal sealed partial class FuelPanel(Plugin plugin)
     private void DrawCompanyDestination(string companyKey, string world, FuelCompanyRule rule)
     {
         var chosen = plugin.Config.Houses.FirstOrDefault(house => house.Id == rule.HouseId);
-        var wide = ImGui.GetContentRegionAvail().X >= TraderStyle.Px(390);
         if (TraderStyle.Choice("AutoDestination","Automatic",UiIcon.Pin,rule.AutomaticDestination))
         { rule.AutomaticDestination = true; SaveRule(companyKey,rule); }
         TraderStyle.Tooltip("Choose a reachable supplier for each buyer; individual house overrides stay fixed.");
-        if (wide) ImGui.SameLine();
+        TraderStyle.NextAction("Saved house");
         if (TraderStyle.Choice("HouseDestination","Saved house",UiIcon.Store,!rule.AutomaticDestination && !rule.UseCaretaker))
         { rule.AutomaticDestination=false; rule.UseCaretaker=false; SaveRule(companyKey,rule); }
-        if (wide) ImGui.SameLine();
+        TraderStyle.NextAction("Caretaker");
         if (TraderStyle.Choice("CaretakerDestination","Caretaker",UiIcon.Person,!rule.AutomaticDestination && rule.UseCaretaker))
         { rule.AutomaticDestination=false; rule.UseCaretaker=true; rule.HouseId=null; SaveRule(companyKey,rule); }
         if (rule.AutomaticDestination)

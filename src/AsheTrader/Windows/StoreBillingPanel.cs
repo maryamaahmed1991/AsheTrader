@@ -25,10 +25,10 @@ internal sealed partial class StorePanel
         ImGui.BeginDisabled(billing.Busy || !billing.Current);
         ImGui.BeginDisabled(!billing.PricesDirty);
         if (TraderStyle.PrimaryButton("Save prices")) billing.SavePrices();
-        ImGui.SameLine();
+        TraderStyle.NextAction("Discard price edits");
         if (TraderStyle.ConfirmButton("DiscardPrices", "Discard price edits", "Discard unsaved prices?", "Reload the store's current prices. Your item and provider selections are kept.", "Discard")) billing.DiscardPrices();
         ImGui.EndDisabled();
-        ImGui.SameLine();
+        TraderStyle.NextAction("Refresh prices");
         if (TraderStyle.ActionButton("Refresh prices")) billing.Refresh();
         ImGui.EndDisabled();
     }
@@ -92,9 +92,13 @@ internal sealed partial class StorePanel
     private void DrawIssuedInvoices()
     {
         var billing = plugin.Billing;
-        if (TraderStyle.SearchField("##invoiceFilter", "Find a friend or invoice…", ref invoiceFilter)) invoicePage = 0;
-        ImGui.SetNextItemWidth(TraderStyle.Px(180));
-        if (ImGui.Combo("Status", ref invoiceStateFilter, "All invoices\0Unpaid\0Paid\0Needs attention\0")) invoicePage = 0;
+        if (BeginStoreFilters("IssuedFilters"))
+        {
+            if (TraderStyle.SearchField("##invoiceFilter", "Find a friend or invoice…", ref invoiceFilter)) invoicePage = 0;
+            ImGui.TableNextColumn(); ImGui.SetNextItemWidth(-1);
+            if (ImGui.Combo("##InvoiceStatus", ref invoiceStateFilter, "All invoices\0Unpaid\0Paid\0Needs attention\0")) invoicePage = 0;
+            TraderStyle.Tooltip("Filter invoice status"); ImGui.EndTable();
+        }
         var listings = billing.Listings.Where(l => l.State != "cancelled").GroupBy(l => l.InvoiceId).ToDictionary(g => g.Key, g => g.OrderByDescending(l => l.CreatedAt).First());
         var invoices = billing.Invoices.Where(i => (string.IsNullOrWhiteSpace(invoiceFilter) || i.FriendLabel.Contains(invoiceFilter.Trim(), StringComparison.OrdinalIgnoreCase) || i.Id.ToString().Contains(invoiceFilter.Trim(), StringComparison.OrdinalIgnoreCase))
             && (invoiceStateFilter == 0 || invoiceStateFilter == 1 && !i.Paid || invoiceStateFilter == 2 && i.Paid || invoiceStateFilter == 3 && listings.GetValueOrDefault(i.Id)?.State == "attention"))
@@ -156,8 +160,8 @@ internal sealed partial class StorePanel
     private void DrawDeliveredRequests()
     {
         var billing = plugin.Billing;
-        TraderStyle.Section("Create an invoice", "Choose one friend and their completed deliveries. Only confirmed delivered quantities are charged.");
-        ImGui.Checkbox("Include already invoiced", ref showInvoiced);
+        TraderStyle.Section("Create an invoice", "Choose a friend and their completed deliveries.");
+        TraderStyle.Toggle("Include already invoiced", ref showInvoiced);
         ImGui.BeginDisabled(billing.Busy);
         var groups = billing.Requests.GroupBy(r => r.ReaderId)
             .Where(g => g.Any(r => showInvoiced || r.InvoiceId == null))
@@ -186,11 +190,14 @@ internal sealed partial class StorePanel
             TraderStyle.NextAction(160); ImGui.TextDisabled($"{invoiceSelection.Count}/100 selected");
             var page = requestPages.GetValueOrDefault(friend.Key);
             TraderStyle.Pagination("DeliveryPages", requests.Length, 20, ref page); requestPages[friend.Key] = page;
-            if (ImGui.BeginTable("DeliveredRequests", 3, TraderStyle.DataTable | ImGuiTableFlags.ScrollY,
+            var wide = ImGui.GetContentRegionAvail().X >= TraderStyle.Px(650);
+            if (ImGui.BeginTable("DeliveredRequests", wide ? 3 : 2, TraderStyle.DataTable | ImGuiTableFlags.ScrollY,
                     new(0, TraderStyle.ListHeight(invoiceSelection.Count > 0 ? 260 : 64, 140, 360))))
             {
                 ImGui.TableSetupScrollFreeze(0, 1); ImGui.TableSetupColumn("Delivery", ImGuiTableColumnFlags.WidthStretch, 2);
-                ImGui.TableSetupColumn("Items", ImGuiTableColumnFlags.WidthStretch, 2); ImGui.TableSetupColumn("Invoice"); ImGui.TableHeadersRow();
+                ImGui.TableSetupColumn("Items", ImGuiTableColumnFlags.WidthStretch, 2);
+                if (wide) ImGui.TableSetupColumn("Invoice");
+                ImGui.TableHeadersRow();
                 foreach (var request in requests.Skip(page * 20).Take(20))
                 {
                     ImGui.PushID(request.Id.ToString()); ImGui.TableNextRow(); ImGui.TableNextColumn();
@@ -204,6 +211,7 @@ internal sealed partial class StorePanel
                     }
                     ImGui.EndDisabled();
                     ImGui.TextWrapped($"{request.Recipient.World} · {request.EndedAt?.ToLocalTime():g}");
+                    if (!wide) ImGui.TextWrapped(request.InvoiceId is { } narrowId ? "Invoice " + narrowId.ToString()[..8] : "Not invoiced");
                     ImGui.TableNextColumn();
                     var delivered = DeliveredLines(request).ToArray();
                     ImGui.TextWrapped(string.Join(", ", delivered.Take(3).Select(l => $"{l.Name} × {l.Quantity:N0}")));
@@ -211,7 +219,7 @@ internal sealed partial class StorePanel
                     if (TraderStyle.SmallAction("View items")) ImGui.OpenPopup("DeliveryItems");
                     TraderStyle.DialogSize(540, 350);
                     if (ImGui.BeginPopup("DeliveryItems")) { DrawInvoiceLines(delivered, "DeliveryLines"); ImGui.EndPopup(); }
-                    ImGui.TableNextColumn(); ImGui.TextUnformatted(request.InvoiceId is { } id ? id.ToString()[..8] : "Not invoiced");
+                    if (wide) { ImGui.TableNextColumn(); ImGui.TextUnformatted(request.InvoiceId is { } id ? id.ToString()[..8] : "Not invoiced"); }
                     ImGui.PopID();
                 }
                 ImGui.EndTable();
@@ -279,7 +287,7 @@ internal sealed partial class StorePanel
             ImGui.PopID();
         }
         ImGui.TextColored(TraderStyle.Accent, $"Total: {lines.Sum(l => (decimal)l.Amount):N0} gil");
-        ImGui.TextDisabled("Prices captured with requests take priority. Explicit prices above apply only to older, unpriced deliveries.");
+        TraderStyle.HelpText("How totals are calculated", "Only confirmed delivered quantities are charged. Prices captured with requests take priority. Explicit prices above apply only to older, unpriced deliveries.");
         ImGui.BeginDisabled(requests.Length == 0 || lines.Length == 0 || lines.Any(l => l.UnitPrice < 0) || lines.Sum(l => (decimal)l.Amount) > 9_007_199_254_740_991m);
         if (TraderStyle.PrimaryButton("Create invoice"))
         {

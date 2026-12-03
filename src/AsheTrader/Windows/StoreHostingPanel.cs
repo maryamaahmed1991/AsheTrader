@@ -14,19 +14,21 @@ internal sealed partial class StorePanel
         var service=plugin.Store;
         ImGui.Spacing();
         if(!standalone&&!ImGui.CollapsingHeader("Hosting administration · approve other store owners###HostingAdmin"))return;
-        TraderStyle.Section("Hosted stores","Only you can authorize new stores on this service. Each owner manages their own stock and friends.");
-        ImGui.SameLine();StoreHelp("HostingIsolation","Your service, separate stores","These invitations create independent stores. They do not grant access to your inventory, invoices, PCs or hosting controls. Each store has its own credentials. Suspending a store blocks new supplies and requests while allowing existing deliveries to finish. Usage below is operational usage, not a Cloudflare bill or guaranteed spending cap.");
+        TraderStyle.Section("Hosted stores");
+        TraderStyle.NextAction("Help");StoreHelp("HostingIsolation","Your service, separate stores","Only you can authorize new stores on this service. Each owner manages their own stock and friends. These invitations create independent stores. They do not grant access to your inventory, invoices, PCs or hosting controls. Each store has its own credentials. Suspending a store blocks new supplies and requests while allowing existing deliveries to finish. Usage below is operational usage, not a Cloudflare bill or guaranteed spending cap.");
         ImGui.BeginDisabled(service.Busy);
         if(TraderStyle.SecondaryButton("Refresh hosted stores"))plugin.QueueAction(service.RefreshHosting);
         if(service.Hosting is {} overview)ImGui.TextWrapped($"{overview.Stores.Count(s=>s.State!="revoked")} / {overview.StoreLimit} store slots · Usage today (UTC)");
         if(ImGui.CollapsingHeader("Invite a store owner###NewHostingInvitation"))
         {
+            TraderStyle.FieldLabel("Owner name");
             ImGui.SetNextItemWidth(-1);ImGui.InputTextWithHint("##hostingLabel","Who is this invitation for?",ref hostingInviteLabel,80);
             ImGui.TextWrapped($"One use · Expires in {hostingDays} days · {hostingPcs} supplying PCs · {hostingFriends} friends");
             if(ImGui.CollapsingHeader("Adjust invitation limits###HostingInviteLimits"))
             {
                 HostingLimits(ref hostingPcs,ref hostingFriends,ref hostingQueue,ref hostingDaily);
-                ImGui.SetNextItemWidth(TraderStyle.Px(160));ImGui.InputInt("Expires after (days)",ref hostingDays);hostingDays=Math.Clamp(hostingDays,1,30);
+                TraderStyle.FieldLabel("Expires after (days)");
+                ImGui.SetNextItemWidth(TraderStyle.Px(180));ImGui.InputInt("##HostingDays",ref hostingDays);hostingDays=Math.Clamp(hostingDays,1,30);
             }
             ImGui.BeginDisabled(string.IsNullOrWhiteSpace(hostingInviteLabel)||service.Hosting?.Stores.Count(s=>s.State!="revoked")>=20);
             if(TraderStyle.PrimaryButton("Create store invitation"))
@@ -40,7 +42,7 @@ internal sealed partial class StorePanel
         {
             UiTone.Wrapped(UiTone.Good,$"Store invitation ready · Expires {service.InvitationExpiresAt?.ToLocalTime():g}");
             if(TraderStyle.PrimaryButton("Copy store invitation")){ImGui.SetClipboardText(service.GeneratedCode);notice="Store invitation copied. Send it privately to the approved store owner.";}
-            ImGui.SameLine();if(TraderStyle.SecondaryButton("Done##hostingCode"))service.DismissCode();
+            TraderStyle.NextAction("Done");if(TraderStyle.SecondaryButton("Done##hostingCode"))service.DismissCode();
             ImGui.TextWrapped("They paste it in Stores → People & PCs, enter their store name, and choose Create my store.");
         }
         ImGui.Separator();
@@ -67,7 +69,7 @@ internal sealed partial class StorePanel
                     {
                         UiTone.Wrapped(UiTone.Warning,target=="revoked"?"This invitation will no longer create a store.":target=="suspended"?"Block new publications, invitations and jobs? Existing deliveries may finish; records are kept.":"Allow this store to publish stock and accept new requests again?");
                         if(TraderStyle.PrimaryButton("Confirm")){hostingConfirm="";plugin.QueueAction(()=>service.UpdateHostedStore(store,target,store.MaxPublishers,store.MaxReaders,store.MaxQueued,store.DailyRequests));}
-                        ImGui.SameLine();if(TraderStyle.SecondaryButton("Cancel##hostingState"))hostingConfirm="";
+                        TraderStyle.NextAction("Cancel");if(TraderStyle.SecondaryButton("Cancel##hostingState"))hostingConfirm="";
                     }
                     if(hostingEdit!=store.Id&&TraderStyle.SecondaryButton("Edit limits…"))
                     {hostingEdit=store.Id;editPcs=store.MaxPublishers;editFriends=store.MaxReaders;editQueue=store.MaxQueued;editDaily=store.DailyRequests;}
@@ -77,7 +79,7 @@ internal sealed partial class StorePanel
                         ImGui.TextWrapped("Lower limits do not delete existing PCs or friends. New additions wait until usage is below the limit.");
                         if(TraderStyle.PrimaryButton("Save limits"))
                         {var pcs=editPcs;var friends=editFriends;var queue=editQueue;var daily=editDaily;hostingEdit="";plugin.QueueAction(()=>service.UpdateHostedStore(store,store.State,pcs,friends,queue,daily));}
-                        ImGui.SameLine();if(TraderStyle.SecondaryButton("Cancel##hostingLimits"))hostingEdit="";
+                        TraderStyle.NextAction("Cancel");if(TraderStyle.SecondaryButton("Cancel##hostingLimits"))hostingEdit="";
                     }
                 }
             }
@@ -87,9 +89,13 @@ internal sealed partial class StorePanel
     }
     private static void HostingLimits(ref int pcs,ref int friends,ref int queue,ref int daily)
     {
-        ImGui.SetNextItemWidth(TraderStyle.Px(160));ImGui.InputInt("Supplying PCs",ref pcs);pcs=Math.Clamp(pcs,1,8);
-        ImGui.SetNextItemWidth(TraderStyle.Px(160));ImGui.InputInt("Friend invitations",ref friends);friends=Math.Clamp(friends,1,100);
-        ImGui.SetNextItemWidth(TraderStyle.Px(160));ImGui.InputInt("Queued and active requests",ref queue);queue=Math.Clamp(queue,1,20);
-        ImGui.SetNextItemWidth(TraderStyle.Px(160));ImGui.InputInt("API requests per UTC day",ref daily,10000,100000);daily=Math.Clamp(daily,1000,1000000);
+        TraderStyle.FieldLabel("Supplying PCs");
+        ImGui.SetNextItemWidth(TraderStyle.Px(180));ImGui.InputInt("##HostingPcs",ref pcs);pcs=Math.Clamp(pcs,1,8);
+        TraderStyle.FieldLabel("Friend invitations");
+        ImGui.SetNextItemWidth(TraderStyle.Px(180));ImGui.InputInt("##HostingFriends",ref friends);friends=Math.Clamp(friends,1,100);
+        TraderStyle.FieldLabel("Queued and active requests");
+        ImGui.SetNextItemWidth(TraderStyle.Px(180));ImGui.InputInt("##HostingQueue",ref queue);queue=Math.Clamp(queue,1,20);
+        TraderStyle.FieldLabel("API requests per UTC day");
+        ImGui.SetNextItemWidth(TraderStyle.Px(220));ImGui.InputInt("##HostingDaily",ref daily,10000,100000);daily=Math.Clamp(daily,1000,1000000);
     }
 }

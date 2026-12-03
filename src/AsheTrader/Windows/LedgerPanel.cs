@@ -33,11 +33,19 @@ internal sealed class LedgerPanel(Plugin plugin)
             {
                 Rebuild();
                 if (overlap.Length > 0) UiTone.Wrapped(TraderStyle.Gold, overlap);
-                var tab = p.Tab;
-                if (TraderStyle.Segmented("LedgerSections", Tabs, ref tab)) { p.Tab = tab; page = 0; plugin.Save(); }
                 if (batches.Length == 0) TraderStyle.EmptyState("Your ledger starts here", "Complete cached character and retainer balances become opening stock. Leave Allagan Tools and AutoRetainer enabled; no character visits are needed.");
-                else if (tab == 0) DrawOverview();
-                else DrawItems(tab == 2);
+                else
+                {
+                    DrawOverview();
+                    var tab = p.Tab;
+                    if (TraderStyle.BeginSurface("LedgerActivity"))
+                    {
+                        if (TraderStyle.Tabs("LedgerSections", Tabs, ref tab)) { p.Tab = tab; page = 0; plugin.Save(); }
+                        if (tab == 0) DrawHistory();
+                        else DrawItems(tab == 2);
+                    }
+                    TraderStyle.EndSurface();
+                }
             }
             ImGui.Spacing(); ImGui.Separator();
             TraderStyle.StatusLine(service.Status, service.Warnings.Length > 0 ? TraderStyle.Gold : TraderStyle.Muted, UiIcon.Clock);
@@ -48,10 +56,9 @@ internal sealed class LedgerPanel(Plugin plugin)
                 TraderStyle.NextAction(130);
                 if (TraderStyle.SecondaryButton("Read caches now")) plugin.QueueAction(service.Refresh);
                 ImGui.TextWrapped(plugin.Workflow.LedgerSyncStatus);
-                ImGui.TextWrapped("History stays on your own paired clients. Update both to this version for synchronization. Friends and stores cannot read this ledger.");
+                TraderStyle.Help("LedgerSourcesHelp", "Sources & recording", "History stays on your own paired clients. Update both to this version for synchronization. Friends and stores cannot read this ledger. Cache retrieval time is not the last time each inventory was seen in-game. Stale caches can temporarily skew combined balances. Paused recording keeps history; changes while paused are detected when recording resumes.");
                 foreach (var book in service.Books.Values)
                     ImGui.TextWrapped($"{book.Batches.LastOrDefault()?.Name ?? "This client"}: {book.Sequence:N0} observations; latest change {book.LastAt?.ToLocalTime():g}");
-                ImGui.TextWrapped("Cache retrieval time is not the last time each inventory was seen in-game. Stale caches can temporarily skew combined balances. Paused recording keeps history; changes while paused are detected when recording resumes.");
                 foreach (var warning in service.Warnings.Take(100)) UiTone.Wrapped(TraderStyle.Gold, warning);
             }
         }
@@ -59,25 +66,39 @@ internal sealed class LedgerPanel(Plugin plugin)
     }
     private void DrawControls()
     {
-        TraderStyle.DisplayText("Your books, at a glance", 1.4f, TraderStyle.Text);
-        ImGui.TextColored(TraderStyle.Muted, "Gil, inventory and treasure across your accounts");
-        ImGui.Spacing();
         var p = plugin.Config.Ledger; var period = p.Monthly ? 1 : 0;
         if (TraderStyle.Segmented("LedgerPeriod", Periods, ref period)) { p.Monthly = period == 1; page = historyPage = 0; plugin.Save(); }
-        if (TraderStyle.SmallAction("<##LedgerPrevious")) MoveDate(-1);
-        ImGui.SameLine(); ImGui.SetNextItemWidth(TraderStyle.Px(120));
-        if (ImGui.InputText("##LedgerDate", ref dateText, 10, ImGuiInputTextFlags.EnterReturnsTrue))
-        {
-            if (DateOnly.TryParseExact(dateText, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
-                System.Globalization.DateTimeStyles.None, out var next) && next.Year >= 2020 && next <= DateOnly.FromDateTime(DateTime.Now))
-            { date = next; dateError = ""; page = historyPage = 0; }
-            else dateError = "Enter a date as YYYY-MM-DD, between 2020 and today.";
-        }
-        TraderStyle.Tooltip("Enter a date and press Enter. Monthly view uses that date's month.");
+        TraderStyle.NextAction(295);
+        ImGui.BeginGroup();
+        ImGui.BeginDisabled(date <= new DateOnly(2020, 1, 1));
+        if (TraderStyle.SecondaryButton("<##LedgerPrevious", new(32, 0))) MoveDate(-1);
+        TraderStyle.Tooltip(p.Monthly ? "Previous month" : "Previous day");
+        ImGui.EndDisabled(); ImGui.SameLine();
+        if (TraderStyle.SecondaryButton((p.Monthly ? date.ToString("MMMM yyyy") : date.ToString("MMM d, yyyy")) + "##LedgerDatePicker"))
+            ImGui.OpenPopup("LedgerDatePicker");
+        TraderStyle.Tooltip("Choose a date");
         ImGui.SameLine(); ImGui.BeginDisabled(p.Monthly ? date.Year == DateTime.Now.Year && date.Month == DateTime.Now.Month : date == DateOnly.FromDateTime(DateTime.Now));
-        if (TraderStyle.SmallAction(">##LedgerNext")) MoveDate(1); ImGui.EndDisabled();
-        ImGui.SameLine(); if (TraderStyle.SmallAction("Today")) { date = DateOnly.FromDateTime(DateTime.Now); dateText = date.ToString("yyyy-MM-dd"); dateError = ""; }
-        TraderStyle.NextAction(220); ImGui.SetNextItemWidth(TraderStyle.Px(220));
+        if (TraderStyle.SecondaryButton(">##LedgerNext", new(32, 0))) MoveDate(1);
+        TraderStyle.Tooltip(p.Monthly ? "Next month" : "Next day");
+        ImGui.EndDisabled();
+        if (ImGui.BeginPopup("LedgerDatePicker"))
+        {
+            TraderStyle.Guide("Choose a date", "Enter YYYY-MM-DD and press Enter. Monthly view uses that date's month. Dates are local to this PC: " + TimeZoneInfo.Local.StandardName + ".");
+            ImGui.SetNextItemWidth(TraderStyle.Px(225));
+            if (ImGui.InputText("##LedgerDate", ref dateText, 10, ImGuiInputTextFlags.EnterReturnsTrue))
+            {
+                if (DateOnly.TryParseExact(dateText, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out var next) && next.Year >= 2020 && next <= DateOnly.FromDateTime(DateTime.Now))
+                { date = next; dateError = ""; page = historyPage = 0; ImGui.CloseCurrentPopup(); }
+                else dateError = "Enter a date as YYYY-MM-DD, between 2020 and today.";
+            }
+            if (dateError.Length > 0) UiTone.Wrapped(TraderStyle.Gold, dateError);
+            if (TraderStyle.SecondaryButton(p.Monthly ? "This month" : "Today"))
+            { date = DateOnly.FromDateTime(DateTime.Now); dateText = date.ToString("yyyy-MM-dd"); dateError = ""; page = historyPage = 0; ImGui.CloseCurrentPopup(); }
+            ImGui.EndPopup();
+        }
+        ImGui.EndGroup();
+        TraderStyle.NextAction(260); ImGui.SetNextItemWidth(Math.Min(TraderStyle.Px(300), ImGui.GetContentRegionAvail().X));
         var current = p.SelectedSource.HasValue ? SourceName(p.SelectedSource.Value) : "All tracked accounts";
         if (ImGui.BeginCombo("##LedgerAccounts", current))
         {
@@ -85,8 +106,8 @@ internal sealed class LedgerPanel(Plugin plugin)
             foreach (var source in AllowedSources()) if (ImGui.Selectable(SourceName(source), p.SelectedSource == source)) { p.SelectedSource = source; plugin.Save(); }
             ImGui.EndCombo();
         }
-        if (dateError.Length > 0) UiTone.Wrapped(TraderStyle.Gold, dateError);
-        UiTone.Wrapped(TraderStyle.Muted, $"{(p.Monthly ? date.ToString("MMMM yyyy") : date.ToString("MMMM d, yyyy"))} · {TimeZoneInfo.Local.StandardName} · observed cache changes");
+        TraderStyle.Tooltip("Account scope · " + current);
+        ImGui.Dummy(new(0, TraderStyle.Px(8)));
     }
     private IEnumerable<Guid> AllowedSources()
     {
@@ -106,7 +127,8 @@ internal sealed class LedgerPanel(Plugin plugin)
         var p = plugin.Config.Ledger;
         var key = $"{date}|{p.Monthly}|{p.SelectedSource}|{p.Query}|{sort}|{plugin.Config.Workflow.ExpectedRemotePeerId}";
         if (revision == plugin.Ledger.Revision && key == filterKey) return;
-        revision = plugin.Ledger.Revision; filterKey = key; selectedBatch = null;
+        revision = plugin.Ledger.Revision; filterKey = key;
+        var previousObservation = selectedBatch;
         var sources = AllowedSources().Where(id => !p.SelectedSource.HasValue || id == p.SelectedSource).ToArray();
         var books = sources.Where(plugin.Ledger.Books.ContainsKey).Select(id => plugin.Ledger.Books[id]).ToList();
         overlap = "";
@@ -116,6 +138,7 @@ internal sealed class LedgerPanel(Plugin plugin)
         var period = LedgerPeriod.Create(date, p.Monthly, TimeZoneInfo.Local);
         rows = LedgerProjection.Build(batches, period);
         periodBatches = batches.Where(b => b.At >= period.Start && b.At < period.End).OrderByDescending(b => b.At).ToArray();
+        selectedBatch = previousObservation == null ? null : periodBatches.FirstOrDefault(b => b.Source == previousObservation.Source && b.Sequence == previousObservation.Sequence);
         var terms = ItemSearchQuery.Parse(p.Query);
         var query = rows.Where(r => r.Key.ItemId != 1 && (terms.Count == 0 || terms.Any(t => Name(r.Key).Contains(t, StringComparison.OrdinalIgnoreCase))));
         filtered = (sort == 1 ? query.OrderByDescending(r => r.Closing) : sort == 2 ? query.OrderBy(r => Name(r.Key), StringComparer.OrdinalIgnoreCase)
@@ -132,64 +155,103 @@ internal sealed class LedgerPanel(Plugin plugin)
     private void DrawOverview()
     {
         var gil = rows.FirstOrDefault(r => r.Key.ItemId == 1);
-        Metrics(("Gil on hand", gil == null ? "Not observed" : $"{gil.Closing:N0}", UiIcon.Store, TraderStyle.Accent, "Current recorded balance"),
-            ("Net gil change", gil == null ? "—" : Signed(gil.Net), UiIcon.Transfer, gil == null ? TraderStyle.Muted : Tone(gil.Net), "Gains less losses this period"),
-            ("Treasures held", $"{Value(r => r.Closing):N0}", UiIcon.Items, TraderStyle.Gold, "Gil value at NPC sale prices"));
+        var available = ImGui.GetContentRegionAvail().X;
+        var wide = available >= TraderStyle.Px(650);
+        var columns = wide ? 3 : available >= TraderStyle.Px(460) ? 2 : 1;
+        void Balance() => TraderStyle.SummaryBubble("GilBalance", UiIcon.Store, "Gil on hand", gil == null ? "Not observed" : $"{gil.Closing:N0}", "Recorded gil balance", TraderStyle.Accent, hero: true);
+        if (!wide) Balance();
+        if (ImGui.BeginTable("LedgerBalanceSummary", columns, ImGuiTableFlags.SizingStretchProp))
+        {
+            if (wide)
+            {
+                ImGui.TableSetupColumn("Balance", ImGuiTableColumnFlags.WidthStretch, 1.4f);
+                ImGui.TableSetupColumn("Movement", ImGuiTableColumnFlags.WidthStretch, 1);
+                ImGui.TableSetupColumn("Treasures", ImGuiTableColumnFlags.WidthStretch, 1);
+                ImGui.TableNextColumn(); Balance();
+            }
+            ImGui.TableNextColumn();
+            TraderStyle.SummaryBubble("GilNet", UiIcon.Transfer, "Net gil change", gil == null ? "—" : Signed(gil.Net), "Observed this period", gil == null ? TraderStyle.Muted : Tone(gil.Net));
+            ImGui.TableNextColumn();
+            TraderStyle.SummaryBubble("TreasureBalance", UiIcon.Items, "Treasures held", $"{Value(r => r.Closing):N0}", "NPC value · separate from gil", TraderStyle.Gold);
+            ImGui.EndTable();
+        }
         if (gil != null)
         {
-            ImGui.Spacing();
-            var columns = ImGui.GetContentRegionAvail().X >= TraderStyle.Px(720) ? 4 : 2;
-            if (ImGui.BeginTable("GilBreakdown", columns, ImGuiTableFlags.SizingStretchSame))
+            ImGui.Dummy(new(0, TraderStyle.Px(4)));
+            var movementColumns = ImGui.GetContentRegionAvail().X >= TraderStyle.Px(600) ? 3 : 1;
+            if (ImGui.BeginTable("GilBreakdown", movementColumns, ImGuiTableFlags.SizingStretchSame))
             {
-                ImGui.TableNextColumn(); TraderStyle.SummaryBubble("Opening", UiIcon.None, "Opening gil", $"{gil.Opening:N0}", "", TraderStyle.Text, true);
-                ImGui.TableNextColumn(); TraderStyle.SummaryBubble("Gained", UiIcon.None, "Gained", gil.Gained == 0 ? "0" : $"+{gil.Gained:N0}", "", Tone(gil.Gained), true);
-                ImGui.TableNextColumn(); TraderStyle.SummaryBubble("Lost", UiIcon.None, "Lost / spent", gil.Lost == 0 ? "0" : $"-{gil.Lost:N0}", "", Tone(-gil.Lost), true);
-                ImGui.TableNextColumn(); TraderStyle.SummaryBubble("Closing", UiIcon.None, "Current gil", $"{gil.Closing:N0}", "", TraderStyle.Text, true);
+                ImGui.TableNextColumn(); Movement("Opening gil", $"{gil.Opening:N0}", TraderStyle.Text);
+                ImGui.TableNextColumn(); Movement("Gained", Signed(gil.Gained), Tone(gil.Gained));
+                ImGui.TableNextColumn(); Movement("Lost / spent", Signed(-gil.Lost), Tone(-gil.Lost));
                 ImGui.EndTable();
             }
-            if (gil.AddedBaseline != 0) UiTone.Wrapped(TraderStyle.Muted, $"Opening / coverage adjustments: {Signed(gil.AddedBaseline)} gil · excluded from gains and losses");
+            if (gil.AddedBaseline != 0) UiTone.Wrapped(TraderStyle.Muted, $"Coverage adjustment {Signed(gil.AddedBaseline)} gil · excluded from changes");
         }
-        ImGui.TextDisabled("Net balance change is not a profit calculation.");
-        ImGui.SameLine(); TraderStyle.Help("LedgerEvidence", "What changed, and why", Help);
-        ImGui.Dummy(new(0, TraderStyle.Px(12)));
-        TraderStyle.Section("Observed changes", "Select an observation to inspect its item and gil changes.");
-        DrawHistory();
+        ImGui.Dummy(new(0, TraderStyle.Px(8)));
     }
-    private static void Metrics(params (string Label, string Value, UiIcon Icon, Vector4 Tone, string Caption)[] metrics)
+    private static void Movement(string label, string value, Vector4 tone)
     {
-        var available = ImGui.GetContentRegionAvail().X;
-        var cols = available >= TraderStyle.Px(780) ? metrics.Length : available >= TraderStyle.Px(520) ? 2 : 1;
-        ImGui.Spacing();
-        if (!ImGui.BeginTable("LedgerMetrics", cols, ImGuiTableFlags.SizingStretchSame)) return;
-        foreach (var m in metrics)
-        {
-            ImGui.TableNextColumn(); TraderStyle.SummaryBubble(m.Label, m.Icon, m.Label, m.Value, m.Caption, m.Tone);
-        }
-        ImGui.EndTable();
+        ImGui.TextColored(TraderStyle.Muted, label);
+        TraderStyle.NextAction(ImGui.CalcTextSize(value).X / TraderStyle.Scale);
+        RightAligned(value, tone);
+        ImGui.Spacing(); ImGui.Separator();
+    }
+    private static void RightAligned(string text, Vector4 tone)
+    {
+        ImGui.SetCursorPosX(ImGui.GetCursorPosX() + Math.Max(0, ImGui.GetContentRegionAvail().X - ImGui.CalcTextSize(text).X));
+        ImGui.TextColored(tone, text);
     }
     private void DrawHistory()
     {
+        TraderStyle.Guide("Recent changes", "Select an observation to inspect its gil and item changes. " + Help);
         TraderStyle.Pagination("LedgerHistoryPages", periodBatches.Length, 25, ref historyPage);
-        if (periodBatches.Length == 0) { ImGui.TextWrapped("No changes detected in this period. Last known balances are carried forward; this does not prove the game inventories were unchanged."); return; }
-        if (ImGui.BeginTable("LedgerHistory", 3, TraderStyle.DataTable))
+        if (periodBatches.Length == 0) { TraderStyle.EmptyState("A quiet period", "No changes detected. Last known balances are carried forward."); return; }
+        var height = (Math.Min(selectedBatch == null ? 5 : 3, periodBatches.Length - historyPage * 25) * (ImGui.GetTextLineHeight() * 2 + TraderStyle.Px(22))) + TraderStyle.Px(44);
+        var wide = ImGui.GetContentRegionAvail().X >= TraderStyle.Px(580);
+        if (ImGui.BeginTable("LedgerHistory", wide ? 3 : 2, TraderStyle.DataTable | ImGuiTableFlags.ScrollY, new(0, height)))
         {
-            ImGui.TableSetupColumn("Detected", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(135));
-            ImGui.TableSetupColumn("Account / observation"); ImGui.TableSetupColumn("Gil change", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(120)); ImGui.TableHeadersRow();
+            ImGui.TableSetupColumn("Observation", ImGuiTableColumnFlags.WidthStretch);
+            if (wide) ImGui.TableSetupColumn("Detected", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(140));
+            ImGui.TableSetupColumn("Gil change", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(145));
+            ImGui.TableSetupScrollFreeze(0, 1); ImGui.TableHeadersRow();
             foreach (var b in periodBatches.Skip(historyPage * 25).Take(25))
             {
                 ImGui.PushID($"{b.Source}/{b.Sequence}"); ImGui.TableNextRow(); ImGui.TableNextColumn();
-                ImGui.TextUnformatted(b.At.ToLocalTime().ToString("MMM d · HH:mm:ss")); ImGui.TableNextColumn();
-                if (ImGui.Selectable($"{b.Name} · {b.Changes.Count(c => !c.Baseline)} changes", selectedBatch == b, ImGuiSelectableFlags.SpanAllColumns)) selectedBatch = b;
-                ImGui.TableNextColumn(); var n = b.Changes.Where(c => c.ItemId == 1 && !c.Baseline).Sum(c => c.Delta); ImGui.TextColored(Tone(n), Signed(n)); ImGui.PopID();
+                if (ImGui.Selectable(b.Name + "##Observation", selectedBatch == b, ImGuiSelectableFlags.SpanAllColumns)) selectedBatch = selectedBatch == b ? null : b;
+                TraderStyle.Tooltip(b.Name + " · " + b.At.ToLocalTime().ToString("g"));
+                var changes = b.Changes.Count(c => !c.Baseline);
+                ImGui.TextColored(TraderStyle.Muted, changes == 0 ? "Opening / coverage adjustment" : $"{changes:N0} observed change{(changes == 1 ? "" : "s")}");
+                if (wide) ImGui.TableNextColumn();
+                ImGui.TextColored(TraderStyle.Muted, b.At.ToLocalTime().ToString("MMM d · HH:mm:ss"));
+                ImGui.TableNextColumn();
+                var n = b.Changes.Where(c => c.ItemId == 1 && !c.Baseline).Sum(c => c.Delta);
+                RightAligned(Signed(n), Tone(n)); ImGui.PopID();
             }
             ImGui.EndTable();
         }
         if (selectedBatch is { } selectedObservation)
         {
-            TraderStyle.Section("Observation details", $"{selectedObservation.Name} · {selectedObservation.At.ToLocalTime():g}");
-            ImGui.TextWrapped("Unclassified cache differences. Changes could have happened at any point since the preceding observation, including while this client was offline.");
-            foreach (var c in selectedObservation.Changes.Take(100))
-                ImGui.TextColored(c.Baseline ? TraderStyle.Muted : Tone(c.Delta), $"{Name(c.Key)}: {Signed(c.Delta)}{(c.Baseline ? " · opening / coverage adjustment" : "")}");
+            ImGui.Spacing();
+            TraderStyle.Guide("Observation details", "Unclassified cache differences. Changes could have happened at any point since the preceding observation, including while this client was offline. Opening and coverage adjustments are excluded from period gains and losses.");
+            TraderStyle.NextAction("Close details");
+            if (TraderStyle.SmallAction("Close details")) selectedBatch = null;
+            UiTone.Wrapped(TraderStyle.Muted, $"{selectedObservation.Name} · {selectedObservation.At.ToLocalTime():g}");
+            if (ImGui.BeginTable("LedgerObservationDetails", 2, TraderStyle.DataTable | ImGuiTableFlags.ScrollY,
+                    new(0, Math.Min(TraderStyle.Px(280), (selectedObservation.Changes.Length * 2 + 1) * (ImGui.GetTextLineHeight() + TraderStyle.Px(8))))))
+            {
+                ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch);
+                ImGui.TableSetupColumn("Change", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(145));
+                ImGui.TableSetupScrollFreeze(0, 1); ImGui.TableHeadersRow();
+                foreach (var c in selectedObservation.Changes.Take(100))
+                {
+                    ImGui.TableNextRow(); ImGui.TableNextColumn();
+                    UiTone.Wrapped(TraderStyle.Text, Name(c.Key));
+                    ImGui.TextColored(TraderStyle.Muted, c.Baseline ? "Opening / coverage" : "Unclassified");
+                    ImGui.TableNextColumn(); RightAligned(Signed(c.Delta), c.Baseline ? TraderStyle.Muted : Tone(c.Delta));
+                }
+                ImGui.EndTable();
+            }
             if (selectedObservation.Changes.Length > 100) ImGui.TextDisabled("Showing the first 100 changes. Use Items for the complete period totals.");
         }
     }
@@ -198,69 +260,100 @@ internal sealed class LedgerPanel(Plugin plugin)
         if (!treasures) DrawLists();
         else
         {
-            Metrics(("Treasures held", $"{Value(r => r.Closing):N0}", UiIcon.Items, TraderStyle.Gold, "Gil value at NPC sale prices"),
-                ("Value change", Signed(Value(r => r.Net)), UiIcon.Transfer, Tone(Value(r => r.Net)), "Gains less losses this period"),
-                ("Coverage adjustment", Signed(Value(r => r.AddedBaseline)), UiIcon.Info, TraderStyle.Muted, "Opening stock, not earnings"));
-            ImGui.TextWrapped("Salvaged and Extravagant Salvaged items at the game's NPC sale price. Removed treasures are not automatically labeled sales. Sale proceeds, when reflected by the cache, are already part of gil change.");
-            if (rows.FirstOrDefault(r => r.Key.ItemId == 1) is { } gil)
-                ImGui.TextColored(TraderStyle.Accent, $"Gil + held treasures: {checked(gil.Closing + Value(r => r.Closing)):N0} gil");
+            TraderStyle.Guide("Salvaged treasures", "Salvaged and Extravagant Salvaged items at the game's NPC sale price. This value is separate from gil on hand. Removed treasures are not automatically labeled sales. Sale proceeds, when reflected by the cache, are already part of gil change. Coverage adjustments are opening stock, not earnings.");
+            if (ImGui.CollapsingHeader("Valuation details"))
+            {
+                ImGui.TextColored(Tone(Value(r => r.Net)), $"Net value change   {Signed(Value(r => r.Net))} gil");
+                ImGui.TextColored(TraderStyle.Muted, $"Coverage adjustment   {Signed(Value(r => r.AddedBaseline))} gil");
+                if (rows.FirstOrDefault(r => r.Key.ItemId == 1) is { } gil)
+                    ImGui.TextColored(TraderStyle.Text, $"Gil + held treasure value   {checked(gil.Closing + Value(r => r.Closing)):N0} gil");
+            }
         }
         Rebuild();
-        ImGui.SetNextItemWidth(TraderStyle.Px(170));
-        if (ImGui.Combo("Sort by##Ledger", ref sort, Sorts, Sorts.Length)) { revision = -1; page = 0; Rebuild(); }
         var display = treasures ? treasureRows : filtered;
+        ImGui.AlignTextToFramePadding(); ImGui.TextColored(TraderStyle.Muted, $"{display.Length:N0} item{(display.Length == 1 ? "" : "s")}");
+        TraderStyle.NextAction(195); ImGui.SetNextItemWidth(TraderStyle.Px(195));
+        if (ImGui.Combo("##LedgerSort", ref sort, Sorts, Sorts.Length)) { revision = -1; page = 0; Rebuild(); display = treasures ? treasureRows : filtered; }
+        TraderStyle.Tooltip("Sort items");
         TraderStyle.Pagination("LedgerItemPages", display.Length, 50, ref page);
         if (display.Length == 0) { TraderStyle.EmptyState("No matching items", "Choose another list or period. Newly tracked stock appears as a baseline, not as a gain."); return; }
-        var tableHeight = (Math.Min(12, Math.Min(50, display.Length - page * 50)) + 1) * (ImGui.GetTextLineHeight() + ImGui.GetStyle().CellPadding.Y * 2)
+        var tableHeight = (Math.Min(8, Math.Min(50, display.Length - page * 50)) + 1) * (ImGui.GetTextLineHeight() + ImGui.GetStyle().CellPadding.Y * 2)
             + ImGui.GetStyle().ScrollbarSize + TraderStyle.Px(8);
-        if (ImGui.BeginTable("LedgerItems", 7, TraderStyle.DataTable | ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY, new(0, tableHeight)))
+        var showValue = treasures && ImGui.GetContentRegionAvail().X >= TraderStyle.Px(620);
+        if (ImGui.BeginTable("LedgerItems", showValue ? 4 : 3, TraderStyle.DataTable | ImGuiTableFlags.ScrollY, new(0, tableHeight)))
         {
-            ImGui.TableSetupScrollFreeze(1, 1);
-            ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(210));
-            foreach (var title in new[] { "Current", treasures ? "Held value" : "Net", "Gained", "Lost", "Opening", "Baseline +/-" })
-                ImGui.TableSetupColumn(title, ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(90));
+            ImGui.TableSetupScrollFreeze(0, 1);
+            ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch);
+            ImGui.TableSetupColumn("On hand", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(110));
+            ImGui.TableSetupColumn("Net change", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(135));
+            if (showValue) ImGui.TableSetupColumn("NPC value", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(140));
             ImGui.TableHeadersRow();
             foreach (var r in display.Skip(page * 50).Take(50))
             {
                 ImGui.PushID($"{r.Key.ItemId}:{r.Key.HighQuality}"); ImGui.TableNextRow(); ImGui.TableNextColumn(); ItemIcons.Draw(r.Key.ItemId);
-                if (ImGui.Selectable(Name(r.Key), selected == r.Key, ImGuiSelectableFlags.SpanAllColumns)) selected = r.Key;
+                if (ImGui.Selectable(Name(r.Key), selected == r.Key, ImGuiSelectableFlags.SpanAllColumns)) selected = selected == r.Key ? null : r.Key;
                 TraderStyle.Tooltip(Name(r.Key));
-                ImGui.TableNextColumn(); ImGui.TextUnformatted($"{r.Closing:N0}");
-                ImGui.TableNextColumn(); ImGui.TextColored(treasures ? TraderStyle.Accent : Tone(r.Net), treasures ? $"{checked(r.Closing * plugin.Ledger.Item(r.Key.ItemId).VendorPrice):N0}" : Signed(r.Net));
-                ImGui.TableNextColumn(); ImGui.TextColored(Tone(r.Gained), Signed(r.Gained));
-                ImGui.TableNextColumn(); ImGui.TextColored(Tone(-r.Lost), Signed(-r.Lost));
-                ImGui.TableNextColumn(); ImGui.TextUnformatted($"{r.Opening:N0}");
-                ImGui.TableNextColumn(); ImGui.TextColored(TraderStyle.Muted, Signed(r.AddedBaseline));
+                ImGui.TableNextColumn(); RightAligned($"{r.Closing:N0}", TraderStyle.Text);
+                ImGui.TableNextColumn(); RightAligned(Signed(r.Net), Tone(r.Net));
+                if (showValue) { ImGui.TableNextColumn(); RightAligned($"{checked(r.Closing * plugin.Ledger.Item(r.Key.ItemId).VendorPrice):N0}", TraderStyle.Gold); }
                 ImGui.PopID();
             }
             ImGui.EndTable();
         }
         if (selected is { } key && display.FirstOrDefault(r => r.Key == key) is { } detail)
         {
-            TraderStyle.Section(Name(key), $"Opening {detail.Opening:N0} + baseline {Signed(detail.AddedBaseline)} + gained {detail.Gained:N0} − lost {detail.Lost:N0} = {detail.Closing:N0}");
+            ImGui.Spacing(); TraderStyle.Section(Name(key));
+            TraderStyle.NextAction("Close details");
+            if (TraderStyle.SmallAction("Close details")) selected = null;
+            TraderStyle.NextAction(32);
+            TraderStyle.Help("LedgerItemHelp", "Item movement", "Opening stock and coverage adjustments are excluded from gains and losses. Net change is gained less lost. Item quantities are separate from gil. These are observed differences, and do not identify sales or profit.");
+            var detailColumns = ImGui.GetContentRegionAvail().X >= TraderStyle.Px(650) ? 4 : 2;
+            if (ImGui.BeginTable("LedgerItemBalance", detailColumns, ImGuiTableFlags.SizingStretchSame))
+            {
+                ImGui.TableNextColumn(); Movement("Opening", $"{detail.Opening:N0}", TraderStyle.Text);
+                ImGui.TableNextColumn(); Movement("Gained", Signed(detail.Gained), Tone(detail.Gained));
+                ImGui.TableNextColumn(); Movement("Lost", Signed(-detail.Lost), Tone(-detail.Lost));
+                ImGui.TableNextColumn(); Movement("Coverage", Signed(detail.AddedBaseline), TraderStyle.Muted);
+                ImGui.EndTable();
+            }
+            if (treasures) ImGui.TextColored(TraderStyle.Gold, $"Held NPC value   {checked(detail.Closing * plugin.Ledger.Item(key.ItemId).VendorPrice):N0} gil");
             if (detail.MatchedInternal > 0) ImGui.TextWrapped($"{detail.MatchedInternal:N0} units matched to confirmed transfers within these accounts; excluded from gained/lost.");
-            foreach (var b in periodBatches.Where(b => b.Changes.Any(c => c.Key == key)).Take(12))
-                ImGui.TextWrapped($"{b.At.ToLocalTime():MMM d HH:mm} · {b.Name} · {string.Join(", ", b.Changes.Where(c => c.Key == key).Select(c => Signed(c.Delta) + (c.Baseline ? " baseline" : " unclassified")))}");
+            if (ImGui.BeginTable("LedgerItemObservations", 2, TraderStyle.DataTable))
+            {
+                ImGui.TableSetupColumn("Observation", ImGuiTableColumnFlags.WidthStretch);
+                ImGui.TableSetupColumn("Changes", ImGuiTableColumnFlags.WidthStretch);
+                ImGui.TableHeadersRow();
+                foreach (var b in periodBatches.Where(b => b.Changes.Any(c => c.Key == key)).Take(12))
+                {
+                    ImGui.TableNextRow(); ImGui.TableNextColumn(); UiTone.Wrapped(TraderStyle.Text, b.Name);
+                    ImGui.TextColored(TraderStyle.Muted, $"{b.At.ToLocalTime():MMM d · HH:mm}");
+                    ImGui.TableNextColumn();
+                    foreach (var c in b.Changes.Where(c => c.Key == key))
+                        UiTone.Wrapped(c.Baseline ? TraderStyle.Muted : Tone(c.Delta), Signed(c.Delta) + (c.Baseline ? " · coverage" : " · unclassified"));
+                }
+                ImGui.EndTable();
+            }
         }
     }
     private void DrawLists()
     {
         var p = plugin.Config.Ledger;
         var saved = p.Lists.FirstOrDefault(l => l.Id == p.SelectedList);
-        ImGui.SetNextItemWidth(-1);
+        TraderStyle.Guide("Item watchlist", "Search comma-separated item names, or open a saved watchlist. Select any item for opening stock, gains, losses, coverage adjustments and recent observations. Lists only filter your view; all history keeps recording.");
+        var query = p.Query;
+        if (TraderStyle.SearchField("##LedgerItemsSearch", "Find items… ceruleum, coke, sap", ref query)) { p.Query = query; page = 0; plugin.Save(); }
+        ImGui.SetNextItemWidth(Math.Min(TraderStyle.Px(320), ImGui.GetContentRegionAvail().X));
         if (ImGui.BeginCombo("##LedgerList", saved?.Name ?? "All items / custom filter"))
         {
             if (ImGui.Selectable("All items", saved == null)) { p.SelectedList = null; p.Query = ""; page = 0; plugin.Save(); }
             foreach (var list in p.Lists) if (ImGui.Selectable($"{list.Name}##{list.Id}", saved == list)) { p.SelectedList = list.Id; p.Query = list.Query; page = 0; plugin.Save(); }
             ImGui.EndCombo();
         }
-        var query = p.Query;
-        if (TraderStyle.SearchField("##LedgerItemsSearch", "Comma-separated items, e.g. ceruleum, coke, sap…", ref query)) { p.Query = query; page = 0; plugin.Save(); }
-        if (saved != null && p.Query != saved.Query) ImGui.TextDisabled("List has unsaved filter changes.");
+        TraderStyle.NextAction("Save as new list");
         if (TraderStyle.SecondaryButton("Save as new list")) { listName = ""; ImGui.OpenPopup("Ledger list name"); }
-        if (saved != null)
+        if (saved != null && p.Query != saved.Query) ImGui.TextColored(TraderStyle.Gold, "Unsaved watchlist changes");
+        if (saved != null && ImGui.CollapsingHeader("Manage saved list"))
         {
-            TraderStyle.NextAction(140);
             if (TraderStyle.SecondaryButton("Update list")) { saved.Query = p.Query; plugin.Save(); }
             TraderStyle.NextAction(110);
             if (TraderStyle.SecondaryButton("Rename list")) { listName = saved.Name; ImGui.OpenPopup("Rename ledger list"); }

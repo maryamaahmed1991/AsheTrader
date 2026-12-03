@@ -68,32 +68,36 @@ internal sealed class ItemSearchPanel(Plugin plugin)
                 displayedQuery = view.Query;
                 if (!view.Busy && sortedRows.All(row => row.ItemId != selectedItem)) selectedItem = 0;
             }
-            if (view.Query.Length == 0)
-                DrawIntroduction();
-            else if (view.Rows.Count == 0)
-                DrawEmpty(view);
-            else
+            if (TraderStyle.BeginSurface("InventoryResults"))
             {
-                var selected = view.Rows.FirstOrDefault(row => row.ItemId == selectedItem);
-                var split = selected != null && ImGui.GetContentRegionAvail().X >= TraderStyle.Px(950);
-                if (split && ImGui.BeginTable("SearchSplit", 2, ImGuiTableFlags.SizingStretchProp))
-                {
-                    ImGui.TableSetupColumn("Results", ImGuiTableColumnFlags.WidthStretch, 1.3f);
-                    ImGui.TableSetupColumn("Locations", ImGuiTableColumnFlags.WidthStretch, 1);
-                    ImGui.TableNextRow(); ImGui.TableNextColumn();
-                    DrawResults(view, true);
-                    ImGui.TableNextColumn();
-                    if (view.Rows.FirstOrDefault(row => row.ItemId == selectedItem) is { } current) DrawLocations(current, view.Paired, true);
-                    ImGui.EndTable();
-                }
+                if (view.Query.Length == 0)
+                    DrawIntroduction();
+                else if (view.Rows.Count == 0)
+                    DrawEmpty(view);
                 else
                 {
-                    // On narrow windows the drill-down gets the entire result area.
-                    // Going back retains the search, sorting and result page.
-                    if (selected != null) DrawLocations(selected, view.Paired, true);
-                    else DrawResults(view, false);
+                    var selected = view.Rows.FirstOrDefault(row => row.ItemId == selectedItem);
+                    var split = selected != null && ImGui.GetContentRegionAvail().X >= TraderStyle.Px(950);
+                    if (split && ImGui.BeginTable("SearchSplit", 2, ImGuiTableFlags.SizingStretchProp))
+                    {
+                        ImGui.TableSetupColumn("Results", ImGuiTableColumnFlags.WidthStretch, 1.2f);
+                        ImGui.TableSetupColumn("Locations", ImGuiTableColumnFlags.WidthStretch, 1);
+                        ImGui.TableNextRow(); ImGui.TableNextColumn();
+                        DrawResults(view, true);
+                        ImGui.TableNextColumn();
+                        if (view.Rows.FirstOrDefault(row => row.ItemId == selectedItem) is { } current) DrawLocations(current, view, true);
+                        ImGui.EndTable();
+                    }
+                    else
+                    {
+                        // Narrow windows give the selected item the entire workspace.
+                        // Returning retains the search, sorting and result page.
+                        if (selected != null) DrawLocations(selected, view, false);
+                        else DrawResults(view, false);
+                    }
                 }
             }
+            TraderStyle.EndSurface();
         }
         ImGui.EndChild();
 
@@ -102,10 +106,8 @@ internal sealed class ItemSearchPanel(Plugin plugin)
 
     private void DrawSearch(ItemSearchView view)
     {
-        if (TraderStyle.BeginCard("ItemSearchControls"))
+        ImGui.BeginGroup();
         {
-            DrawSavedSearches();
-            TraderStyle.Guide("Find stock", "Search comma-separated names. Select a result for totals per character.");
             ImGui.SetNextItemWidth(-1);
             var previous = query;
             var entered = TraderStyle.SearchField("##itemSearchQuery", "Search items… e.g. coke, ceruleum, hardened sap", ref query, ItemSearchQuery.MaximumQueryLength,
@@ -118,17 +120,19 @@ internal sealed class ItemSearchPanel(Plugin plugin)
             }
             if (entered) SubmitSearch();
             ImGui.BeginDisabled(string.IsNullOrWhiteSpace(query.Trim().Trim(',')));
-            if (TraderStyle.PrimaryButton(view.Query == query && view.Query.Length > 0 ? "Refresh results" : "Search items", new(145, 32)))
+            if (TraderStyle.PrimaryButton(view.Query == query && view.Query.Length > 0 ? "Refresh results" : "Search items"))
                 SubmitSearch();
             ImGui.EndDisabled();
-            ImGui.SameLine();
+            TraderStyle.NextAction(250);
+            DrawSavedSearches();
+            TraderStyle.NextAction("Save list");
             ImGui.BeginDisabled(string.IsNullOrWhiteSpace(query.Trim().Trim(',')));
-            if (TraderStyle.SecondaryButton("Save list", new(100, 32))) OpenSave(false);
+            if (TraderStyle.SecondaryButton("Save list")) OpenSave(false);
             ImGui.EndDisabled();
             if (view.Busy)
             {
-                ImGui.SameLine();
-                if (TraderStyle.SecondaryButton("Cancel", new(80, 32)))
+                TraderStyle.NextAction("Cancel");
+                if (TraderStyle.SecondaryButton("Cancel"))
                 {
                     searchPending = false;
                     plugin.QueueAction(plugin.Workflow.CancelItemSearch);
@@ -136,25 +140,30 @@ internal sealed class ItemSearchPanel(Plugin plugin)
             }
             else if (query.Length > 0)
             {
-                ImGui.SameLine();
-                if (TraderStyle.SecondaryButton("Clear", new(80, 32))) { query = ""; SubmitSearch(); }
+                TraderStyle.NextAction("Clear");
+                if (TraderStyle.SecondaryButton("Clear")) { query = ""; SubmitSearch(); }
             }
-            if (ImGui.GetContentRegionAvail().X >= TraderStyle.Px(690)) ImGui.SameLine();
-            TraderStyle.Badge(view.Paired ? plugin.Workflow.Connected ? "BOTH PC CACHES" : "INCLUDES OFFLINE PC" : "THIS PC'S CACHE", view.Paired ? TraderStyle.Accent : UiTone.Info);
+            ImGui.Spacing();
+            var incomplete = view.Query.Length > 0 && (SourceIncomplete(view.Local) || view.Paired && SourceIncomplete(view.Remote));
+            var sourcesLabel = view.Paired ? plugin.Workflow.Connected ? "Both PC caches" : "Includes offline PC cache" : "This PC's cache";
+            TraderStyle.StatusLine(sourcesLabel + (incomplete ? " · partial" : ""), incomplete ? TraderStyle.Gold : TraderStyle.Muted, UiIcon.Clients);
             TraderStyle.NextAction("Cache details");
             if (TraderStyle.SmallAction("Cache details")) ImGui.OpenPopup("SearchSources");
+            TraderStyle.NextAction(32);
+            TraderStyle.Help("SearchHelp", "Find stock", "Search comma-separated item names; partial names work too. Searches update as you type. Select a result for NQ/HQ quantities, counts per PC, and totals per character across bags, saddlebags and retainers. Save searches as lists for quick access.");
             TraderStyle.DialogSize(540, 380);
             if (ImGui.BeginPopup("SearchSources"))
             {
                 ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X);
-                TraderStyle.Section("Inventory sources", "Cached quantities · NQ and HQ combined");
+                TraderStyle.Guide("Inventory sources", "Counts come from Allagan Tools. Read time is when Ashe's Trader queried its cache, not when the game inventory was last observed. Counts combine NQ and HQ. A + means more may exist; a dash means no count is available yet.");
                 DrawSourceStatus(view.Local, "This PC", view.Busy);
                 if (view.Paired) DrawSourceStatus(view.Remote, "Paired PC", view.Busy);
                 ImGui.PopTextWrapPos(); ImGui.EndPopup();
             }
             DrawSavePopup();
         }
-        TraderStyle.EndCard();
+        ImGui.EndGroup();
+        ImGui.Dummy(new(0, TraderStyle.Px(12)));
     }
 
     private static void DrawSourceStatus(ItemSearchSource? source, string label, bool busy)
@@ -193,19 +202,15 @@ internal sealed class ItemSearchPanel(Plugin plugin)
 
     private static void DrawEmpty(ItemSearchView view)
     {
-        if (TraderStyle.BeginCard("NoSearchResults"))
-        {
-            TraderStyle.Section(view.Busy ? "Looking through your items..." : "No matching cached items", view.Query);
-            ImGui.TextWrapped(view.Busy
-                ? "Results will appear as each PC answers. You can keep using the plugin while this runs."
-                : "Try a shorter name or check the cache notices above. Only items present in the available Allagan Tools cache appear here.");
-        }
-        TraderStyle.EndCard();
+        if (view.Busy) TraderStyle.Loading("Looking through your items…");
+        TraderStyle.EmptyState(view.Busy ? "Results are on the way" : "No matching cached items", view.Busy
+            ? "Results appear as each PC answers. You can keep using the plugin."
+            : "Try a shorter item name or inspect Cache details for unavailable sources.");
     }
 
     private void DrawResults(ItemSearchView view, bool split)
     {
-        TraderStyle.Section($"{view.Rows.Count:N0} matching item{(view.Rows.Count == 1 ? "" : "s")}");
+        TraderStyle.Guide($"{view.Rows.Count:N0} matching item{(view.Rows.Count == 1 ? "" : "s")}", "Select an item to see where it is stored. Counts combine all cached storage and NQ/HQ quantities. The selected item's details show counts for each PC and character.");
         if (view.Busy) TraderStyle.Loading("Updating counts…");
         if (query != view.Query) UiTone.Wrapped(TraderStyle.Gold, $"Previous results: {view.Query}");
         var partial = SourceIncomplete(view.Local) || view.Paired && SourceIncomplete(view.Remote);
@@ -215,7 +220,7 @@ internal sealed class ItemSearchPanel(Plugin plugin)
             SortRows(); resultPage = 0;
             plugin.Config.ItemSearch.LargestFirst = sortByQuantity; plugin.Save();
         }
-        ImGui.SameLine();
+        TraderStyle.NextAction("Copy results");
         if (TraderStyle.SmallAction("Copy results"))
         {
             CopyResults(view);
@@ -225,17 +230,19 @@ internal sealed class ItemSearchPanel(Plugin plugin)
         resultPage = Math.Clamp(resultPage, 0, pageCount - 1);
         var start = resultPage * PageSize;
         var end = Math.Min(sortedRows.Count, start + PageSize);
-        var height = Math.Max(TraderStyle.Px(140), ImGui.GetContentRegionAvail().Y - TraderStyle.Px(!split && selectedItem != 0 ? 300 : 45));
+        var height = Math.Max(TraderStyle.Px(180), ImGui.GetContentRegionAvail().Y - TraderStyle.Px(65));
         height = Math.Min(height, (end - start + 1) * (ImGui.GetTextLineHeight() + ImGui.GetStyle().CellPadding.Y * 2) + TraderStyle.Px(4));
-        var flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.ScrollY | ImGuiTableFlags.SizingStretchProp;
-        if (ImGui.BeginTable("ItemSearchMatches", view.Paired ? 4 : 2, flags, new Vector2(0, height)))
+        var flags = TraderStyle.DataTable | ImGuiTableFlags.ScrollY;
+        // Keep names readable in split and small layouts; the detail view always has the per-PC counts.
+        var showSources = view.Paired && !split && ImGui.GetContentRegionAvail().X >= TraderStyle.Px(700);
+        if (ImGui.BeginTable("ItemSearchMatches", showSources ? 4 : 2, flags, new Vector2(0, height)))
         {
             ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch);
-            ImGui.TableSetupColumn("Total", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(95));
-            if (view.Paired)
+            ImGui.TableSetupColumn("On hand", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(115));
+            if (showSources)
             {
-                ImGui.TableSetupColumn("This PC", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(85));
-                ImGui.TableSetupColumn("Paired PC", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(85));
+                ImGui.TableSetupColumn("This PC", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(115));
+                ImGui.TableSetupColumn("Paired PC", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(115));
             }
             ImGui.TableSetupScrollFreeze(0, 1);
             ImGui.TableHeadersRow();
@@ -250,7 +257,7 @@ internal sealed class ItemSearchPanel(Plugin plugin)
                 if (ImGui.IsItemHovered())
                     ImGui.SetTooltip($"{row.Name}\n{QualitySummary(row)}\nSelect to see totals per character.");
                 ImGui.TableNextColumn(); Count(row.Total.ToString("N0") + (partial ? "+" : ""), TraderStyle.Accent);
-                if (view.Paired)
+                if (showSources)
                 {
                     ImGui.TableNextColumn(); Count(QuantityLabel(row.LocalQuantity, view.Local), TraderStyle.Text);
                     ImGui.TableNextColumn(); Count(QuantityLabel(row.RemoteQuantity, view.Remote), TraderStyle.Text);
@@ -269,17 +276,29 @@ internal sealed class ItemSearchPanel(Plugin plugin)
             if (TraderStyle.SmallAction("Next")) resultPage++;
             ImGui.EndDisabled();
         }
-        else ImGui.TextDisabled("Select an item to see where it is stored. Counts combine NQ and HQ.");
     }
 
-    private void DrawLocations(ItemSearchRow row, bool paired, bool split)
+    private void DrawLocations(ItemSearchRow row, ItemSearchView view, bool split)
     {
-        var height = split ? Math.Max(250, ImGui.GetContentRegionAvail().Y / TraderStyle.Scale - 10) : 260;
-        if (TraderStyle.BeginCard("SelectedItemLocations", height))
+        var height = Math.Max(TraderStyle.Px(360), ImGui.GetContentRegionAvail().Y - TraderStyle.Px(12));
+        ImGui.PushStyleColor(ImGuiCol.ChildBg, TraderStyle.Surface);
+        if (ImGui.BeginChild("SelectedItemLocations", new(0, height)))
         {
-            if (TraderStyle.SecondaryButton("Back to results")) selectedItem = 0;
+            if (TraderStyle.SecondaryButton(split ? "Close details" : "Back to results")) selectedItem = 0;
+            ImGui.Spacing();
             TraderStyle.Section(row.Name);
-            TraderStyle.Metric(UiIcon.Items,$"{row.Total:N0}",QualitySummary(row));
+            var partial = SourceIncomplete(view.Local) || view.Paired && SourceIncomplete(view.Remote);
+            TraderStyle.Metric(UiIcon.Items, $"{row.Total:N0}" + (partial ? "+" : ""), "On hand · " + QualitySummary(row));
+            if (partial) UiTone.Wrapped(TraderStyle.Gold, "Partial counts · more may exist");
+            if (view.Paired && ImGui.BeginTable("ItemSourceTotals", 2, ImGuiTableFlags.SizingStretchSame))
+            {
+                ImGui.TableNextColumn(); ImGui.TextColored(TraderStyle.Muted, "This PC");
+                ImGui.TextUnformatted(QuantityLabel(row.LocalQuantity, view.Local));
+                ImGui.TableNextColumn(); ImGui.TextColored(TraderStyle.Muted, "Paired PC");
+                ImGui.TextUnformatted(QuantityLabel(row.RemoteQuantity, view.Remote));
+                ImGui.EndTable();
+            }
+            ImGui.Spacing(); ImGui.Separator(); ImGui.Spacing();
             // One total per character, including bags, saddlebags and all retainers.
             if (!ReferenceEquals(locationSource, row))
             {
@@ -287,20 +306,20 @@ internal sealed class ItemSearchPanel(Plugin plugin)
                 locationSource = row;
                 locationRows = ItemSearchAggregation.ByCharacter(row);
             }
+            TraderStyle.Guide($"{locationRows.Count:N0} character{(locationRows.Count == 1 ? "" : "s")}", "Each character total includes bags, saddlebags and all retainers. Hover a total for NQ/HQ details. The source labels identify which PC reported that character's stock.");
             TraderStyle.Pagination("LocationPages", locationRows.Count, 50, ref locationPage);
-            if (ImGui.BeginTable("StorageLocations", 2, ImGuiTableFlags.ScrollY | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH,
+            if (ImGui.BeginTable("StorageLocations", 2, TraderStyle.DataTable | ImGuiTableFlags.ScrollY,
                     new Vector2(0, Math.Max(TraderStyle.Px(70), ImGui.GetContentRegionAvail().Y))))
             {
                 ImGui.TableSetupColumn("Character", ImGuiTableColumnFlags.WidthStretch);
-                ImGui.TableSetupColumn("Total", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(85));
+                ImGui.TableSetupColumn("On hand", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(110));
                 ImGui.TableSetupScrollFreeze(0, 1); ImGui.TableHeadersRow();
                 foreach (var location in locationRows.Skip(locationPage * 50).Take(50))
                 {
-                    var character = location.CharacterName;
-                    if (!string.IsNullOrWhiteSpace(location.World)) character += " @ " + location.World;
                     ImGui.TableNextRow(); ImGui.TableNextColumn();
-                    UiTone.Wrapped(TraderStyle.Text, character);
-                    if (paired) UiTone.Wrapped(TraderStyle.Muted, location.Sources);
+                    UiTone.Wrapped(TraderStyle.Text, location.CharacterName);
+                    if (!string.IsNullOrWhiteSpace(location.World)) UiTone.Wrapped(TraderStyle.Muted, location.World);
+                    if (view.Paired) UiTone.Wrapped(TraderStyle.Muted, location.Sources);
                     ImGui.TableNextColumn();
                     Count($"{location.Total:N0}", TraderStyle.Accent);
                     if (ImGui.IsItemHovered())
@@ -310,7 +329,7 @@ internal sealed class ItemSearchPanel(Plugin plugin)
                 ImGui.EndTable();
             }
         }
-        TraderStyle.EndCard();
+        ImGui.EndChild(); ImGui.PopStyleColor();
     }
 
     private void SortRows() => sortedRows = sortByQuantity
@@ -341,8 +360,8 @@ internal sealed class ItemSearchPanel(Plugin plugin)
     private void DrawSavedSearches()
     {
         var selected = plugin.Config.ItemSearch.Saved.FirstOrDefault(x => x.Id == savedId);
-        var label = selected == null ? "Saved searches..." : selected.Name + (selected.Query != query ? " (edited)" : "");
-        ImGui.SetNextItemWidth(Math.Max(TraderStyle.Px(150), ImGui.GetContentRegionAvail().X - TraderStyle.Px(100)));
+        var label = selected == null ? "Saved lists" : selected.Name + (selected.Query != query ? " (edited)" : "");
+        ImGui.SetNextItemWidth(Math.Min(TraderStyle.Px(250), ImGui.GetContentRegionAvail().X));
         if (ImGui.BeginCombo("##savedSearches", label))
         {
             if (plugin.Config.ItemSearch.Saved.Count == 0) ImGui.TextDisabled("Use Save list to keep a search here.");
@@ -358,9 +377,11 @@ internal sealed class ItemSearchPanel(Plugin plugin)
             }
             ImGui.EndCombo();
         }
-        ImGui.SameLine(); ImGui.BeginDisabled(selected == null);
-        if (TraderStyle.SecondaryButton("Edit list", new(90, 32))) OpenSave(true);
-        ImGui.EndDisabled();
+        if (selected != null)
+        {
+            TraderStyle.NextAction("Edit list");
+            if (TraderStyle.SecondaryButton("Edit list")) OpenSave(true);
+        }
     }
 
     private void OpenSave(bool edit)
@@ -382,9 +403,8 @@ internal sealed class ItemSearchPanel(Plugin plugin)
         ImGui.TextUnformatted("List name"); ImGui.SetNextItemWidth(-1);
         if (ImGui.IsWindowAppearing()) ImGui.SetKeyboardFocusHere();
         ImGui.InputTextWithHint("##savedName", "Workshop supplies", ref savedName, 80);
-        ImGui.TextUnformatted("Items to search"); ImGui.SetNextItemWidth(-1);
+        TraderStyle.Guide("Items to search", "Comma-separated names; partial names work too."); ImGui.SetNextItemWidth(-1);
         ImGui.InputTextWithHint("##savedQuery", "coke, ceruleum, hardened sap", ref savedQuery, ItemSearchQuery.MaximumQueryLength);
-        ImGui.TextWrapped("Comma-separated names; partial names work too.");
         if (saveError.Length > 0) UiTone.Wrapped(UiTone.Warning, saveError);
         if (TraderStyle.PrimaryButton(existing == null ? "Save list" : "Update list"))
         {

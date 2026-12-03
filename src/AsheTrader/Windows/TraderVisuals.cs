@@ -90,22 +90,28 @@ internal static partial class TraderStyle
     internal static bool SmallAction(string label) => VisualButton(label, default, IconFor(label), true);
     private static bool VisualButton(string label, Vector2 size, UiIcon icon, bool compact = false)
     {
-        if(icon == UiIcon.None) return compact ? ImGui.SmallButton(label) : ImGui.Button(label,size);
-        var end = label.IndexOf("##",StringComparison.Ordinal); var visible = end < 0 ? label : label[..end];
+        var end = label.IndexOf("##", StringComparison.Ordinal);
+        var visible = end < 0 ? label : label[..end];
         var labelSize = ImGui.CalcTextSize(visible);
-        var height = size.Y > 0 ? size.Y : compact ? ImGui.GetTextLineHeight()+Px(6) : Math.Max(ImGui.GetFrameHeight(),Px(ControlHeight));
-        var natural = labelSize.X+Px(compact ? 38 : 44);
-        var width = size.X < 0 ? Math.Max(1,ImGui.GetContentRegionAvail().X+size.X) : Math.Max(size.X,natural);
+        var iconSpace = icon == UiIcon.None ? 0 : Px(24);
+        var padding = Px(compact ? 14 : 24);
+        var natural = labelSize.X + iconSpace + padding;
+        var available = Math.Max(1, ImGui.GetContentRegionAvail().X);
+        var width = size.X < 0 ? Math.Max(1, available + size.X) : Math.Min(available, Math.Max(size.X, natural));
+        var textWidth = Math.Max(1, width - iconSpace - padding);
+        var wrapped = labelSize.X > textWidth + 1;
+        if (wrapped) labelSize = ImGui.CalcTextSize(visible, false, textWidth);
+        var height = Math.Max(size.Y > 0 ? size.Y : compact ? ImGui.GetTextLineHeight() + Px(6) : Math.Max(ImGui.GetFrameHeight(), Px(ControlHeight)), labelSize.Y + Px(compact ? 6 : 12));
         var p = ImGui.GetCursorScreenPos();
-        // Native Button owns navigation, disabled handling and hit testing; the overlay only draws its contents.
+        // Native Button owns keyboard navigation, disabled handling and hit testing.
         ImGui.PushID(label);
-        var result = ImGui.Button("##Action",new(width,height));
+        var result = ImGui.Button("##Action", new(width, height));
         ImGui.PopID();
         var tone = ImGui.GetStyle().Colors[(int)ImGuiCol.Text];
-        var draw = ImGui.GetWindowDrawList(); draw.PushClipRect(p,p+new Vector2(width,height),true);
-        var left = Math.Max(Px(compact ? 7 : 12),(width-labelSize.X-Px(24))*.5f);
-        DrawIcon(icon,p+new Vector2(left+Px(7),height*.5f),tone,compact ? 6 : 7);
-        draw.AddText(p+new Vector2(left+Px(24),(height-labelSize.Y)*.5f),ImGui.GetColorU32(tone),visible);
+        var draw = ImGui.GetWindowDrawList(); draw.PushClipRect(p, p + new Vector2(width, height), true);
+        var left = Math.Max(padding * .5f, (width - labelSize.X - iconSpace) * .5f);
+        if (icon != UiIcon.None) DrawIcon(icon, p + new Vector2(left + Px(7), height * .5f), tone, compact ? 6 : 7);
+        draw.AddText(ImGui.GetFont(), ImGui.GetFontSize(), p + new Vector2(left + iconSpace, (height - labelSize.Y) * .5f), ImGui.GetColorU32(tone), visible, wrapped ? textWidth : 0);
         draw.PopClipRect(); return result;
     }
 
@@ -127,7 +133,12 @@ internal static partial class TraderStyle
     }
     internal static void Guide(string title,string body)
     {
-        ImGui.AlignTextToFramePadding(); ImGui.TextColored(Text,title); ImGui.SameLine(); Help(title,title,body);
+        ImGui.BeginGroup();
+        var width = ImGui.GetContentRegionAvail().X;
+        ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + Math.Max(Px(80), width - Px(40)));
+        ImGui.AlignTextToFramePadding(); ImGui.TextColored(Text,title);
+        ImGui.PopTextWrapPos(); NextAction(32); Help(title,title,body);
+        ImGui.EndGroup();
     }
     internal static void HelpText(string title,string body) => Guide(title,body);
 

@@ -78,6 +78,7 @@ internal sealed partial class StorePanel
         if (confirmFriendRequest && plugin.Friends.SelectedAccess == shopAccess)
         { DrawRequestItems(); return; }
         ImGui.BeginDisabled(plugin.Store.Busy || plugin.Friends.Busy || plugin.Friends.Active != null || plugin.Friends.HasPendingRequest);
+        TraderStyle.FieldLabel("Store");
         ImGui.SetNextItemWidth(-1);
         if (ImGui.BeginCombo("##ShopStore", shopAccess.DisplayName))
         {
@@ -86,7 +87,7 @@ internal sealed partial class StorePanel
             ImGui.EndCombo();
         }
         if (TraderStyle.ActionButton("Refresh stock")) RefreshShop();
-        ImGui.SameLine(); StoreHelp("ShopStockHelp", "Your shared stock", "Shop uses the items published in My stock, minus existing reservations. Your invitation controls which items you can see and whether you can request them. View-only stock uses the same counts. Stock stays visible while the supplier is offline; delivery waits for both clients.");
+        TraderStyle.NextAction("Help"); StoreHelp("ShopStockHelp", "Your shared stock", "Shop uses the items published in My stock, minus existing reservations. Your invitation controls which items you can see and whether you can request them. View-only stock uses the same counts. Stock stays visible while the supplier is offline; delivery waits for both clients.");
         ImGui.EndDisabled();
         // Fetch hosted snapshots while visible; keep review quotes stable until submitted or backed out.
         var identity = shopAccess.Url + "/" + shopAccess.Role;

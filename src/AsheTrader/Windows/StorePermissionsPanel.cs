@@ -129,7 +129,7 @@ internal sealed partial class StorePanel
             if (originalAccess != null && !accessReview) accessReview = true;
             else SaveAccess();
         }
-        ImGui.EndDisabled(); ImGui.SameLine();
+        ImGui.EndDisabled(); TraderStyle.NextAction("Cancel");
         ImGui.BeginDisabled(accessSaving);
         if (TraderStyle.SecondaryButton("Cancel")) ImGui.CloseCurrentPopup();
         ImGui.EndDisabled(); ImGui.EndPopup();
@@ -141,7 +141,7 @@ internal sealed partial class StorePanel
             matchingAccessItems = accessItems.Where(i => i.Name.Contains(accessFilter.Trim(), StringComparison.OrdinalIgnoreCase)).ToArray(); accessItemPage = 0;
         }
         if (TraderStyle.SmallAction("Select matching")) foreach (var i in matchingAccessItems) allowedItems.Add(new(i.ItemId, i.HighQuality));
-        ImGui.SameLine(); if (TraderStyle.SmallAction("Clear matching")) foreach (var i in matchingAccessItems) allowedItems.Remove(new(i.ItemId, i.HighQuality));
+        TraderStyle.NextAction("Clear matching"); if (TraderStyle.SmallAction("Clear matching")) foreach (var i in matchingAccessItems) allowedItems.Remove(new(i.ItemId, i.HighQuality));
         ImGui.TextColored(TraderStyle.Accent, $"{allowedItems.Count} selected · {matchingAccessItems.Length} matching items");
         if (accessItems.Length == 0)
         { TraderStyle.EmptyState("No published items", "Publish this client's items in My stock first, then return here."); return; }
@@ -161,7 +161,7 @@ internal sealed partial class StorePanel
                 ImGui.PushID($"{item.ItemId}-{item.HighQuality}"); ImGui.TableNextRow(); ImGui.TableNextColumn();
                 if (ImGui.Checkbox("##Allowed", ref selected)) { if (selected) allowedItems.Add(identity); else allowedItems.Remove(identity); }
                 ImGui.SameLine(); ItemIcons.Draw(item.ItemId, item.HighQuality);
-                ImGui.TextUnformatted(item.Name + (item.HighQuality ? " HQ" : ""));
+                ImGui.TextWrapped(item.Name + (item.HighQuality ? " HQ" : ""));
                 TraderStyle.Tooltip(item.Name + (item.HighQuality ? " HQ" : ""));
                 ImGui.TableNextColumn(); ImGui.TextUnformatted(item.Quantity.ToString("N0")); ImGui.PopID();
             }

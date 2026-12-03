@@ -26,11 +26,11 @@ public sealed partial class WorkflowPanel
             recipientItemHq = false;
         }
         var changed = false;
-        if (TraderStyle.BeginCard("RecipientAssignments"))
+        if (TraderStyle.BeginSurface("RecipientAssignments"))
         {
-            TraderStyle.Section("Recipients & their items", "Choose a character, then add only the items they should receive.");
+            TraderStyle.Guide("Recipients & items", "Choose a character, then add only the items they should receive. Each assignment keeps its own quantity and priority.");
             var width = ImGui.GetContentRegionAvail().X;
-            if (width < TraderStyle.Px(520))
+            if (width < TraderStyle.Px(660))
             {
                 DrawRecipientChoices(job, compact: true);
                 ImGui.Spacing();
@@ -48,7 +48,7 @@ public sealed partial class WorkflowPanel
                 ImGui.EndTable();
             }
         }
-        TraderStyle.EndCard();
+        TraderStyle.EndSurface();
         if (changed)
         {
             selectedJob = job.Definition.Id;
@@ -59,7 +59,7 @@ public sealed partial class WorkflowPanel
 
     private void DrawRecipientChoices(SavedTransferJob job, bool compact)
     {
-        ImGui.TextColored(TraderStyle.Text, "CHOOSE A RECIPIENT");
+        ImGui.TextColored(TraderStyle.Muted, "Recipient");
         var assigned = RecipientAssignments.Characters(job).ToArray();
         var roster = Service.AllCharacters().ToArray();
         var candidates = assigned.Concat(roster.Select(entry => entry.Character.ContentId)).Distinct().ToArray();
@@ -74,7 +74,7 @@ public sealed partial class WorkflowPanel
             if (!ImGui.BeginCombo("##recipientPicker", recipientEditorCharacter == 0 ? "Select a character" : CharacterName(recipientEditorCharacter))) return;
         }
         ImGui.SetNextItemWidth(-1);
-        ImGui.InputTextWithHint("##recipientSearch", "Search character or world", ref recipientEditorSearch, 100);
+        TraderStyle.SearchField("##recipientSearch", "Find a character or world…", ref recipientEditorSearch, 100);
         if (ImGui.BeginChild("RecipientChoices", new Vector2(0, compact ? TraderStyle.Px(220) : TraderStyle.ListHeight(120, 200, 520))))
         {
             foreach (var characterId in candidates)
@@ -112,7 +112,7 @@ public sealed partial class WorkflowPanel
             UiTone.Wrapped(TraderStyle.Accent, CharacterName(recipientEditorCharacter));
             var assignments = RecipientAssignments.ForCharacter(job, recipientEditorCharacter).ToArray();
             if (assignments.Length == 0)
-                ImGui.TextWrapped("No items assigned yet. Search below and select an item to add it for this character.");
+                TraderStyle.StatusLine("No items assigned yet", TraderStyle.Muted, UiIcon.Items);
             foreach (var (item, recipient) in assignments)
             {
                 ImGui.PushID($"{item.Id}/{recipient.CharacterId}");
@@ -177,8 +177,7 @@ public sealed partial class WorkflowPanel
 
     private void DrawRecipientItemRules(TransferJobDefinition item, RecipientRule recipient, ref bool changed)
     {
-        ImGui.TextWrapped($"The quantity rule applies to all {item.Recipients.Count} recipient(s) of {ItemLabel(item)}. Each keeps their own amount.");
-        ImGui.TextUnformatted("Quantity rule");
+        TraderStyle.Guide("Quantity rule", $"Applies to all {item.Recipients.Count} recipient(s) of {ItemLabel(item)}. Each keeps their own amount.");
         ImGui.SetNextItemWidth(-1);
         if (ImGui.BeginCombo("##quantityRule", ModeName(item.QuantityMode)))
         {
@@ -190,7 +189,7 @@ public sealed partial class WorkflowPanel
                 }
             ImGui.EndCombo();
         }
-        ImGui.TextWrapped(item.QuantityMode switch
+        TraderStyle.HelpText("How this rule works", item.QuantityMode switch
         {
             JobQuantityMode.MoveAll => "Fill recipient caps in priority order. The last recipient can take the remainder.",
             JobQuantityMode.RestockToTotal => "Top each character up to their target, counting existing items in bags and retainers.",
@@ -219,10 +218,10 @@ public sealed partial class WorkflowPanel
 
     private void DrawRecipientItemSearch(SavedTransferJob job, ref bool changed)
     {
-        UiTone.Wrapped(TraderStyle.Gold, "ADD AN ITEM FOR THIS CHARACTER");
+        TraderStyle.Guide("Add an item", "New assignments start at 10. Adjust the amount above after adding.");
         ImGui.SetNextItemWidth(-1);
-        ImGui.InputTextWithHint("##recipientItemSearch", "Search item name (at least 2 letters)", ref recipientItemSearch, 100);
-        ImGui.Checkbox("High quality", ref recipientItemHq);
+        TraderStyle.SearchField("##recipientItemSearch", "Find an item (at least 2 letters)…", ref recipientItemSearch, 100);
+        TraderStyle.Toggle("High quality", ref recipientItemHq);
         itemCatalog ??= Plugin.DataManager.GetExcelSheet<Item>().Where(item => item.RowId > 19 && !item.IsUntradable && !item.Name.IsEmpty)
             .Select(item => (item.RowId, item.Name.ToString())).ToList();
         var existingItems = job.ItemDefinitions.Where(item => item.ItemId != 0 && item.HighQuality == recipientItemHq)
@@ -251,6 +250,5 @@ public sealed partial class WorkflowPanel
                 }
         }
         ImGui.EndChild();
-        UiTone.Wrapped(TraderStyle.Muted, "New assignments start at 10. Adjust the amount above after adding.");
     }
 }

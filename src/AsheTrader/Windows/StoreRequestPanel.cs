@@ -34,6 +34,7 @@ internal sealed partial class StorePanel
         ImGui.BeginDisabled(service.Active != null || service.HasPendingRequest || service.Busy);
         if (service.Offers.Length > 1 || !service.Offers.Any(o => o.SourceId == friendSource))
         {
+            TraderStyle.FieldLabel("Supplying client");
             ImGui.SetNextItemWidth(-1);
             if (ImGui.BeginCombo("##RequestSupplier", service.Offers.FirstOrDefault(o => o.SourceId == friendSource)?.Label ?? "Choose a supplying client"))
             {
@@ -60,7 +61,7 @@ internal sealed partial class StorePanel
         if (!confirmFriendRequest)
         {
             TraderStyle.SearchField("##RequestFilter", "Find items · comma-separated names accepted", ref requestFilter);
-            ImGui.Checkbox("Largest stock first", ref requestLargest);
+            TraderStyle.Toggle("Largest stock first", ref requestLargest);
             if (!ReferenceEquals(requestOffer, selected) || requestQuery != requestFilter || cachedRequestLargest != requestLargest)
             {
                 if (requestOffer?.SourceId != selected.SourceId || requestQuery != requestFilter || cachedRequestLargest != requestLargest) requestPage = 0;
@@ -115,7 +116,7 @@ internal sealed partial class StorePanel
             ImGui.TextColored(TraderStyle.Accent, quote is {} total ? $"{total:N0} gil estimated" : "Some prices are not set");
             ImGui.BeginDisabled(lines.Length == 0 || stockChanged || service.OffersError.Length > 0);
             if (TraderStyle.PrimaryButton("Choose recipient & review")) confirmFriendRequest = true;
-            ImGui.EndDisabled(); ImGui.SameLine();
+            ImGui.EndDisabled(); TraderStyle.NextAction("Clear quantities");
             if (TraderStyle.ActionButton("Clear quantities")) friendCart.Clear();
         }
         else
@@ -125,9 +126,24 @@ internal sealed partial class StorePanel
                 TraderStyle.Section("Review your delivery");
                 var quote = InvoicePricing.Quote(lines, selected.Prices ?? []);
                 ImGui.TextWrapped(quote is { } total ? $"Quoted total: {total:N0} gil. Only delivered quantities will be invoiced." : "Quote unavailable: some prices are unset or the total exceeds the supported limit. Confirm pricing with the supplier before requesting.");
-                foreach (var item in lines) ImGui.TextWrapped($"{item.Name}{(item.HighQuality ? " HQ" : "")} × {item.Quantity:N0}");
+                if (ImGui.BeginTable("BasketReview", 2, TraderStyle.DataTable | ImGuiTableFlags.ScrollY,
+                    new(0, Math.Min(TraderStyle.Px(200), ImGui.GetFrameHeightWithSpacing() * (lines.Length + 1)))))
+                {
+                    ImGui.TableSetupScrollFreeze(0, 1);
+                    ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch);
+                    ImGui.TableSetupColumn("Quantity", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(125));
+                    ImGui.TableHeadersRow();
+                    foreach (var item in lines)
+                    {
+                        ImGui.TableNextRow(); ImGui.TableNextColumn(); ItemIcons.Draw(item.ItemId, item.HighQuality);
+                        ImGui.TextWrapped(item.Name + (item.HighQuality ? " · HQ" : ""));
+                        ImGui.TableNextColumn(); ImGui.TextUnformatted($"{item.Quantity:N0}");
+                    }
+                    ImGui.EndTable();
+                }
                 ImGui.Spacing();
                 var recipient = plugin.Config.Characters.FirstOrDefault(c => c.ContentId == friendRecipient);
+                TraderStyle.FieldLabel("Deliver to");
                 ImGui.SetNextItemWidth(-1);
                 if (ImGui.BeginCombo("##DeliverTo", recipient == null ? "Choose your receiving character" : $"{recipient.Name}@{recipient.World}"))
                 {
@@ -137,12 +153,12 @@ internal sealed partial class StorePanel
                 }
                 if (TraderStyle.SmallAction("Refresh characters from AutoRetainer")) plugin.QueueAction(plugin.Workflow.RefreshLocalRoster);
                 ImGui.TextWrapped("Both games must stay running. This will log in your recipient, travel, receive and deposit these items. AR Multi pauses for delivery.");
-                ImGui.Checkbox("Enable AutoRetainer Multi Mode on this PC when finished", ref requestEnableAutoRetainer);
+                TraderStyle.Toggle("Enable AutoRetainer Multi Mode when finished", ref requestEnableAutoRetainer);
                 if (ImGui.IsItemHovered()) ImGui.SetTooltip("Optional. Unchecked leaves this PC's AR Multi Mode off after delivery. The supplier controls their own PC. This choice is saved with your request and survives reconnects.");
                 ImGui.BeginDisabled(recipient == null || lines.Length == 0 || stockChanged || service.OffersError.Length > 0 || !plugin.Workflow.CanStartFriendDelivery);
                 if (TraderStyle.PrimaryButton(StorePresentation.Readiness(selected.Delivery, DateTimeOffset.UtcNow) == "ready" ? "Request delivery" : "Reserve & join queue"))
                 { var recipientId = friendRecipient; var offer = selected; var enableAr = requestEnableAutoRetainer; confirmFriendRequest = false; plugin.QueueAction(() => service.Request(offer, recipientId, lines, enableAr)); storePage = StorePage.Activity; plugin.Config.Ui.StorePage = (int)storePage; plugin.Save(); incomingHistory = false; }
-                ImGui.EndDisabled(); ImGui.SameLine();
+                ImGui.EndDisabled(); TraderStyle.NextAction("Back to items");
                 if (TraderStyle.ActionButton("Back to items")) confirmFriendRequest = false;
                 if (!plugin.Workflow.CanStartFriendDelivery) ImGui.TextWrapped("Finish this PC's current job before requesting a delivery.");
             }
@@ -164,7 +180,7 @@ internal sealed partial class StorePanel
                 {
                     ImGui.BeginDisabled(service.Busy);
                     if(TraderStyle.ActionButton("Continue request"))plugin.QueueAction(service.Reconnect);
-                    ImGui.SameLine();if(TraderStyle.ActionButton("Check submission"))plugin.QueueAction(service.ClearUnsubmittedRequest);
+                    TraderStyle.NextAction("Check submission");if(TraderStyle.ActionButton("Check submission"))plugin.QueueAction(service.ClearUnsubmittedRequest);
                     ImGui.EndDisabled();
                 }
                 else if(TraderStyle.ActionButton("Pause request"))plugin.QueueAction(service.Pause);
@@ -176,7 +192,7 @@ internal sealed partial class StorePanel
             var paused = service.NeedsReconnect;
             var recovering = !paused && (!plugin.Workflow.Connected || service.Supplying && plugin.Workflow.Run is { Paused: true, Step: not CoordinatorStep.Finished });
             TraderStyle.Badge(paused ? service.PausedByUser?"PAUSED":"NEEDS ATTENTION" : recovering?"RECOVERING":active.State.ToUpperInvariant(), paused ? TraderStyle.Gold : TraderStyle.Accent);
-            ImGui.SameLine(); ImGui.TextWrapped($"{(service.Supplying ? "Supplying" : "Receiving")} · {active.Recipient.Name}@{active.Recipient.World}");
+            ImGui.TextWrapped($"{(service.Supplying ? "Supplying" : "Receiving")} · {active.Recipient.Name}@{active.Recipient.World}");
             ImGui.TextWrapped(service.Supplying && plugin.Workflow.FriendDeliveryConnected ? plugin.Workflow.Status : service.Status);
             if(recovering) ImGui.TextWrapped("Waiting for both PCs, then reconciling and continuing automatically. No button press is needed.");
             if(service.RecoveryAttention.Length>0)UiTone.Wrapped(UiTone.Warning,service.RecoveryAttention);

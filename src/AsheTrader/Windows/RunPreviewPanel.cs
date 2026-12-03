@@ -14,10 +14,10 @@ public sealed partial class WorkflowPanel
 
     private void DrawRunPreview(SavedTransferJob job, bool canScan)
     {
-        TraderStyle.Section("Route preview", "Cached estimate · no login or travel required");
+        TraderStyle.Guide("Route preview", "Cached estimate. No login or travel required. These are routes funded by Allagan Tools caches and AutoRetainer capacity hints, not a reservation or a promise of current stock. Actual logins, capacity, recipient priority and mixed-item batching determine the execution order; full relays deliver before collecting again.");
         var scanning = Service.Run is { DiscoveryOnly: true, Step: not CoordinatorStep.Finished };
         ImGui.BeginDisabled(!canScan || scanning);
-        if (TraderStyle.SecondaryButton(scanning ? "Reading inventories…" : "Generate / refresh preview"))
+        if (TraderStyle.SecondaryButton(scanning ? "Reading inventories…" : "Refresh preview"))
         { plugin.QueueAction(() => Service.StartWhenReady(job, true)); runPreview = null; previewSignature = ""; }
         ImGui.EndDisabled();
         if (scanning)
@@ -42,23 +42,26 @@ public sealed partial class WorkflowPanel
         if (preview.Routes.Length > 0)
         {
             var people = preview.Routes.SelectMany(r => new[] { r.Provider, r.Relay ?? r.Recipient, r.Recipient }).Distinct().Count();
-            ImGui.TextWrapped($"{people} characters · {preview.Routes.Select(r => r.World).Distinct().Count()} collection worlds · {preview.Routes.Select(r => r.DataCenter).Distinct().Count()} DCs · {preview.Routes.Count(r => r.Relay.HasValue)} relay routes");
-            ImGui.TextDisabled(preview.RetrievedAt.HasValue ? $"Oldest cache retrieval: {preview.RetrievedAt.Value.ToLocalTime():g}" : "Cache age unknown");
-            TraderStyle.HelpText("Estimate, not a reservation", "These are routes funded by Allagan Tools caches and AutoRetainer capacity hints, not a promise of current stock. Travel labels compare home worlds. Actual logins, capacity, recipient priority and mixed-item batching determine the execution order; full relays deliver before collecting again.");
+            TraderStyle.StatusLine($"{people} characters · {preview.Routes.Select(r => r.World).Distinct().Count()} worlds · {preview.Routes.Select(r => r.DataCenter).Distinct().Count()} DCs · {preview.Routes.Count(r => r.Relay.HasValue)} relays", TraderStyle.Muted, UiIcon.Pin);
+            UiTone.Wrapped(TraderStyle.Muted, preview.RetrievedAt.HasValue ? $"Oldest cache: {preview.RetrievedAt.Value.ToLocalTime():g}" : "Cache age unknown");
+            var wide = ImGui.GetContentRegionAvail().X >= TraderStyle.Px(640);
             TraderStyle.Pagination("RoutePreviewPages", preview.Routes.Length, 20, ref previewPage);
-            if (ImGui.BeginTable("PreviewRoutes", 3, TraderStyle.DataTable | ImGuiTableFlags.ScrollY, new(0, TraderStyle.Px(Math.Min(160, (Math.Min(20, preview.Routes.Length) + 1) * 30 + 8)))))
+            if (ImGui.BeginTable("PreviewRoutes", wide ? 3 : 2, TraderStyle.DataTable | ImGuiTableFlags.ScrollY, new(0, TraderStyle.Px(190))))
             {
                 ImGui.TableSetupScrollFreeze(0, 1);
                 ImGui.TableSetupColumn("Provider", ImGuiTableColumnFlags.WidthStretch);
                 ImGui.TableSetupColumn("Recipient", ImGuiTableColumnFlags.WidthStretch);
-                ImGui.TableSetupColumn("Collection", ImGuiTableColumnFlags.WidthStretch);
+                if (wide) ImGui.TableSetupColumn("Collection", ImGuiTableColumnFlags.WidthStretch);
                 ImGui.TableHeadersRow();
                 for (var i = previewPage * 20; i < Math.Min(preview.Routes.Length, (previewPage + 1) * 20); i++)
                 {
                     var route = preview.Routes[i]; ImGui.PushID(i); ImGui.TableNextRow(); ImGui.TableNextColumn();
                     if (ImGui.Selectable(CharacterName(route.Provider), selectedRoute == i, ImGuiSelectableFlags.SpanAllColumns)) selectedRoute = i;
-                    ImGui.TableNextColumn(); ImGui.TextUnformatted(CharacterName(route.Recipient));
-                    ImGui.TableNextColumn(); ImGui.TextUnformatted(route.World + " · " + route.DataCenter); ImGui.PopID();
+                    TraderStyle.Tooltip(CharacterName(route.Provider));
+                    if (!wide) UiTone.Wrapped(TraderStyle.Muted, route.World + " · " + route.DataCenter);
+                    ImGui.TableNextColumn(); ImGui.TextWrapped(CharacterName(route.Recipient));
+                    if (wide) { ImGui.TableNextColumn(); ImGui.TextWrapped(route.World + " · " + route.DataCenter); }
+                    ImGui.PopID();
                 }
                 ImGui.EndTable();
             }
@@ -69,7 +72,7 @@ public sealed partial class WorkflowPanel
             foreach (var item in selected.Items)
             {
                 ItemIcons.Draw(item.ItemId, item.HighQuality);
-                ImGui.TextUnformatted($"{ItemName(item.ItemId)}{(item.HighQuality ? " HQ" : "")} × {item.Quantity:N0}");
+                ImGui.TextWrapped($"{ItemName(item.ItemId)}{(item.HighQuality ? " HQ" : "")} × {item.Quantity:N0}");
             }
         }
         if (preview.Notes.Length > 0 && (preview.Routes.Length == 0 || ImGui.CollapsingHeader($"Unknowns & shortfalls ({preview.Notes.Length})")))
@@ -81,6 +84,12 @@ public sealed partial class WorkflowPanel
         var ids = route.Relay.HasValue ? new[] { route.Provider, route.Relay.Value, route.Recipient } : new[] { route.Provider, route.Recipient };
         var labels = route.Relay.HasValue ? new[] { "Provider", "Relay", "Recipient" } : new[] { "Provider", "Recipient" };
         var width = ImGui.GetContentRegionAvail().X;
+        if (width < TraderStyle.Px(520))
+        {
+            for (var i = 0; i < ids.Length; i++)
+                TraderStyle.StatusLine(labels[i] + " · " + CharacterName(ids[i]), i == ids.Length - 1 ? TraderStyle.Accent : TraderStyle.Text, UiIcon.Person);
+            return;
+        }
         var p = ImGui.GetCursorScreenPos(); var step = width / ids.Length;
         var draw = ImGui.GetWindowDrawList();
         var y = p.Y + TraderStyle.Px(18);

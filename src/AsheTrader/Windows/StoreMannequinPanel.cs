@@ -29,8 +29,8 @@ internal sealed partial class StorePanel
         ImGui.PushID("PaymentMannequins");
         TraderStyle.Section("Choose who makes your payment listings");
         if (TraderStyle.PrimaryButton("Register mannequin")) { addingMannequin = true; ImGui.OpenPopup("Register mannequin"); }
-        ImGui.SameLine();
-        if (TraderStyle.SmallAction("i")) ImGui.OpenPopup("RegistrationHelp");
+        TraderStyle.NextAction("Setup help");
+        if (TraderStyle.SmallAction("Setup help")) ImGui.OpenPopup("RegistrationHelp");
         if (ImGui.BeginPopup("RegistrationHelp"))
         {
             ImGui.PushTextWrapPos(ImGui.GetFontSize() * 30);
@@ -98,10 +98,11 @@ internal sealed partial class StorePanel
         TraderStyle.HelpText("Change seller", "To use another seller, log into them before registering.");
         TraderStyle.Section("Selected mannequin", targetIsMannequin ? target!.Name.TextValue : "Select a mannequin in the game.");
         ImGui.BeginDisabled(!service.CanRegister);
+        TraderStyle.FieldLabel("Profile name");
         ImGui.SetNextItemWidth(-1); ImGui.InputTextWithHint("##MannequinLabel", "Profile name", ref mannequinLabel, 80);
         paymentGear ??= Plugin.DataManager.GetExcelSheet<Item>().Where(i => i.RowId > 1 && NativeMannequin.SupportedPaymentItem(i) && !i.Name.IsEmpty).Select(i => (i.RowId, i.Name.ToString())).OrderBy(i => i.Item2).ToArray();
         var selected = paymentGear.FirstOrDefault(i => i.Id == mannequinItem);
-        ImGui.TextUnformatted("Payment equipment");
+        TraderStyle.FieldLabel("Payment equipment");
         ImGui.Checkbox("Find matching items across all open slots", ref mannequinAutomatic);
         if (mannequinAutomatic)
         {

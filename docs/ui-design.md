@@ -1,3 +1,5 @@
+> Current visual system: [Rose Atelier handoff](rose-atelier-handoff.md) and [0.12.0.0 review](rose-atelier-review.md). The records below describe earlier iterations.
+
 # Visual interaction refresh — 0.9.2.0
 
 The audit found that repeated subtitles, text-only actions, radio lists and sentence-based totals made the product require too much reading. The information architecture and operational safeguards remain in place; this pass changes the visual interaction layer across all major areas.

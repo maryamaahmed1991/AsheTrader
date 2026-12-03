@@ -43,29 +43,40 @@ internal sealed partial class StorePanel
     private bool DrawSupplyItemPicker()
     {
         var profile = plugin.Friends.Supply; var changed = false;
-                catalog ??= Plugin.DataManager.GetExcelSheet<Item>().Where(x => x.RowId > 1 && !x.Name.IsEmpty && !x.IsUntradable).Select(x => (x.RowId, x.Name.ToString())).OrderBy(x => x.Item2).ToList();
-                ImGui.SetNextItemWidth(-1); ImGui.InputTextWithHint("##supplyItemSearch", "Find items to provide…", ref supplyItemSearch, 200);
-                if (supplyItemSearch.Trim().Length >= 2)
+        catalog ??= Plugin.DataManager.GetExcelSheet<Item>().Where(x => x.RowId > 1 && !x.Name.IsEmpty && !x.IsUntradable).Select(x => (x.RowId, x.Name.ToString())).OrderBy(x => x.Item2).ToList();
+        TraderStyle.SearchField("##supplyItemSearch", "Find items to add…", ref supplyItemSearch);
+        var query = supplyItemSearch.Trim();
+        if (query.Length < 2) { ImGui.TextWrapped("Type at least two characters to find an item."); return false; }
+        var matches = catalog.Where(i => i.Name.Contains(query, StringComparison.OrdinalIgnoreCase)).Take(81).ToArray();
+        if (matches.Length == 0) { TraderStyle.EmptyState("No matching items", "Try another item name."); return false; }
+        if (matches.Length > 80) ImGui.TextWrapped("First 80 matches shown. Refine your search for more.");
+        if (profile.Items.Count >= 50) UiTone.Wrapped(TraderStyle.Gold, "50 selections reached. Remove a selection to add another.");
+        if (ImGui.BeginTable("SupplyItemMatches", 3, TraderStyle.DataTable | ImGuiTableFlags.ScrollY, new(0, TraderStyle.Px(210))))
+        {
+            ImGui.TableSetupScrollFreeze(0, 1);
+            ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch);
+            ImGui.TableSetupColumn("NQ", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(60));
+            ImGui.TableSetupColumn("HQ", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(60));
+            ImGui.TableHeadersRow();
+            foreach (var item in matches.Take(80))
+            {
+                ImGui.PushID((int)item.Id); ImGui.TableNextRow(); ImGui.TableNextColumn();
+                ItemIcons.Draw(item.Id, false); ImGui.TextWrapped(item.Name);
+                foreach (var hq in new[] { false, true })
                 {
-                    if (ImGui.BeginChild("SupplyItemMatches", new Vector2(0, TraderStyle.Px(145)), true))
-                    {
-                        foreach (var item in catalog.Where(i => i.Name.Contains(supplyItemSearch.Trim(), StringComparison.OrdinalIgnoreCase)).Take(80))
-                        {
-                            ImGui.PushID((int)item.Id);
-                            foreach (var hq in new[] { false, true })
-                            {
-                                if (hq && Plugin.DataManager.GetExcelSheet<Item>().GetRowOrDefault(item.Id)?.CanBeHq != true) continue;
-                                var selected = profile.Items.Any(i => i.ItemId == item.Id && i.HighQuality == hq);
-                                ImGui.BeginDisabled(!selected && profile.Items.Count >= 50);
-                                if (ImGui.Checkbox(hq ? "HQ" : "Normal", ref selected))
-                                { if (selected) profile.Items.Add(new() { ItemId = item.Id, HighQuality = hq }); else profile.Items.RemoveAll(i => i.ItemId == item.Id && i.HighQuality == hq); changed = true; }
-                                ImGui.EndDisabled(); ImGui.SameLine();
-                            }
-                            ImGui.TextUnformatted(item.Name); ImGui.PopID();
-                        }
-                    }
-                    ImGui.EndChild();
+                    ImGui.TableNextColumn();
+                    if (hq && Plugin.DataManager.GetExcelSheet<Item>().GetRowOrDefault(item.Id)?.CanBeHq != true) { ImGui.TextDisabled("—"); continue; }
+                    var selected = profile.Items.Any(i => i.ItemId == item.Id && i.HighQuality == hq);
+                    ImGui.BeginDisabled(!selected && profile.Items.Count >= 50);
+                    if (ImGui.Checkbox(hq ? "##HQ" : "##NQ", ref selected))
+                    { if (selected) profile.Items.Add(new() { ItemId = item.Id, HighQuality = hq }); else profile.Items.RemoveAll(i => i.ItemId == item.Id && i.HighQuality == hq); changed = true; }
+                    TraderStyle.Tooltip(item.Name + (hq ? " · High quality" : " · Normal quality"));
+                    ImGui.EndDisabled();
                 }
+                ImGui.PopID();
+            }
+            ImGui.EndTable();
+        }
         return changed;
     }
 
@@ -79,7 +90,7 @@ internal sealed partial class StorePanel
                         if (item.Providers is { } providers)
                         {
                             if (TraderStyle.SmallAction("Select All##itemProviders")) { item.Providers = profile.Providers.ToList(); providers = item.Providers; changed = true; }
-                            ImGui.SameLine(); if (TraderStyle.SmallAction("Select None##itemProviders")) { providers.Clear(); changed = true; }
+                            TraderStyle.NextAction("Select None"); if (TraderStyle.SmallAction("Select None##itemProviders")) { providers.Clear(); changed = true; }
                             if (ImGui.BeginChild("ItemProviderChoices", new Vector2(0, TraderStyle.Px(Math.Clamp(profile.Providers.Count * 36, 72, 200))), true))
                             {
                             foreach (var character in plugin.Config.Characters.Where(c => profile.Providers.Contains(c.ContentId)).OrderBy(c => c.World).ThenBy(c => c.Name))

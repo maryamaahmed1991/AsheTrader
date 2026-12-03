@@ -52,14 +52,12 @@ internal sealed partial class FuelPanel
         if (view.Estimate is not { } estimate) { ImGui.TextDisabled(view.Error); return; }
         static string Tanks(ulong? amount) => amount?.ToString("N0") ?? "Unknown";
         string Stacks(ulong? amount) => amount.HasValue && view.StackSize > 0 ? ((decimal)amount.Value / view.StackSize).ToString("N1") : "?";
-        var tanks = $"{Tanks(estimate.Purchase)} / {Tanks(estimate.CreditMaximum)} tanks";
-        var stacks = $"({Stacks(estimate.Purchase)} / {Stacks(estimate.CreditMaximum)} stacks)";
-        ImGui.TextColored(TraderStyle.Accent, tanks);
-        if (ImGui.GetContentRegionAvail().X >= ImGui.CalcTextSize(tanks + "  " + stacks).X) ImGui.SameLine();
-        ImGui.TextColored(TraderStyle.Muted, stacks);
-        TraderStyle.HelpText("Estimated purchase / credit maximum",
+        TraderStyle.StatusLine($"{Tanks(estimate.Purchase)} tanks expected · {Stacks(estimate.Purchase)} stacks", TraderStyle.Accent, UiIcon.Fuel);
+        TraderStyle.NextAction(28);
+        TraderStyle.Help("PurchaseEstimate", "Purchase estimate",
             "Maximum: selected, configured FCs' cached credits at 100 credits per tank, after their reserves. Each shared FC balance is counted once.\n\n"
             + "Expected purchase also applies buyer targets, thresholds and cached room in bags and enabled retainers. Stack figures are equivalents, including partial stacks. Saddlebags are not used by fuel runs.\n\n"
             + $"Missing FC credit snapshots: {estimate.MissingCreditCompanies}. Missing buyer storage snapshots: {estimate.MissingStorageBuyers}. Inventory caches refresh here every 30 seconds. Skipped buyers are excluded. Actual purchases use live shop prices and capacity; this is a planning estimate, not a guarantee.");
+        UiTone.Wrapped(TraderStyle.Muted, $"Credit maximum: {Tanks(estimate.CreditMaximum)} tanks · {Stacks(estimate.CreditMaximum)} stacks");
     }
 }

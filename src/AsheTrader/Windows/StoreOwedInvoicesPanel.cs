@@ -28,6 +28,7 @@ internal sealed partial class StorePanel
             owedAccess = invitations.FirstOrDefault(a => a.Url == plugin.Config.Ui.InvoiceStoreUrl) ?? invitations[0];
             selectedOwedInvoice = Guid.Empty; owedPage = 0;
         }
+        TraderStyle.FieldLabel("Store");
         ImGui.SetNextItemWidth(-1);
         if (ImGui.BeginCombo("##OwedStore", owedAccess.DisplayName))
         {
@@ -43,23 +44,27 @@ internal sealed partial class StorePanel
         ImGui.BeginDisabled(service.Busy);
         if (TraderStyle.SecondaryButton(service.Busy ? "Refreshing…" : "Refresh invoices")) service.Refresh();
         ImGui.EndDisabled();
-        ImGui.SameLine(); StoreHelp("OwedHelp", "Your invoices", "The owner issues invoices for completed deliveries. Prices and quantities are itemized below. This page refreshes every 30 seconds while open. A ready mannequin is a created listing, not a payment receipt. Buy the item manually and ask the owner to mark the invoice paid.");
+        TraderStyle.NextAction("Help"); StoreHelp("OwedHelp", "Your invoices", "The owner issues invoices for completed deliveries. Prices and quantities are itemized below. This page refreshes every 30 seconds while open. A ready mannequin is a created listing, not a payment receipt. Buy the item manually and ask the owner to mark the invoice paid.");
         if (service.Error.Length > 0) UiTone.Wrapped(UiTone.Warning, service.Error);
         if (service.Snapshot is not { } snapshot)
         {
             if (service.Busy) TraderStyle.Loading("Loading your invoices…");
             return;
         }
-        if (service.UpdatedAt is { } at) ImGui.TextDisabled($"{snapshot.StoreName} · Updated {at.ToLocalTime():t} · Auto-refresh every 30s");
+        if (service.UpdatedAt is { } at) ImGui.TextWrapped($"{snapshot.StoreName} · Updated {at.ToLocalTime():t}");
         if (!service.Fresh) UiTone.Wrapped(UiTone.Warning, "Showing the last loaded invoices. Refresh successfully before travelling.");
         var unpaid = snapshot.Items.Where(i => !i.Paid && i.Total > 0).ToArray();
         TraderStyle.Metrics("OwedTotals", UiIcon.Receipt, $"{unpaid.Length:N0}", "Invoices owed",
             UiIcon.Store, $"{unpaid.Sum(i => (decimal)i.Total):N0}", "Gil owed",
             UiIcon.Items, $"{unpaid.Count(i => i.CanTravel):N0}", "Ready to pay");
         ImGui.Spacing();
-        if (TraderStyle.SearchField("##OwedFilter", "Find an invoice or item…", ref owedFilter)) owedPage = 0;
-        ImGui.SetNextItemWidth(TraderStyle.Px(190));
-        if (ImGui.Combo("Status##OwedStatus", ref owedStateFilter, "Unpaid\0Ready to pay\0Paid\0All invoices\0")) owedPage = 0;
+        if (BeginStoreFilters("OwedFilters"))
+        {
+            if (TraderStyle.SearchField("##OwedFilter", "Find an invoice or item…", ref owedFilter)) owedPage = 0;
+            ImGui.TableNextColumn(); ImGui.SetNextItemWidth(-1);
+            if (ImGui.Combo("##OwedStatus", ref owedStateFilter, "Unpaid\0Ready to pay\0Paid\0All invoices\0")) owedPage = 0;
+            TraderStyle.Tooltip("Filter invoice status"); ImGui.EndTable();
+        }
         var term = owedFilter.Trim();
         var invoices = snapshot.Items.Where(i => (owedStateFilter == 3 || owedStateFilter == 0 && !i.Paid
                 || owedStateFilter == 1 && i.CanTravel || owedStateFilter == 2 && i.Paid)
@@ -128,7 +133,7 @@ internal sealed partial class StorePanel
             TraderStyle.Tooltip("Uses Lifestream to travel to the registered house plot on your current character. Enter the house and buy the item manually. Housing access and world/DC travel restrictions still apply.");
             if (TraderStyle.SecondaryButton("Copy payment details"))
                 ImGui.SetClipboardText($"{snapshot.StoreName} · Invoice {chosen.Id}\n{payment.Mannequin}\n{address}\nSeller: {payment.Seller}@{payment.World}\nRetainer: {payment.Retainer}\nBuy one {item} for {chosen.Total:N0} gil");
-            ImGui.TextDisabled($"Listing confirmed {payment.UpdatedAt.ToLocalTime():g}. Availability and payment are not monitored.");
+            ImGui.TextWrapped($"Listing confirmed {payment.UpdatedAt.ToLocalTime():g}. Availability and payment are not monitored.");
         }
         else ImGui.TextWrapped(chosen.Payment?.State == "attention"
             ? "The store owner needs to check this payment listing. Your invoice remains available here."

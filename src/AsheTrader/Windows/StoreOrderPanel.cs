@@ -18,7 +18,7 @@ internal sealed partial class StorePanel
         var canManage = plugin.Billing.Access != null;
         if (!canManage) incomingHistory = false;
         if (plugin.Store.Readers.Count == 0 && canManage) incomingHistory = true;
-        TraderStyle.Section("Orders", "Delivery, invoice and payment in one place");
+        TraderStyle.Section("Orders");
         if (canManage && plugin.Store.Readers.Count > 0)
         {
             var side = incomingHistory ? 0 : 1;
@@ -28,6 +28,7 @@ internal sealed partial class StorePanel
         if (!incomingHistory && plugin.Store.Readers.Count > 0)
         {
             if (shopAccess?.Role != "reader" || !plugin.Store.Readers.Contains(shopAccess)) shopAccess = plugin.Store.Readers[0];
+            TraderStyle.FieldLabel("Store");
             ImGui.SetNextItemWidth(-1);
             if (ImGui.BeginCombo("##OrderStore", shopAccess.DisplayName))
             {
@@ -41,7 +42,7 @@ internal sealed partial class StorePanel
         ImGui.BeginDisabled(incomingHistory ? plugin.Billing.Busy : service.Busy);
         if (TraderStyle.SecondaryButton("Refresh orders")) nextOrderRefresh = 0;
         ImGui.EndDisabled();
-        ImGui.SameLine(); StoreHelp("OrdersHelp", "Following an order", "Stock is reserved when a request is accepted. Completed deliveries retain actual quantities and any shortfall. The owner issues an invoice, prepares its payment listing and records payment manually. Select an order below to see its next action.");
+        TraderStyle.NextAction("Help"); StoreHelp("OrdersHelp", "Following an order", "Stock is reserved when a request is accepted. Completed deliveries retain actual quantities and any shortfall. The owner issues an invoice, prepares its payment listing and records payment manually. Select an order below to see its next action.");
         if (incomingHistory) plugin.Billing.EnsureLoaded();
         else if (!service.Busy && shopAccess?.Role == "reader" && Environment.TickCount64 >= nextOrderRefresh)
         { nextOrderRefresh = Environment.TickCount64 + 30000; var access = shopAccess; plugin.QueueAction(() => service.Refresh(access)); }
@@ -52,9 +53,13 @@ internal sealed partial class StorePanel
         { nextOrderRefresh = Environment.TickCount64 + 30000; plugin.Billing.Refresh(); }
         if (!ReferenceEquals(orderSource, orders))
         { orderSource = orders; orderRows = orders.OrderByDescending(o => o.State is "queued" or "active").ThenByDescending(o => o.CreatedAt).ToArray(); }
-        if (TraderStyle.SearchField("##OrderSearch", "Find a recipient, item or order…", ref orderFilter)) orderPage = 0;
-        ImGui.SetNextItemWidth(TraderStyle.Px(200));
-        if (ImGui.Combo("Show##OrderState", ref orderStateFilter, "All orders\0In progress\0Delivered\0Cancelled\0")) orderPage = 0;
+        if (BeginStoreFilters("OrderFilters"))
+        {
+            if (TraderStyle.SearchField("##OrderSearch", "Find a recipient, item or order…", ref orderFilter)) orderPage = 0;
+            ImGui.TableNextColumn(); ImGui.SetNextItemWidth(-1);
+            if (ImGui.Combo("##OrderState", ref orderStateFilter, "All orders\0In progress\0Delivered\0Cancelled\0")) orderPage = 0;
+            TraderStyle.Tooltip("Filter delivery status"); ImGui.EndTable();
+        }
         var filtered = orderRows.Where(o => (orderStateFilter == 0 || orderStateFilter == 1 && o.State is "queued" or "active"
                 || orderStateFilter == 2 && o.State == "completed" || orderStateFilter == 3 && o.State == "cancelled")
             && (string.IsNullOrWhiteSpace(orderFilter) || $"{o.Recipient.Name}@{o.Recipient.World} {o.Id}".Contains(orderFilter.Trim(), StringComparison.OrdinalIgnoreCase)
@@ -120,18 +125,26 @@ internal sealed partial class StorePanel
             catch (Newtonsoft.Json.JsonException) { UiTone.Wrapped(UiTone.Warning, "Receipt unavailable. The supplier retains its Past Trades record."); }
         }
         if (receipt != null) ImGui.TextWrapped(receipt.Outcome);
-        if (ImGui.BeginTable("OrderAmounts", 4, TraderStyle.DataTable | ImGuiTableFlags.ScrollY, new(0, TraderStyle.Px(150))))
+        var wide = ImGui.GetContentRegionAvail().X >= TraderStyle.Px(650);
+        if (ImGui.BeginTable("OrderAmounts", wide ? 4 : 2, TraderStyle.DataTable | ImGuiTableFlags.ScrollY, new(0, TraderStyle.Px(190))))
         {
             ImGui.TableSetupScrollFreeze(0, 1);
             ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch, 2);
-            ImGui.TableSetupColumn("Requested"); ImGui.TableSetupColumn("Delivered"); ImGui.TableSetupColumn("Shortfall"); ImGui.TableHeadersRow();
+            if (wide) { ImGui.TableSetupColumn("Requested"); ImGui.TableSetupColumn("Delivered"); ImGui.TableSetupColumn("Shortfall"); }
+            else ImGui.TableSetupColumn("Quantities", ImGuiTableColumnFlags.WidthStretch, 1.3f);
+            ImGui.TableHeadersRow();
             foreach (var item in order.Items)
             {
                 var actual = receipt?.Items?.FirstOrDefault(i => i.ItemId == item.ItemId && i.HighQuality == item.HighQuality);
+                var delivered = actual == null ? "—" : $"{actual.Delivered:N0}";
+                var shortage = actual == null ? "—" : $"{actual.Shortage:N0}";
                 ImGui.TableNextRow(); ImGui.TableNextColumn(); ItemIcons.Draw(item.ItemId, item.HighQuality); ImGui.TextWrapped(item.Name + (item.HighQuality ? " · HQ" : ""));
-                ImGui.TableNextColumn(); ImGui.TextUnformatted($"{item.Quantity:N0}");
-                ImGui.TableNextColumn(); ImGui.TextUnformatted(actual == null ? "—" : $"{actual.Delivered:N0}");
-                ImGui.TableNextColumn(); ImGui.TextColored(actual?.Shortage > 0 ? TraderStyle.Gold : TraderStyle.Muted, actual == null ? "—" : $"{actual.Shortage:N0}");
+                ImGui.TableNextColumn(); ImGui.TextUnformatted(wide ? $"{item.Quantity:N0}" : $"Requested: {item.Quantity:N0}");
+                if (wide) ImGui.TableNextColumn();
+                ImGui.TextUnformatted(wide ? delivered : "Delivered: " + delivered);
+                if (wide) ImGui.TableNextColumn();
+                ImGui.TextColored(actual?.Shortage > 0 ? TraderStyle.Gold : TraderStyle.Muted,
+                    wide ? shortage : "Shortfall: " + shortage);
             }
             ImGui.EndTable();
         }

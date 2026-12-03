@@ -9,11 +9,11 @@ public sealed partial class WorkflowPanel
 {
     private void DrawVisitProgress(CoordinatorRun run)
     {
-        TraderStyle.Guide(run.Job.Definition.Name, "Items share preparation, travel and trade windows. Each participant's current activity appears below.");
-        UiTone.Status(run.Status);
+        TraderStyle.Section(run.Job.Definition.Name);
+        if (run.Status != Service.Status) UiTone.Status(run.Status);
         if (run.Visit is { } visit)
         {
-            if (ImGui.BeginTable("VisitParticipants", ImGui.GetContentRegionAvail().X >= TraderStyle.Px(530) ? 2 : 1,
+            if (ImGui.BeginTable("VisitParticipants", ImGui.GetContentRegionAvail().X >= TraderStyle.Px(640) ? 2 : 1,
                     ImGuiTableFlags.SizingStretchSame))
             {
                 ImGui.TableNextColumn();
@@ -27,14 +27,14 @@ public sealed partial class WorkflowPanel
             TraderStyle.StatusLine($"{run.MeetingWorldName} · {run.MeetingDataCenterName}",TraderStyle.Muted,UiIcon.Pin);
             if (run.VisitBatch is { Lines.Count: > 0 } batch)
                 foreach (var line in batch.Lines)
-                    ImGui.TextWrapped($"Agreed offer: {ItemLabel(run.VisitItems[line.ItemIndex].Definition)} × {line.Quantity:N0}");
+                    TraderStyle.StatusLine($"Agreed offer: {ItemLabel(run.VisitItems[line.ItemIndex].Definition)} × {line.Quantity:N0}", TraderStyle.Text, UiIcon.Items);
         }
         else if (run.Step != CoordinatorStep.Finished) ImGui.TextWrapped("Choosing the next funded character visit…");
         ImGui.Separator();
         foreach (var item in run.VisitItems.Values.OrderBy(item => item.ItemIndex))
         {
             ImGui.PushID($"visitProgress{item.ItemIndex}");
-            ItemIcons.Draw(item.Definition.ItemId,item.Definition.HighQuality); ImGui.TextColored(TraderStyle.Text, ItemLabel(item.Definition));
+            ItemIcons.Draw(item.Definition.ItemId,item.Definition.HighQuality); UiTone.Wrapped(TraderStyle.Text, ItemLabel(item.Definition));
             DrawSkipNotices(item.SkippedCharacters, item.ItemSkipReason);
             if (item.Journal != null)
             {

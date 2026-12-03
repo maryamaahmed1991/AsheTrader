@@ -23,7 +23,8 @@ internal sealed class UtilitiesPanel(Plugin plugin)
     {
         if (Interlocked.Exchange(ref diagnostics, null) is { } report) ImGui.SetClipboardText(report);
         var service = plugin.Utilities;
-        TraderStyle.Section("Unlock saddlebags", "My Feisty Little Chocobo · this client");
+        TraderStyle.Section("Unlock saddlebags");
+        TraderStyle.HelpText("Quest requirements", "Runs My Feisty Little Chocobo on this client. Requires level 30 on the active class/job and My Little Chocobo. Eligibility is checked after login; completed and ineligible characters are skipped. Questionable uses your existing combat and navigation setup.");
         var blocked = !service.Available ? "Enable Questionable to run this queue."
             : plugin.Config.UtilityCharacters.Count == 0 ? "Choose at least one character below."
             : plugin.Workflow.Busy || plugin.Workflow.Run is { Step: not Workflow.CoordinatorStep.Finished } || plugin.FuelQueue.HasUnfinishedRun
@@ -51,8 +52,7 @@ internal sealed class UtilitiesPanel(Plugin plugin)
         if (ImGui.BeginPopup("UtilityOptions"))
         {
             ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X);
-            TraderStyle.Section("Requirements", "Level 30 on the active class/job and My Little Chocobo. Eligibility is checked after login; completed and ineligible characters are skipped.");
-            ImGui.TextWrapped("Questionable uses your existing combat and navigation setup.");
+            TraderStyle.Section("After completion");
             var enableAr = service.HasUnfinishedRun ? service.Run!.EnableAutoRetainerAfterCompletion : plugin.Config.UtilityEnableAutoRetainer;
             if (CompletionOption.Draw(ref enableAr, service.HasUnfinishedRun, false)) { plugin.Config.UtilityEnableAutoRetainer = enableAr; plugin.Save(); }
             CompletionOption.Status(plugin);
@@ -79,14 +79,16 @@ internal sealed class UtilitiesPanel(Plugin plugin)
         if (TraderStyle.SmallAction("Clear matching")) { plugin.Config.UtilityCharacters.ExceptWith(visible.Select(c => c.ContentId)); plugin.Save(); }
         TraderStyle.Tooltip("Only changes matching characters. Hidden selections are kept.");
         ImGui.EndDisabled();
-        ImGui.TextDisabled($"{plugin.Config.UtilityCharacters.Count} selected · {visible.Length} shown");
+        TraderStyle.StatusLine($"{plugin.Config.UtilityCharacters.Count} selected · {visible.Length} shown", TraderStyle.Muted, UiIcon.Person);
         TraderStyle.Pagination("UtilityPages", visible.Length, 50, ref characterPage);
+        var wide = ImGui.GetContentRegionAvail().X >= TraderStyle.Px(590);
         if (visible.Length == 0) TraderStyle.EmptyState("No matching characters", "Refresh from AutoRetainer or change the search and selection filter.");
-        else if (ImGui.BeginTable("UtilityRoster", 3, TraderStyle.DataTable | ImGuiTableFlags.ScrollY, new(0, Math.Max(TraderStyle.Px(120), ImGui.GetContentRegionAvail().Y))))
+        else if (ImGui.BeginTable("UtilityRoster", wide ? 3 : 2, TraderStyle.DataTable | ImGuiTableFlags.ScrollY, new(0, Math.Max(TraderStyle.Px(120), ImGui.GetContentRegionAvail().Y))))
         {
             ImGui.TableSetupScrollFreeze(0, 1);
             ImGui.TableSetupColumn("Character", ImGuiTableColumnFlags.WidthStretch, 2);
-            ImGui.TableSetupColumn("World"); ImGui.TableSetupColumn("Progress", ImGuiTableColumnFlags.WidthStretch, 2); ImGui.TableHeadersRow();
+            if (wide) ImGui.TableSetupColumn("World");
+            ImGui.TableSetupColumn("Progress", ImGuiTableColumnFlags.WidthStretch, 2); ImGui.TableHeadersRow();
             foreach (var character in visible.Skip(characterPage * 50).Take(50))
             {
                 ImGui.TableNextRow(); ImGui.TableNextColumn();
@@ -95,7 +97,8 @@ internal sealed class UtilitiesPanel(Plugin plugin)
                 if (ImGui.Checkbox($"{character.Name}##utility{character.ContentId}", ref selected))
                 { if (selected) plugin.Config.UtilityCharacters.Add(character.ContentId); else plugin.Config.UtilityCharacters.Remove(character.ContentId); plugin.Save(); }
                 ImGui.EndDisabled();
-                ImGui.TableNextColumn(); ImGui.TextUnformatted(character.World);
+                if (wide) ImGui.TableNextColumn();
+                ImGui.TextUnformatted(character.World);
                 ImGui.TableNextColumn();
                 var entry = service.Run?.Entries.FirstOrDefault(e => e.CharacterId == character.ContentId);
                 if (entry != null && entry.Result != "Waiting") UiTone.Wrapped(entry.Result.StartsWith("Completed") ? UiTone.Good : UiTone.Info, entry.Result);

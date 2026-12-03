@@ -25,7 +25,7 @@ public sealed partial class WorkflowPanel
         if (Setup.Visit(WizardConfigured)) plugin.Save();
         if (ConnectionWizardVisible)
         {
-            TraderStyle.Badge("Connection setup", TraderStyle.Accent); ImGui.SameLine();
+            TraderStyle.Badge("Connection setup", TraderStyle.Accent); TraderStyle.NextAction("Exit wizard");
             if (TraderStyle.SecondaryButton("Exit wizard")) { Setup.Dismiss(); plugin.Save(); }
             TraderStyle.Tooltip("Keep your setup and return to Connections. Open the wizard again at any time.");
         }
@@ -164,7 +164,7 @@ public sealed partial class WorkflowPanel
         }
         ImGui.BeginDisabled(WizardLocked || Service.PairingEnabled);
         if (TraderStyle.Choice("WizardDirect", Settings.SameComputer ? "Local pairing" : "LAN pairing", UiIcon.Clients, !Setup.UseInvitation)) { Setup.UseInvitation = false; plugin.Save(); }
-        ImGui.SameLine();
+        TraderStyle.NextAction("Invitation");
         if (TraderStyle.Choice("WizardInvitation", "Invitation", UiIcon.Send, Setup.UseInvitation)) { Setup.UseInvitation = true; plugin.Save(); }
         ImGui.EndDisabled();
         if (Setup.UseInvitation) DrawWizardInvitation(); else DrawWizardDirect();
@@ -331,7 +331,7 @@ public sealed partial class WorkflowPanel
         if (TraderStyle.SecondaryButton("Back to checks")) { Setup.Step = 3; plugin.Save(); }
         ImGui.Spacing();
         if (TraderStyle.PrimaryButton("Finish setup")) { Setup.Complete(); plugin.Save(); }
-        ImGui.SameLine();
+        TraderStyle.NextAction("Browse inventory");
         ImGui.BeginDisabled(!ReadyConnection);
         if (TraderStyle.SecondaryButton("Browse inventory")) { Setup.Complete(); plugin.Save(); page = 6; }
         ImGui.EndDisabled();

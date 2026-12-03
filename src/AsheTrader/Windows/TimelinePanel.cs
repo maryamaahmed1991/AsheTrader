@@ -22,7 +22,7 @@ internal sealed class TimelinePanel(Plugin plugin)
             foreach (var task in service.Current)
             {
                 ImGui.PushID(task.Key);
-                TraderStyle.Badge(ActivityTimeline.Label(task.State), Tone(task.State)); ImGui.SameLine();
+                TraderStyle.Badge(ActivityTimeline.Label(task.State), Tone(task.State)); TraderStyle.NextAction(task.Title + " →");
                 if (TraderStyle.SmallAction(task.Title + " →")) open = task;
                 ImGui.TextWrapped(task.Detail);
                 ImGui.PopID();
@@ -33,17 +33,19 @@ internal sealed class TimelinePanel(Plugin plugin)
             var source = Array.IndexOf(Sources, preferences.Source); if (source < 0) source = 0;
             var important = preferences.ImportantOnly;
             var changed = TraderStyle.SearchField("##TimelineSearch", "Search activity…", ref query);
-            ImGui.SetNextItemWidth(TraderStyle.Px(160));
+            ImGui.SetNextItemWidth(Math.Min(TraderStyle.Px(190), ImGui.GetContentRegionAvail().X));
             changed |= ImGui.Combo("##TimelineSource", ref source, Sources, Sources.Length);
-            TraderStyle.NextAction(190); changed |= ImGui.Checkbox("Highlights only", ref important);
+            TraderStyle.NextAction("Highlights only"); changed |= TraderStyle.Toggle("Highlights only", ref important);
             if (changed)
             {
                 preferences.Search = query; preferences.Source = Sources[source]; preferences.ImportantOnly = important;
                 page = 0; plugin.Save();
             }
-            if (ImGui.CollapsingHeader("Notifications")) DrawNotificationOptions(plugin);
-            ImGui.TextDisabled("This client's observed history · newest first · latest 1,000 milestones");
-            TraderStyle.Tooltip("Shared store events appear after their existing store view refreshes. This page does not add background API polling. Live tasks and local run histories are collected automatically.");
+            TraderStyle.NextAction("Notifications");
+            if (TraderStyle.SecondaryButton("Notifications")) ImGui.OpenPopup("TimelineNotifications");
+            TraderStyle.DialogSize(540, 300);
+            if (ImGui.BeginPopup("TimelineNotifications")) { DrawNotificationOptions(plugin); ImGui.EndPopup(); }
+            TraderStyle.HelpText("Activity history", "This client's observed history, newest first. Keeps the latest 1,000 milestones. Shared store events appear after their existing store view refreshes. This page does not add background API polling. Live tasks and local run histories are collected automatically.");
             if (service.Timeline.Error.Length > 0) UiTone.Wrapped(TraderStyle.Gold, service.Timeline.Error);
             var key = query + "|" + source + "|" + important;
             if (revision != service.Timeline.Revision || filterKey != key)
@@ -55,22 +57,28 @@ internal sealed class TimelinePanel(Plugin plugin)
                     .OrderByDescending(e => e.At).ToArray();
             }
             TraderStyle.Pagination("TimelinePages", rows.Length, 50, ref page);
+            var wide = ImGui.GetContentRegionAvail().X >= TraderStyle.Px(660);
             if (rows.Length == 0) TraderStyle.EmptyState("No matching activity", "Run a task or adjust your filters. Completed work will appear here automatically.");
-            else if (ImGui.BeginTable("TimelineRows", 3, TraderStyle.DataTable | ImGuiTableFlags.ScrollY, new(0, TraderStyle.ListHeight(selected == null ? 24 : 190, 120, 420))))
+            else if (ImGui.BeginTable("TimelineRows", wide ? 3 : 1, TraderStyle.DataTable | ImGuiTableFlags.ScrollY, new(0, TraderStyle.ListHeight(selected == null ? 24 : 190, 120, 420))))
             {
                 ImGui.TableSetupScrollFreeze(0, 1);
-                ImGui.TableSetupColumn("When", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(130));
+                if (wide) ImGui.TableSetupColumn("When", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(145));
                 ImGui.TableSetupColumn("Activity", ImGuiTableColumnFlags.WidthStretch);
-                ImGui.TableSetupColumn("Status", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(180));
+                if (wide) ImGui.TableSetupColumn("Status", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(180));
                 ImGui.TableHeadersRow();
                 foreach (var entry in rows.Skip(page * 50).Take(50))
                 {
                     ImGui.PushID(entry.Key + entry.At.ToString("O")); ImGui.TableNextRow(); ImGui.TableNextColumn();
-                    ImGui.TextUnformatted(entry.At.ToLocalTime().ToString("MMM d · HH:mm:ss"));
-                    ImGui.TableNextColumn();
+                    if (wide)
+                    {
+                        ImGui.TextUnformatted(entry.At.ToLocalTime().ToString("MMM d · HH:mm:ss"));
+                        ImGui.TableNextColumn();
+                    }
                     if (ImGui.Selectable(entry.Title, selected == entry, ImGuiSelectableFlags.SpanAllColumns)) selected = entry;
                     TraderStyle.Tooltip(entry.Source + " · " + entry.Detail);
-                    ImGui.TableNextColumn(); ImGui.TextColored(Tone(entry.State), ActivityTimeline.Label(entry.State)); ImGui.PopID();
+                    if (wide) ImGui.TableNextColumn();
+                    else ImGui.TextDisabled(entry.At.ToLocalTime().ToString("MMM d · HH:mm:ss") + " · " + entry.Source);
+                    UiTone.Wrapped(Tone(entry.State), ActivityTimeline.Label(entry.State)); ImGui.PopID();
                 }
                 ImGui.EndTable();
             }
@@ -79,7 +87,7 @@ internal sealed class TimelinePanel(Plugin plugin)
                 ImGui.Spacing(); TraderStyle.Section(detail.Title, detail.Source + " · " + detail.At.ToLocalTime().ToString("g"));
                 ImGui.TextWrapped(detail.Detail);
                 if (TraderStyle.PrimaryButton("Open " + detail.Source.ToLowerInvariant())) open = detail;
-                TraderStyle.NextAction(110);
+                TraderStyle.NextAction("Close details");
                 if (TraderStyle.SecondaryButton("Close details")) selected = null;
             }
         }

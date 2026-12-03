@@ -51,8 +51,8 @@ internal sealed partial class StorePanel
         { invitePc = !friends; accessLabel = ""; openInvite = true; }
         ImGui.EndDisabled();
         TraderStyle.Tooltip("Copy or dismiss any pending code before creating another invitation.");
-        ImGui.SameLine(); if (TraderStyle.ActionButton("Refresh##People")) RefreshPeople();
-        ImGui.EndDisabled(); ImGui.SameLine();
+        TraderStyle.NextAction("Refresh"); if (TraderStyle.ActionButton("Refresh##People")) RefreshPeople();
+        ImGui.EndDisabled(); TraderStyle.NextAction("Help");
         StoreHelp("PeopleHelp", friends ? "Friends and permissions" : "Clients and characters", friends
             ? "Invite a friend, copy their code, then choose what they may see from each supplying client. View only shares counts. Can request also permits automatic delivery. New friends start with no item access. Removing a friend revokes their invitation."
             : "A supplying client is one FFXIV instance with its own configuration, on this PC or another PC. Add a separate setup code for each. Choose its provider characters and items in My stock on that client. Store access is separate from trusted pairing in Connections.");
@@ -60,7 +60,7 @@ internal sealed partial class StorePanel
         if (service.GeneratedCode.Length > 0 && service.GeneratedRole is "reader" or "publisher")
         {
             ImGui.TextColored(TraderStyle.Success, $"Code ready · {service.GeneratedLabel}");
-            ImGui.SameLine(); if (TraderStyle.SmallAction("Show code actions")) openInvite = true;
+            TraderStyle.NextAction("Show code actions"); if (TraderStyle.SmallAction("Show code actions")) openInvite = true;
         }
         DrawInvitationDialog();
         if (service.Management is not { } management)
@@ -96,9 +96,13 @@ internal sealed partial class StorePanel
     private void DrawFriendsWorkspace(StoreManagement management)
     {
         TraderStyle.Section($"{management.Name} · {peopleFriends.Length} friends");
-        if (TraderStyle.SearchField("##FindFriend", "Find a friend…", ref peopleSearch)) RebuildPeople(management);
-        ImGui.SetNextItemWidth(TraderStyle.Px(190));
-        if (ImGui.Combo("##FriendFilter", ref friendFilter, "All friends\0Can request\0View only\0No item access\0")) RebuildPeople(management);
+        if (BeginStoreFilters("FriendFilters"))
+        {
+            if (TraderStyle.SearchField("##FindFriend", "Find a friend…", ref peopleSearch)) RebuildPeople(management);
+            ImGui.TableNextColumn(); ImGui.SetNextItemWidth(-1);
+            if (ImGui.Combo("##FriendFilter", ref friendFilter, "All friends\0Can request\0View only\0No item access\0")) RebuildPeople(management);
+            TraderStyle.Tooltip("Filter item access"); ImGui.EndTable();
+        }
         if (plugin.Friends.GrantsOwner != plugin.Store.Owner) ImGui.TextDisabled("Refresh to load permissions before editing.");
         if (matchingFriends.Length == 0)
         {
@@ -139,6 +143,7 @@ internal sealed partial class StorePanel
         }
         else
         {
+            TraderStyle.FieldLabel("Selected friend");
             ImGui.SetNextItemWidth(-1);
             if (ImGui.BeginCombo("##SelectedFriend", selected.Label))
             {
@@ -184,7 +189,7 @@ internal sealed partial class StorePanel
     }
     private void DrawSupplyingClients(StoreManagement management)
     {
-        TraderStyle.Section($"{peopleClients.Length} supplying clients", "Each game client manages its own characters and stock.");
+        TraderStyle.Section($"{peopleClients.Length} supplying clients");
         TraderStyle.SearchField("##FindSupplier", "Find a supplying client…", ref clientSearch);
         if (plugin.Store.Publisher == null)
         {
@@ -202,7 +207,7 @@ internal sealed partial class StorePanel
             TraderStyle.Section(client.Label);
             TraderStyle.Badge(stock.Length == 0 ? "No published items" : $"{stock.Length} published items", stock.Length == 0 ? TraderStyle.Gold : TraderStyle.Success);
             var users = plugin.Friends.Grants.Count(g => g.SourceId == client.SourceId && (g.Items == null || g.Items.Length > 0));
-            ImGui.TextWrapped($"Shared with {users} friend(s) · providers and items are configured on this client");
+            ImGui.TextWrapped($"Shared with {users} friend(s)");
             DrawRevokeAccess(client); ImGui.PopID();
         }
         if (matches == 0 && peopleClients.Length > 0) ImGui.TextDisabled("No matching clients.");
@@ -237,20 +242,21 @@ internal sealed partial class StorePanel
             }
             ImGui.TextWrapped("The code stays available here until dismissed.");
             if (TraderStyle.SecondaryButton("Close")) ImGui.CloseCurrentPopup();
-            ImGui.SameLine(); if (TraderStyle.SmallAction("Dismiss code")) { service.DismissCode(); ImGui.CloseCurrentPopup(); }
+            TraderStyle.NextAction("Dismiss code"); if (TraderStyle.SmallAction("Dismiss code")) { service.DismissCode(); ImGui.CloseCurrentPopup(); }
             TraderStyle.Tooltip("Hides this code from the screen. Access remains valid. Codes cannot be retrieved later.");
         }
         else
         {
             TraderStyle.Section(invitePc ? "Add a supplying client" : "Invite a friend", invitePc
                 ? "One code per FFXIV instance, including instances on this PC." : "Create their invitation, then choose what they can access.");
+            TraderStyle.FieldLabel(invitePc ? "Client name" : "Friend's name");
             ImGui.SetNextItemWidth(-1);
             ImGui.InputTextWithHint("##InvitationLabel", invitePc ? "Client name, e.g. Second account" : "Friend's name", ref accessLabel, 80);
             if (service.Error.Length > 0) UiTone.Wrapped(TraderStyle.Danger, service.Error);
             ImGui.BeginDisabled(service.Busy || string.IsNullOrWhiteSpace(accessLabel));
             if (TraderStyle.PrimaryButton(invitePc ? "Create setup code" : "Create invitation"))
             { var label = accessLabel.Trim(); var role = invitePc ? "publisher" : "reader"; plugin.QueueAction(() => service.CreateKey(role, label, false)); }
-            ImGui.EndDisabled(); ImGui.SameLine(); if (TraderStyle.SecondaryButton("Cancel")) ImGui.CloseCurrentPopup();
+            ImGui.EndDisabled(); TraderStyle.NextAction("Cancel"); if (TraderStyle.SecondaryButton("Cancel")) ImGui.CloseCurrentPopup();
             if (service.Busy) ImGui.TextDisabled("Creating access…");
         }
         ImGui.PopTextWrapPos(); ImGui.EndPopup();
@@ -258,7 +264,7 @@ internal sealed partial class StorePanel
     private void DrawStoreConnections()
     {
         var service = plugin.Store;
-        TraderStyle.Section("Connect with a code"); ImGui.SameLine();
+        TraderStyle.Section("Connect with a code"); TraderStyle.NextAction("Help");
         StoreHelp("StoreCodeHelp", "Which code?", "A friend invitation lets you shop. A supplying client code publishes stock from this game instance. An owner code manages the store. A store creation invitation creates a separate shop. Store access does not pair clients for your own transfer jobs; use the main Connections tab for that.");
         ImGui.SetNextItemWidth(-1);
         if (ImGui.InputTextWithHint("##storeCode", "Paste your private store code…", ref code, 4096, ImGuiInputTextFlags.Password))
@@ -267,6 +273,7 @@ internal sealed partial class StorePanel
         else if (code.Length > 0) UiTone.Wrapped(TraderStyle.Gold, "Paste the complete code beginning with ashe-store:v1:.");
         if (parsed?.Role == "setup")
         {
+            TraderStyle.FieldLabel("Store name");
             ImGui.SetNextItemWidth(-1); ImGui.InputTextWithHint("##newStoreName", "Your new store's name", ref newStoreName, 80);
             if (service.Owner != null || service.Publisher != null) UiTone.Wrapped(TraderStyle.Gold, "This client already manages or supplies a store. Create the new store on its owner's client.");
         }

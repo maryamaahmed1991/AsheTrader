@@ -60,7 +60,7 @@ internal static partial class TraderStyle
         selected = Math.Clamp(selected, 0, labels.Count - 1);
         ImGui.PushID(id);
         var required = Px(4) * (labels.Count-1);
-        for (var i = 0; i < labels.Count; i++) required += ImGui.CalcTextSize(labels[i]).X + Px(IconFor(labels[i]) == UiIcon.None ? 24 : 44);
+        for (var i = 0; i < labels.Count; i++) required += ImGui.CalcTextSize(labels[i]).X + Px(IconFor(labels[i]) == UiIcon.None ? 24 : 48);
         if (required > ImGui.GetContentRegionAvail().X)
         {
             ImGui.SetNextItemWidth(-1);
@@ -73,40 +73,40 @@ internal static partial class TraderStyle
         else
         {
             ImGui.PushStyleVar(ImGuiStyleVar.FrameBorderSize, 0);
+            ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, Px(20));
             for (var i = 0; i < labels.Count; i++)
             {
                 if (i > 0) ImGui.SameLine(0, Px(4));
-                ImGui.PushStyleColor(ImGuiCol.Button, i == selected ? Elevated : Background);
-                ImGui.PushStyleColor(ImGuiCol.Text, i == selected ? Text : Muted);
+                ImGui.PushStyleColor(ImGuiCol.Button, i == selected ? AccentSurface : Vector4.Zero);
+                ImGui.PushStyleColor(ImGuiCol.Text, i == selected ? Accent : Muted);
                 if (ActionButton(labels[i])) { selected = i; changed = true; }
                 ImGui.PopStyleColor(2);
-                if (i == selected)
-                {
-                    var min = ImGui.GetItemRectMin(); var max = ImGui.GetItemRectMax();
-                    ImGui.GetWindowDrawList().AddLine(new(min.X + Px(8), max.Y), new(max.X - Px(8), max.Y), ImGui.GetColorU32(Accent), Px(2));
-                }
             }
-            ImGui.PopStyleVar();
+            ImGui.PopStyleVar(2);
         }
-        ImGui.PopID(); ImGui.Separator();
+        ImGui.PopID(); ImGui.Dummy(new(0, Px(4)));
         return changed;
     }
     internal static bool Toggle(string label, ref bool value)
     {
         var p = ImGui.GetCursorScreenPos();
-        var height = ImGui.GetFrameHeight(); var width = Px(32);
+        var width = Px(36);
         var visible = label.Contains("##", StringComparison.Ordinal) ? label[..label.IndexOf("##", StringComparison.Ordinal)] : label;
-        var hitWidth = width + Px(8) + ImGui.CalcTextSize(visible).X;
+        var available = Math.Max(width + Px(24), ImGui.GetContentRegionAvail().X);
+        var wrapWidth = Math.Max(Px(24), available - width - Px(10));
+        var textSize = ImGui.CalcTextSize(visible, false, wrapWidth);
+        var height = Math.Max(ImGui.GetFrameHeight(), textSize.Y + Px(8));
+        var hitWidth = Math.Min(available, width + Px(10) + textSize.X);
         ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0));
         ImGui.PushStyleVar(ImGuiStyleVar.FrameBorderSize, 0);
         var clicked = ImGui.Button("##" + label, new(hitWidth, height));
         ImGui.PopStyleVar();
         ImGui.PopStyleColor();
         if (clicked) value = !value;
-        var draw = ImGui.GetWindowDrawList(); var y = p.Y + (height - Px(18)) * .5f;
-        draw.AddRectFilled(new(p.X, y), new(p.X + width, y + Px(18)), ImGui.GetColorU32(value ? Accent : Border), Px(9));
-        draw.AddCircleFilled(new(p.X + Px(value ? 23 : 9), y + Px(9)), Px(6), ImGui.GetColorU32(value ? OnAccent : Text));
-        draw.AddText(p+new Vector2(width+Px(8),(height-ImGui.GetTextLineHeight())*.5f),ImGui.GetColorU32(Text),visible);
+        var draw = ImGui.GetWindowDrawList(); var y = p.Y + (height - Px(22)) * .5f;
+        draw.AddRectFilled(new(p.X, y), new(p.X + width, y + Px(22)), ImGui.GetColorU32(value ? Accent : Border), Px(11));
+        draw.AddCircleFilled(new(p.X + Px(value ? 25 : 11), y + Px(11)), Px(7), ImGui.GetColorU32(value ? OnAccent : Text));
+        draw.AddText(ImGui.GetFont(), ImGui.GetFontSize(), p+new Vector2(width+Px(10),(height-textSize.Y)*.5f),ImGui.GetColorU32(Text),visible,wrapWidth);
         return clicked;
     }
     internal static bool ConfirmButton(string id, string label, string title, string detail, string confirm = "Confirm")
@@ -114,12 +114,12 @@ internal static partial class TraderStyle
         ImGui.PushID(id);
         if (DangerButton(label)) ImGui.OpenPopup("Confirm");
         var accepted = false;
-        ImGui.SetNextWindowSize(new(Px(420), 0), ImGuiCond.Appearing);
+        ImGui.SetNextWindowSize(new(Math.Min(Px(460), ImGui.GetMainViewport().WorkSize.X - Px(32)), 0), ImGuiCond.Appearing);
         if (ImGui.BeginPopupModal("Confirm", ImGuiWindowFlags.AlwaysAutoResize))
         {
             Section(title); ImGui.TextWrapped(detail); ImGui.Spacing();
             if (DangerButton(confirm)) { accepted = true; ImGui.CloseCurrentPopup(); }
-            ImGui.SameLine(); if (SecondaryButton("Cancel")) ImGui.CloseCurrentPopup();
+            NextAction("Cancel"); if (SecondaryButton("Cancel")) ImGui.CloseCurrentPopup();
             ImGui.EndPopup();
         }
         ImGui.PopID(); return accepted;

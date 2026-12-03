@@ -4,6 +4,14 @@ Dalamud API 15 / .NET 10 plugin for two-account item transfers between game inst
 
 This is a development build with automated coverage for planning, journals, LAN transport and coordinator behavior. The new fuel queue still needs in-game validation of supplier travel, purchases and repeated deposits. The development agent has not performed live game actions.
 
+## Version 0.12.0.0 — Rose Atelier
+
+A coordinated UI refresh brings warm rose and cream surfaces, rounded controls, larger rasterized headings and totals, full-width workspaces and adaptive top navigation. Transfers, Inventory, Ledger, Stores, Fuel, Utilities, Connections and Settings share one design system. Dark mode, accent selection, text sizes and higher contrast remain available under **More → Settings → Appearance**; existing preferences are preserved.
+
+The Ledger keeps gil and treasure value separate. Inventory emphasizes search and character totals. Store provider lists, checkout and invoices adapt to available space. Transfer readiness comes before route details; Fuel keeps estimates close to Start. Long labels wrap instead of clipping. No transfer, purchase, stock-permission, invoice or networking service behavior changed.
+
+See the [Rose Atelier design handoff](docs/rose-atelier-handoff.md) for other chats, the [UI audit](docs/rose-atelier-review.md), and native preview screenshots with sample data. Live game fonts, textures and interactions still need user verification.
+
 ## Version 0.11.0.0 — Account Ledger and saved item lists
 
 Ledger adds daily/monthly views of observed gil and item changes, with account selection, persisted history, and a treasures section valued at NPC sale prices. It reads Allagan Tools caches through the AutoRetainer character roster without logging characters in. Update both paired clients to sync their private histories; friends and hosted stores do not receive this data.

@@ -94,7 +94,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
                     case 1: DrawJobs(); break;
                     case 2: DrawReview(); break;
                     default:
-                        TraderStyle.Section("Activity", "Live progress, completed deliveries and recovery details.");
+                        TraderStyle.Guide("Transfer activity", "Live progress, completed deliveries and recovery details.");
                         DrawDiagnosticsControls();
                         DrawTradeRecovery(); DrawStorageRecovery();
                         if (TraderStyle.BeginCard("RunProgress")) DrawProgress();
@@ -115,6 +115,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
         {
             ImGui.TextWrapped(Service.WaitingForPeer ? "This run will start or reconcile when both trusted PCs are ready." : "Saved queued transfer. Press Start waiting to arm it for this session.");
             if (!Service.WaitingForPeer && TraderStyle.PrimaryButton("Start waiting")) plugin.QueueAction(Service.ResumeWhenReady);
+            if (!Service.WaitingForPeer) TraderStyle.NextAction("Cancel waiting");
             if (TraderStyle.SecondaryButton("Cancel waiting")) plugin.QueueAction(Service.CancelWaitingTransfer);
         }
         if (Service.Busy)
@@ -128,10 +129,11 @@ public sealed partial class WorkflowPanel(Plugin plugin)
             if (TraderStyle.PrimaryButton(Service.Connected ? "Resume / tally inventories" : "Resume when PC is ready"))
                 plugin.QueueAction(Service.ResumeWhenReady);
             ImGui.EndDisabled();
-            ImGui.TextDisabled("Resume reconciles current inventory and continues the remaining work.");
+            TraderStyle.Tooltip("Resume reconciles current inventory and continues the remaining work.");
         }
         if (Service.Run is { Step: not CoordinatorStep.Finished })
         {
+            TraderStyle.NextAction("End job");
             if (TraderStyle.ConfirmButton("EndTransfer", "End job", "End this transfer?", "Cancel all remaining work on both clients. Confirmed deliveries and uncertain outcomes stay in history. No reconciliation or remaining delivery is required to end it.", "End job")) plugin.QueueAction(Service.EndPausedJob);
         }
     }
@@ -341,7 +343,8 @@ public sealed partial class WorkflowPanel(Plugin plugin)
         TraderStyle.Guide("Build your delivery plan", "Choose a recipient, then assign only the items that character should receive.");
         var job = SelectedJob;
         if (job != null) selectedJob = job.Definition.Id;
-        ImGui.SetNextItemWidth(Math.Max(TraderStyle.Px(150), ImGui.GetContentRegionAvail().X - TraderStyle.Px(150)));
+        var jobPickerWide = ImGui.GetContentRegionAvail().X >= TraderStyle.Px(450);
+        ImGui.SetNextItemWidth(jobPickerWide ? ImGui.GetContentRegionAvail().X - TraderStyle.Px(155) : -1);
         if (ImGui.BeginCombo("##SavedJob", job?.Definition.Name ?? "Choose a saved job"))
         {
             foreach (var candidate in Settings.Jobs)
@@ -352,7 +355,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
                 }
             ImGui.EndCombo();
         }
-        ImGui.SameLine();
+        if (jobPickerWide) ImGui.SameLine();
         ImGui.BeginDisabled(EditingLocked);
         if (TraderStyle.SecondaryButton("+ New job", new Vector2(130, 0)))
         {
@@ -404,11 +407,11 @@ public sealed partial class WorkflowPanel(Plugin plugin)
                         ImGui.BeginDisabled(index == 0);
                         var moveUp = TraderStyle.SmallAction("Earlier");
                         ImGui.EndDisabled();
-                        ImGui.SameLine();
+                        TraderStyle.NextAction("Later");
                         ImGui.BeginDisabled(index == lines.Length - 1);
                         var moveDown = TraderStyle.SmallAction("Later");
                         ImGui.EndDisabled();
-                        ImGui.SameLine();
+                        TraderStyle.NextAction(180);
                         ImGui.TextWrapped($"{index + 1}. {ItemLabel(lines[index])}");
                         ImGui.PopID();
                         if (!moveUp && !moveDown) continue;
@@ -463,7 +466,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
                         Settings.Jobs.Remove(job); selectedJob = Guid.Empty; selectedItemIndex = 0;
                         confirmDeleteJob = false; plugin.Save();
                     }
-                    ImGui.SameLine();
+                    TraderStyle.NextAction("Keep setup");
                     if (TraderStyle.SecondaryButton("Keep setup")) confirmDeleteJob = false;
                 }
             }
@@ -501,19 +504,23 @@ public sealed partial class WorkflowPanel(Plugin plugin)
         TraderStyle.Tooltip("Affects only the filtered characters. Hidden selections are kept.");
         TraderStyle.NextAction(160); ImGui.TextDisabled($"{definition.Sources.Count} selected · {matches.Length} shown");
         TraderStyle.Pagination("Providers", matches.Length, 50, ref providerPage);
+        var wide = ImGui.GetContentRegionAvail().X >= TraderStyle.Px(620);
         if (matches.Length == 0) TraderStyle.EmptyState("No matching providers", roster.Length == 0 ? "Import characters in Connections and connect the other client." : "Clear the search or change the selection filter.");
-        else if (ImGui.BeginTable("ProviderChoices", 3, TraderStyle.DataTable | ImGuiTableFlags.ScrollY, new(0, TraderStyle.ListHeight(140, 200, 420))))
+        else if (ImGui.BeginTable("ProviderChoices", wide ? 3 : 2, TraderStyle.DataTable | ImGuiTableFlags.ScrollY, new(0, TraderStyle.ListHeight(140, 200, 420))))
         {
             ImGui.TableSetupScrollFreeze(0, 1);
             ImGui.TableSetupColumn("Character", ImGuiTableColumnFlags.WidthStretch, 2);
-            ImGui.TableSetupColumn("World"); ImGui.TableSetupColumn("Client"); ImGui.TableHeadersRow();
+            if (wide) ImGui.TableSetupColumn("World");
+            ImGui.TableSetupColumn("Client"); ImGui.TableHeadersRow();
             foreach (var entry in matches.Skip(providerPage * 50).Take(50))
             {
                 ImGui.TableNextRow(); ImGui.TableNextColumn();
                 var selected = definition.Sources.Contains(entry.Character.ContentId);
                 if (ImGui.Checkbox($"{entry.Character.Name}##source{entry.PeerId}{entry.Character.ContentId}", ref selected))
                 { if (selected) definition.Sources.Add(entry.Character.ContentId); else definition.Sources.Remove(entry.Character.ContentId); changed = true; }
-                ImGui.TableNextColumn(); ImGui.TextUnformatted(entry.Character.World);
+                TraderStyle.Tooltip(CharacterName(entry.Character));
+                if (wide) ImGui.TableNextColumn();
+                ImGui.TextUnformatted(entry.Character.World);
                 ImGui.TableNextColumn(); ImGui.TextWrapped(PeerName(entry.PeerId));
             }
             ImGui.EndTable();
@@ -551,7 +558,6 @@ public sealed partial class WorkflowPanel(Plugin plugin)
 
     private void DrawReview()
     {
-        TraderStyle.Guide("Review & run", "See exactly who receives each item before the PCs start moving.");
         var job = SelectedJob;
         if (job == null)
         {
@@ -560,29 +566,23 @@ public sealed partial class WorkflowPanel(Plugin plugin)
             return;
         }
         var definitions = job.ItemDefinitions.ToArray();
-        if (TraderStyle.BeginCard("DeliverySummary"))
-        {
-            TraderStyle.Section(job.Definition.Name,
-                $"{definitions.SelectMany(x => x.Recipients).Select(x => x.CharacterId).Distinct().Count()} recipients  /  {definitions.Length} items  /  {definitions.SelectMany(x => x.Sources).Distinct().Count()} providers");
-            DrawAssignmentSummary(definitions);
-            if (TraderStyle.SecondaryButton("Edit recipients & items")) { page = 1; jobSetupStep = 0; }
-        }
-        TraderStyle.EndCard();
+        TraderStyle.Guide(job.Definition.Name, "Review the delivery assignments and readiness below before starting. The route preview uses cached stock and does not log in or travel.");
+        TraderStyle.Metrics("ReviewTotals", UiIcon.Person, $"{definitions.SelectMany(x => x.Recipients).Select(x => x.CharacterId).Distinct().Count()}", "Recipients",
+            UiIcon.Items, $"{definitions.Length}", "Items", UiIcon.Clients, $"{definitions.SelectMany(x => x.Sources).Distinct().Count()}", "Providers");
 
         var scanBlockers = GetScanBlockers(job);
         var transferBlockers = GetTransferBlockers(job);
-        DrawRunPreview(job, scanBlockers.Count == 0);
         var ready = scanBlockers.Count == 0 && transferBlockers.Count == 0;
-        if (TraderStyle.BeginCard("LaunchChecklist"))
+        if (TraderStyle.BeginSurface("LaunchChecklist"))
         {
-            var enableAr = job.EnableAutoRetainerAfterCompletion;
-            if (CompletionOption.Draw(ref enableAr, EditingLocked, true)) { job.EnableAutoRetainerAfterCompletion = enableAr; plugin.Save(); }
-            CompletionOption.Status(plugin);
-            TraderStyle.Badge(ready ? "READY TO START" : "SETUP INCOMPLETE", ready ? UiTone.Good : UiTone.Warning);
+            TraderStyle.Badge(ready ? "Ready to start" : "Setup incomplete", ready ? UiTone.Good : UiTone.Warning);
             if (!ready)
                 foreach (var reason in scanBlockers.Concat(transferBlockers).Distinct()) UiTone.Wrapped(UiTone.Warning, reason);
             else
-                ImGui.TextWrapped(Service.Connected ? "Both PCs are connected and this plan is ready. You can pause at any time." : "This plan is ready to queue. It will wait for your trusted PC to connect and allow coordinator control.");
+                ImGui.TextWrapped(Service.Connected ? "Both PCs are connected. You can pause at any time." : "Waits for your trusted PC to connect and allow coordinator control.");
+            var enableAr = job.EnableAutoRetainerAfterCompletion;
+            if (CompletionOption.Draw(ref enableAr, EditingLocked, true)) { job.EnableAutoRetainerAfterCompletion = enableAr; plugin.Save(); }
+            CompletionOption.Status(plugin);
             ImGui.BeginDisabled(!ready);
             if (TraderStyle.PrimaryButton(Service.Connected ? "Start transfer" : "Start when other PC is ready", new Vector2(-1, 44)))
             {
@@ -590,6 +590,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
                 page = 3;
             }
             ImGui.EndDisabled();
+            if (TraderStyle.SecondaryButton("Edit recipients & items")) { page = 1; jobSetupStep = 0; }
             TraderStyle.HelpText("Inventory checks", "Inventory checks use Allagan Tools and never change characters. Missing data is reported as skipped; the available work continues.");
             if (ImGui.CollapsingHeader("Plugin readiness"))
             {
@@ -598,7 +599,12 @@ public sealed partial class WorkflowPanel(Plugin plugin)
                 ImGui.TextWrapped("On both PCs, keep required plugins enabled, pause AutoRetainer multi mode and let its tasks finish. Close existing trade and retainer menus.");
             }
         }
-        TraderStyle.EndCard();
+        TraderStyle.EndSurface();
+        TraderStyle.Section("Delivery assignments");
+        DrawAssignmentSummary(definitions);
+        ImGui.Spacing();
+        DrawRunPreview(job, scanBlockers.Count == 0);
+        ImGui.Spacing();
         if (TraderStyle.BeginCard("TravelSummary"))
         {
             TraderStyle.Guide("Travel & storage", "Providers stay on their home worlds. Recipients and relays collect from them.");
@@ -657,12 +663,16 @@ public sealed partial class WorkflowPanel(Plugin plugin)
             return;
         }
         TraderStyle.Pagination("AssignmentPages", recipients.Length, 20, ref assignmentPage);
-        if (!ImGui.BeginTable("DeliveryAssignments", 4, TraderStyle.DataTable | ImGuiTableFlags.ScrollY, new(0, TraderStyle.Px(240)))) return;
+        var wide = ImGui.GetContentRegionAvail().X >= TraderStyle.Px(670);
+        if (!ImGui.BeginTable("DeliveryAssignments", wide ? 4 : 2, TraderStyle.DataTable | ImGuiTableFlags.ScrollY, new(0, TraderStyle.Px(240)))) return;
         ImGui.TableSetupScrollFreeze(0, 1);
         ImGui.TableSetupColumn("Recipient", ImGuiTableColumnFlags.WidthStretch, 1.4f);
         ImGui.TableSetupColumn("Receives", ImGuiTableColumnFlags.WidthStretch, 1.0f);
-        ImGui.TableSetupColumn("Amount", ImGuiTableColumnFlags.WidthStretch, 1.1f);
-        ImGui.TableSetupColumn("Priority", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(68));
+        if (wide)
+        {
+            ImGui.TableSetupColumn("Amount", ImGuiTableColumnFlags.WidthStretch, 1.1f);
+            ImGui.TableSetupColumn("Priority", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(80));
+        }
         ImGui.TableHeadersRow();
         foreach (var characterId in recipients.Skip(assignmentPage * 20).Take(20))
         {
@@ -675,8 +685,10 @@ public sealed partial class WorkflowPanel(Plugin plugin)
                 if (first) UiTone.Wrapped(TraderStyle.Text, CharacterName(characterId));
                 first = false;
                 ImGui.TableNextColumn(); UiTone.Wrapped(TraderStyle.Accent, ItemLabel(definition));
-                ImGui.TableNextColumn(); ImGui.TextWrapped(AssignmentAmount(definition, rule));
-                ImGui.TableNextColumn(); ImGui.TextUnformatted($"{definition.Recipients.IndexOf(rule) + 1} / {definition.Recipients.Count}");
+                if (wide) ImGui.TableNextColumn();
+                ImGui.TextWrapped(AssignmentAmount(definition, rule));
+                if (wide) ImGui.TableNextColumn();
+                ImGui.TextUnformatted($"{(wide ? "" : "Priority ")}{definition.Recipients.IndexOf(rule) + 1} / {definition.Recipients.Count}");
             }
         }
         ImGui.EndTable();

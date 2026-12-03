@@ -10,7 +10,7 @@ public sealed partial class WorkflowPanel
     {
         if (TraderStyle.BeginCard("TrustedDevices"))
         {
-            TraderStyle.Section("Trusted PCs", "Set up once. Reconnect automatically, search saved inventory offline, and run jobs when both PCs are ready.");
+            TraderStyle.Guide("Trusted clients", "Pair once to reconnect automatically and share private inventory. Transfer jobs run when both clients are ready.");
             if (Service.HasTrustedPeer || Service.HasHostedDeviceLink)
             {
                 var automatic = Settings.AutoConnect;
@@ -19,11 +19,11 @@ public sealed partial class WorkflowPanel
                 var resume = Settings.ResumeAfterReconnect;
                 if (TraderStyle.Toggle("Recover a running transfer after a brief disconnect", ref resume))
                 { Settings.ResumeAfterReconnect = resume; plugin.Save(); }
-                ImGui.TextDisabled("Reloading the plugin always leaves saved jobs paused.");
+                TraderStyle.HelpText("Recovery behavior", "Brief disconnects can recover automatically. Reloading the plugin leaves saved jobs paused until you resume them.");
                 if (!Service.Connected && TraderStyle.SecondaryButton("Reconnect now")) plugin.QueueAction(Service.ReconnectTrustedPc);
                 if (Service.Connected && TraderStyle.SecondaryButton("Disconnect for this session")) plugin.QueueAction(Service.Disconnect);
                 ImGui.TextWrapped(Service.InventorySyncStatus);
-                if (Service.RemoteInventorySyncedAt is { } synced) ImGui.TextDisabled($"Other PC's cache retrieved: {synced.ToLocalTime():g} · game observation time may be older");
+                if (Service.RemoteInventorySyncedAt is { } synced) UiTone.Wrapped(TraderStyle.Muted, $"Other client’s cache retrieved {synced.ToLocalTime():g}");
                 ImGui.BeginDisabled(!Service.Connected);
                 if (TraderStyle.SecondaryButton("Refresh private inventory")) plugin.QueueAction(Service.RefreshPrivateInventory);
                 ImGui.EndDisabled();
@@ -35,12 +35,14 @@ public sealed partial class WorkflowPanel
             {
                 ImGui.BeginDisabled(LocalActionRunning || HasUnfinishedJob || Service.DeviceSetupBusy);
                 var name = Settings.PeerName;
-                if (ImGui.InputText("This PC's name", ref name, 80)) { Settings.PeerName = name; plugin.Save(); }
+                TraderStyle.FieldLabel("This client’s name");
+                if (ImGui.InputText("##ClientName", ref name, 80)) { Settings.PeerName = name; plugin.Save(); }
                 ImGui.BeginDisabled(plugin.Store.Owner == null);
                 if (TraderStyle.PrimaryButton("Add another PC")) plugin.QueueAction(Service.CreateDeviceInvitation);
                 ImGui.EndDisabled();
-                if (plugin.Store.Owner == null) ImGui.TextDisabled("Create the invitation on the PC with store owner access, or use manual LAN pairing below.");
-                ImGui.InputText("Trusted-PC invitation", ref deviceCode, 4096, ImGuiInputTextFlags.Password);
+                if (plugin.Store.Owner == null) UiTone.Wrapped(TraderStyle.Muted, "Create the invitation on your store owner client, or use manual pairing below.");
+                TraderStyle.FieldLabel("Trusted-client invitation");
+                ImGui.InputText("##TrustedInvitation", ref deviceCode, 4096, ImGuiInputTextFlags.Password);
                 DeviceInvitation? invite = null;
                 if (deviceCode.Length > 0)
                 {
@@ -54,7 +56,7 @@ public sealed partial class WorkflowPanel
             if (Service.DeviceInvitationCode.Length > 0)
             {
                 if (TraderStyle.PrimaryButton("Copy one-time PC invitation")) ImGui.SetClipboardText(Service.DeviceInvitationCode);
-                ImGui.SameLine(); if (TraderStyle.ActionButton("Hide code")) plugin.QueueAction(Service.DismissDeviceInvitation);
+                TraderStyle.NextAction("Hide code"); if (TraderStyle.ActionButton("Hide code")) plugin.QueueAction(Service.DismissDeviceInvitation);
             }
             if (Service.DeviceSetupStatus.Length > 0) UiTone.Status(Service.DeviceSetupStatus);
             TraderStyle.HelpText("Privacy & connectivity", "Private inventories sync directly between trusted PCs. Friends only see your published store selection. Live trades require a reachable local-network connection.");

@@ -39,8 +39,8 @@ public sealed partial class WorkflowPanel
             if (!CoordinatorRole) { ImGui.TextWrapped("Manage schedules on the coordinator PC."); }
             else
             {
-                TraderStyle.Badge(Service.SchedulesSuspended ? "PAUSED" : "AUTOMATIC", Service.SchedulesSuspended ? UiTone.Warning : UiTone.Good);
-                ImGui.SameLine();
+                TraderStyle.Badge(Service.SchedulesSuspended ? "Paused" : "Automatic", Service.SchedulesSuspended ? UiTone.Warning : UiTone.Good);
+                TraderStyle.NextAction(Service.SchedulesSuspended ? "Resume schedules" : "Pause schedules");
                 if (TraderStyle.ActionButton(Service.SchedulesSuspended ? "Resume schedules" : "Pause schedules"))
                     plugin.QueueAction(() => { if (Service.SchedulesSuspended) Service.ResumeSchedules(); else Service.SuspendSchedules(); });
                 UiTone.Status(Service.ScheduleStatus);
@@ -54,8 +54,8 @@ public sealed partial class WorkflowPanel
                     scheduleZone = TimeZoneInfo.Local.Id; recurrence = 0; catchUpMinutes = 60; showScheduleEditor = true;
                 }
                 ImGui.EndDisabled(); TraderStyle.Tooltip(Settings.Jobs.Count == 0 ? "Create a transfer job first." : "Create a schedule from a saved job.");
-                TraderStyle.Section("Upcoming & saved", "Missed occurrences are skipped after their catch-up window; old runs are never replayed as a backlog.");
-                if (Service.Schedules.Count == 0) ImGui.TextWrapped("No schedules yet. Save a transfer job, then choose New schedule.");
+                TraderStyle.Guide("Upcoming & saved", "Missed occurrences are skipped after their catch-up window; old runs are never replayed as a backlog.");
+                if (Service.Schedules.Count == 0) TraderStyle.EmptyState("No schedules yet", "Save a transfer job, then choose New schedule.");
                 if (TraderStyle.SearchField("##ScheduleFilter", "Find a schedule or saved job…", ref scheduleFilter)) schedulePage = 0;
                 var schedules = Service.Schedules.Where(s => s.Name.Contains(scheduleFilter, StringComparison.OrdinalIgnoreCase) || s.Job.Definition.Name.Contains(scheduleFilter, StringComparison.OrdinalIgnoreCase)).OrderBy(s => s.NextDue ?? DateTimeOffset.MaxValue).ToArray();
                 TraderStyle.Pagination("SchedulePages", schedules.Length, 25, ref schedulePage);
@@ -65,9 +65,10 @@ public sealed partial class WorkflowPanel
                     var enabled = schedule.Enabled;
                     ImGui.BeginDisabled(schedule.NextDue == null);
                     if (TraderStyle.Toggle("##Enabled", ref enabled)) { var value = enabled; plugin.QueueAction(() => Service.SetScheduleEnabled(schedule.Id, value)); }
-                    ImGui.EndDisabled(); ImGui.SameLine();
+                    ImGui.EndDisabled();
                     var next = schedule.NextDue is { } at ? TimeZoneInfo.ConvertTime(at, TimeZoneInfo.FindSystemTimeZoneById(schedule.Timing.TimeZoneId)).ToString("ddd dd MMM HH:mm zzz") : "No future run";
-                    if (ImGui.CollapsingHeader($"{schedule.Name} — {next}###ScheduleDetails"))
+                    ImGui.SameLine(); ImGui.TextWrapped(next);
+                    if (ImGui.CollapsingHeader($"{schedule.Name}###ScheduleDetails"))
                     {
                         ImGui.TextWrapped($"{schedule.Timing.Recurrence} · {schedule.Timing.TimeZoneId} · catch-up {schedule.Timing.CatchUpMinutes} min");
                         ImGui.TextWrapped(schedule.LastResult);
@@ -83,12 +84,12 @@ public sealed partial class WorkflowPanel
                             scheduleTime = schedule.Timing.LocalStart.ToString("HH:mm"); scheduleZone = schedule.Timing.TimeZoneId;
                             recurrence = (int)schedule.Timing.Recurrence; catchUpMinutes = schedule.Timing.CatchUpMinutes;
                         }
-                        ImGui.SameLine(); if (TraderStyle.SmallAction("Remove schedule")) deleteSchedule = schedule.Id;
+                        TraderStyle.NextAction("Remove schedule"); if (TraderStyle.SmallAction("Remove schedule")) deleteSchedule = schedule.Id;
                         if (deleteSchedule == schedule.Id)
                         {
                             ImGui.TextWrapped("Remove future starts? An existing run and its history are retained.");
                             if (TraderStyle.SmallAction("Confirm removal")) { plugin.QueueAction(() => Service.RemoveSchedule(schedule.Id)); deleteSchedule = null; }
-                            ImGui.SameLine(); if (TraderStyle.SmallAction("Keep schedule")) deleteSchedule = null;
+                            TraderStyle.NextAction("Keep schedule"); if (TraderStyle.SmallAction("Keep schedule")) deleteSchedule = null;
                         }
                     }
                     ImGui.PopID();
@@ -107,12 +108,15 @@ public sealed partial class WorkflowPanel
         var existing = Service.Schedules.FirstOrDefault(s => s.Id == editSchedule);
         var job = existing?.Job ?? Settings.Jobs.FirstOrDefault(j => j.Definition.Id == scheduleJob) ?? Settings.Jobs.FirstOrDefault();
         TransferScheduleTiming? timing = null;
-        ImGui.BeginChild("ScheduleFields", new(0, -TraderStyle.Px(60)));
+        var footerLabel = editSchedule.HasValue ? "Save timing" : "Create enabled schedule";
+        var footerWidth = ImGui.CalcTextSize(footerLabel).X + ImGui.CalcTextSize("Cancel").X + TraderStyle.Px(110);
+        ImGui.BeginChild("ScheduleFields", new(0, -TraderStyle.Px(ImGui.GetContentRegionAvail().X >= footerWidth ? 68 : 116)));
         ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X);
-        TraderStyle.Section(editSchedule.HasValue ? "Edit schedule timing" : "Schedule a saved job", "The saved item and character rules are copied into this schedule.");
+        TraderStyle.Guide(editSchedule.HasValue ? "Edit schedule timing" : "Schedule a saved job", "The saved item and character rules are copied into this schedule. Catch-up determines how late an occurrence can start. Zero skips missed runs; a one-minute start tolerance applies.");
 
         ImGui.BeginDisabled(editSchedule.HasValue);
-        if (ImGui.BeginCombo("Saved job", job?.Definition.Name ?? "Create a job first"))
+        TraderStyle.FieldLabel("Saved job");
+        if (ImGui.BeginCombo("##SavedJob", job?.Definition.Name ?? "Create a job first"))
         {
             foreach (var candidate in Settings.Jobs)
                 if (ImGui.Selectable(candidate.Definition.Name + "##" + candidate.Definition.Id, candidate == job)) { scheduleJob = candidate.Definition.Id; job = candidate; }
@@ -120,25 +124,28 @@ public sealed partial class WorkflowPanel
         }
         ImGui.EndDisabled();
         TraderStyle.FieldLabel("Schedule name"); ImGui.InputText("##ScheduleName", ref scheduleName, 120);
-        ImGui.SetNextItemWidth(TraderStyle.Px(160)); ImGui.InputText("Date (YYYY-MM-DD)", ref scheduleDate, 16);
-        ImGui.SetNextItemWidth(TraderStyle.Px(100)); ImGui.InputText("Time (24-hour HH:mm)", ref scheduleTime, 8);
+        if (ImGui.BeginTable("ScheduleStart", ImGui.GetContentRegionAvail().X >= TraderStyle.Px(380) ? 2 : 1, ImGuiTableFlags.SizingStretchSame))
+        {
+            ImGui.TableNextColumn(); TraderStyle.FieldLabel("Date (YYYY-MM-DD)"); ImGui.InputText("##ScheduleDate", ref scheduleDate, 16);
+            ImGui.TableNextColumn(); TraderStyle.FieldLabel("Time (24-hour HH:mm)"); ImGui.InputText("##ScheduleTime", ref scheduleTime, 8);
+            ImGui.EndTable();
+        }
         TraderStyle.FieldLabel("Time zone"); ImGui.InputText("##TimeZone", ref scheduleZone, 120);
         if (TraderStyle.SmallAction("Use this PC's time zone")) scheduleZone = TimeZoneInfo.Local.Id;
         TraderStyle.NextAction("Use UTC"); if (TraderStyle.SmallAction("Use UTC")) scheduleZone = TimeZoneInfo.Utc.Id;
-        ImGui.Combo("Repeat", ref recurrence, ScheduleRepeats, ScheduleRepeats.Length);
-        ImGui.SetNextItemWidth(TraderStyle.Px(160));
-        ImGui.InputInt("Catch-up window (minutes)", ref catchUpMinutes);
+        TraderStyle.FieldLabel("Repeat"); ImGui.Combo("##Repeat", ref recurrence, ScheduleRepeats, ScheduleRepeats.Length);
+        TraderStyle.FieldLabel("Catch-up window (minutes)");
+        ImGui.InputInt("##CatchUpWindow", ref catchUpMinutes);
         catchUpMinutes = Math.Clamp(catchUpMinutes, 0, 1440);
-        ImGui.TextDisabled("0 = skip missed runs; a one-minute start tolerance applies.");
         timing = ReadScheduleTiming(out var validation);
         if (timing != null)
             UiTone.Wrapped(UiTone.Info, $"First start: {TimeZoneInfo.ConvertTime(timing.First(), TimeZoneInfo.FindSystemTimeZoneById(timing.TimeZoneId)):yyyy-MM-dd HH:mm zzz}. Both PCs must be online.");
         else UiTone.Wrapped(UiTone.Warning, validation);
-        ImGui.TextWrapped("Pauses AR Multi on both PCs, waits for current AR work, runs the transfer, then enables AR Multi. Paused or unfinished jobs block the queue.");
+        UiTone.Wrapped(TraderStyle.Muted, "Pauses AR Multi on both PCs, waits for current AR work, then runs the transfer and enables AR Multi. Paused or unfinished jobs block the queue.");
         ImGui.PopTextWrapPos(); ImGui.EndChild();
         ImGui.Separator();
         ImGui.BeginDisabled(job == null || timing == null);
-        if (TraderStyle.PrimaryButton(editSchedule.HasValue ? "Save timing" : "Create enabled schedule"))
+        if (TraderStyle.PrimaryButton(footerLabel))
         {
             var snapshot = job == null ? null : JsonConvert.DeserializeObject<SavedTransferJob>(JsonConvert.SerializeObject(job));
             var name = scheduleName; var id = editSchedule;
@@ -167,8 +174,9 @@ public sealed partial class WorkflowPanel
         if (ImGui.BeginChild("PastTradesPage", Vector2.Zero))
         {
             TraderStyle.SearchField("##HistorySearch", "Search job, schedule, character or item…", ref historySearch);
-            ImGui.Checkbox("Only ended runs / shortages / skips", ref historyIssuesOnly);
-            ImGui.TextDisabled("Stored on the coordinator PC. Totals count final deliveries, not relay hops.");
+            TraderStyle.Toggle("Issues only", ref historyIssuesOnly);
+            TraderStyle.NextAction(28);
+            TraderStyle.Help("HistoryScope", "Transfer history", "Stored on the coordinator PC. Totals count final deliveries, not relay hops. Issues includes ended runs, shortages and skips.");
             if (Service.TradeHistory.Error.Length != 0) UiTone.Wrapped(UiTone.Error, Service.TradeHistory.Error);
             if (Service.TradeHistoryError.Length != 0) UiTone.Wrapped(UiTone.Error, Service.TradeHistoryError);
             if (!ReferenceEquals(historySource, Service.TradeHistory.Records) || historyQuery != historySearch || historyIssues != historyIssuesOnly)

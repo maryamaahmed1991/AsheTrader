@@ -12,7 +12,7 @@ internal sealed partial class StorePanel
         var state = StorePresentation.Readiness(offer.Delivery, DateTimeOffset.UtcNow);
         TraderStyle.Badge(StorePresentation.ReadinessLabel(state), SupplierTone(state));
         TraderStyle.Tooltip(StorePresentation.ReadinessHint(state));
-        ImGui.SameLine();
+        TraderStyle.NextAction("Help");
         TraderStyle.Help("SupplierReadiness", "When will delivery start?", StorePresentation.ReadinessHint(state)
             + "\nReadiness updates about once a minute. It is separate from stock publication and is not a guarantee of an immediate start.");
         if (state != "ready") ImGui.TextWrapped(StorePresentation.ReadinessHint(state));
