@@ -10,9 +10,9 @@ internal sealed class WorkspaceShell
     private string query = "";
     private bool focusSearch;
     private bool requestSearch;
-    private static readonly string[] Areas = ["Transfers", "Inventory", "Stores", "Fuel", "Utilities", "Timeline", "Connections", "Settings"];
-    private static readonly int[] Pages = [1, 6, 7, 4, 8, 13, 0, 5];
-    private static readonly string[] Descriptions = ["Jobs, schedules and receipts", "Search all your stock", "Shop and supply items", "FC credits and storage", "Character unlocks", "History and unattended status", "PCs, plugins and characters", "Appearance and preferences"];
+    private static readonly string[] Areas = ["Transfers", "Inventory", "Stores", "Fuel", "Utilities", "Timeline", "Ledger", "Connections", "Settings"];
+    private static readonly int[] Pages = [1, 6, 7, 4, 8, 13, 14, 0, 5];
+    private static readonly string[] Descriptions = ["Jobs, schedules and receipts", "Search all your stock", "Shop and supply items", "FC credits and storage", "Character unlocks", "History and unattended status", "Gil, item growth and treasure value", "PCs, plugins and characters", "Appearance and preferences"];
     internal int Navigation(WorkspacePreferences preferences, bool connected, string state, string version)
     {
         var selected = preferences.Page;
@@ -29,14 +29,14 @@ internal sealed class WorkspaceShell
         {
             for (var i = 0; i < Areas.Length; i++)
             {
-                if (i is 0 or 6)
+                if (i is 0 or 7)
                 {
-                    if (i == 6) ImGui.Dummy(new(0, TraderStyle.Px(16)));
+                    if (i == 7) ImGui.Dummy(new(0, TraderStyle.Px(16)));
                     ImGui.TextDisabled(i == 0 ? "WORKSPACE" : "SETUP");
                 }
                 var active = WorkspaceNavigation.Get(selected).Area == Areas[i];
                 if (NavigationRow(Areas[i], i, active))
-                    selected = i == 0 ? preferences.TransferPage : i == 6 ? preferences.ConnectionPage : Pages[i];
+                    selected = i == 0 ? preferences.TransferPage : i == 7 ? preferences.ConnectionPage : Pages[i];
                 TraderStyle.Tooltip(Descriptions[i]);
             }
         }
@@ -57,7 +57,7 @@ internal sealed class WorkspaceShell
         var draw = ImGui.GetWindowDrawList();
         var c = p + new Vector2(TraderStyle.Px(16), size.Y * .5f); var r = TraderStyle.Px(5);
         draw.PushClipRect(p, p + size, true);
-        TraderStyle.DrawIcon(icon switch { 1 => UiIcon.Search, 2 => UiIcon.Store, 3 => UiIcon.Fuel, 4 => UiIcon.Tools, 5 => UiIcon.Clock, 6 => UiIcon.Clients, 7 => UiIcon.Settings, _ => UiIcon.Transfer },c,selected?TraderStyle.Accent:TraderStyle.Muted,7);
+        TraderStyle.DrawIcon(icon switch { 1 => UiIcon.Search, 2 => UiIcon.Store, 3 => UiIcon.Fuel, 4 => UiIcon.Tools, 5 => UiIcon.Clock, 6 => UiIcon.Receipt, 7 => UiIcon.Clients, 8 => UiIcon.Settings, _ => UiIcon.Transfer },c,selected?TraderStyle.Accent:TraderStyle.Muted,7);
         if(selected) draw.AddRectFilled(p+new Vector2(0,TraderStyle.Px(10)),p+new Vector2(TraderStyle.Px(3),size.Y-TraderStyle.Px(10)),ImGui.GetColorU32(TraderStyle.Accent),TraderStyle.Px(2));
         draw.AddText(p + new Vector2(TraderStyle.Px(36), (size.Y - ImGui.GetTextLineHeight()) * .5f), color, label);
         draw.PopClipRect();

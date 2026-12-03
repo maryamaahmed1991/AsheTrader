@@ -1,0 +1,36 @@
+# Ledger (0.11.0.0)
+
+## Getting started
+
+1. Update both of your paired clients. Allagan Tools and AutoRetainer must be available on each client.
+2. Open Ledger. Recording is enabled by default. Initial complete cached character/retainer inventories become opening stock; no character logins or game actions are performed.
+3. Choose Daily or Monthly, a date, and all tracked accounts or a single account. Dates use this computer's local timezone. The period includes its starting midnight and excludes the next day/month's midnight.
+4. Overview shows gil holdings, observed gil change, treasure value and selectable observations. Items shows current quantity, net change, gains, losses, opening stock and baseline adjustments. NQ/HQ remain separate.
+5. In Items, enter partial names separated by commas, then Save as new list. Use the selector to switch, Update list to save filter edits, Rename list, or Delete list. Lists are local shortcuts over the complete recorded history; none of these operations resets or limits recording.
+
+## Accounting rules
+
+- All personal storage returned by the cache is eligible: carried bags, equipped gear, armoury, currencies, normal/premium saddlebags, and retainer bags, gear, currencies and market stock. Shared FC/housing, mail, inspect and transient UI containers are excluded. The plugin does not force unopened storage to refresh.
+- A character family requires complete cached main bags and all retainers listed by AutoRetainer. Incomplete families retain their previous balances, or remain untracked if never observed. A character removed from the roster also retains its last known balance. Sources & recording lists these warnings.
+- Collection is spread across framework updates, one detached IPC call per step. Two full cache reads must agree before committing a snapshot; changing caches are retried. Normal cadence is one minute plus scan/stabilization time. Read caches now requests an earlier read.
+- New characters, storage or changed slot coverage trigger a baseline adjustment for the whole observation, conservatively avoiding false gains/losses when previously invisible stock moves into view. This can hide genuine simultaneous gains; baseline adjustments are displayed separately.
+- Within one snapshot, personal-storage movements cancel. Combined account net totals cancel corresponding changes once both caches reflect them. Confirmed Ashe's Trader transfer receipts also remove matching incoming/outgoing quantities from combined gross gains/losses, only where both observations cover the receipt and both characters belong to distinct tracked sources. Deduplication and observed-quantity caps prevent double subtraction.
+- Equal opposite changes without receipt evidence are not assumed to be transfers. A transfer detected on different sides of a day/month boundary may show a loss in one period and gain in the next. Single-account views intentionally show items entering/leaving that account.
+- Gil is cached item 1 across personal currency containers, including retainers where available. It is not a live FC/company balance. Missing optional currency caches are not fetched by opening game UI.
+- Treasures are the eight Salvaged / Extravagant Salvaged ring, bracelet, earring and necklace items, identified from the English game sheet with localized display names. Valuation uses the loaded item's NPC sale price, not market prices. Removed treasures are not assumed sold. Any actual sale proceeds reflected in cached gil are already included in gil changes; treasure holdings are not counted as extra income.
+- The latest cached balances are not proof of current in-game stock. Retrieval timestamps are detection times, not underlying game-event times. No retroactive transaction reconstruction, activity-source attribution, market valuation or realized-profit calculation is claimed.
+
+## Privacy, persistence and recovery
+
+Each source writes immutable, sequenced observation files under its Dalamud plugin configuration directory's `ledger/<source-id>/` folder. Changed container snapshots and reconcilable deltas are saved atomically off the framework thread before becoming visible or shareable. Preserve this folder with settings when backing up. Corrupt or conflicting history disables new recording without overwriting the evidence or stopping game workflows.
+
+Own-account pairing (roster protocol 8) exchanges missing sequences in bounded chunks. Serialization/deserialization and disk writes run off-thread; reconnect resumes after the last durable sequence. Friend-delivery connections are explicitly excluded in both send and receive paths, and nothing is published to the hosted catalogue or D1. Recording can be disabled under Sources & recording while retaining history and remote synchronization.
+
+If both clients track any of the same character IDs, the combined view uses only this client's source to prevent double counting and displays a warning. Inspect either source separately with the account selector. Unpairing does not delete archived history; the default view includes this client and the currently configured own-account peer.
+
+## Validation
+
+- 1,223 core tests passed, including first baselines, daily/monthly/DST boundaries, inventory deltas, coverage changes, missing storage, transfers, HQ separation, saved-list persistence, archive reload/corruption/conflicts, and chunk identity/order/size validation.
+- Native ImGui fixture renders inspected Overview, Items and Treasures at 1180×820/860; Items at 880×640 and 1320×960 with 150% UI scale; large dataset fixture has more than 1,900 item types and paginated rows. Fixtures use sample data and placeholder item icons, not live game screenshots.
+- Live two-client cache timing and transport still require in-game validation. After updating both clients, establish baselines, wait through an ordinary transfer, and compare combined totals after both scans settle. Check a known gil change and a vendor sale of treasure. Switch saved lists and reload to verify preferences/history persist.
+- No Worker deployment or database migration is needed.

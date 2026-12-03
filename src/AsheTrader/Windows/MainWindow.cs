@@ -14,6 +14,7 @@ public sealed class MainWindow : Window
 {
     private readonly Plugin plugin;
     private readonly TimelinePanel timelinePanel;
+    private readonly LedgerPanel ledgerPanel;
     private readonly WorkflowPanel workflowPanel;
     private readonly ItemSearchPanel itemSearchPanel;
     private readonly FuelPanel fuelPanel;
@@ -62,6 +63,7 @@ public sealed class MainWindow : Window
     {
         this.plugin = plugin;
         timelinePanel = new(plugin);
+        ledgerPanel = new(plugin);
         selectedPage = plugin.Config.Ui.Page;
         preferencesView = plugin.Config.Ui.PreferencesView;
         manualView = plugin.Config.Ui.ManualView;
@@ -120,6 +122,7 @@ public sealed class MainWindow : Window
             }
             if (selectedPage <= 3) selectedPage = workflowPanel.Draw(selectedPage);
             else if (selectedPage == 13) { if (timelinePanel.Draw() is { } entry) OpenTimelineEntry(entry); }
+            else if (selectedPage == 14) ledgerPanel.Draw();
             else if (selectedPage == 6) itemSearchPanel.Draw();
             else if (selectedPage == 7) storePanel.Draw();
             else if (selectedPage == 8) utilitiesPanel.Draw();
@@ -172,16 +175,16 @@ public sealed class MainWindow : Window
             ImGui.TableSetupColumn("Help", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(32));
             ImGui.TableSetupColumn("Stop", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(112));
             ImGui.TableNextColumn();
-            var icon = selectedPage switch { 6 => UiIcon.Search, 7 => UiIcon.Store, 4 => UiIcon.Fuel, 8 => UiIcon.Tools, 0 or 12 => UiIcon.Clients, 5 => UiIcon.Settings, _ => UiIcon.Transfer };
+            var icon = selectedPage switch { 14 => UiIcon.Receipt, 6 => UiIcon.Search, 7 => UiIcon.Store, 4 => UiIcon.Fuel, 8 => UiIcon.Tools, 0 or 12 => UiIcon.Clients, 5 => UiIcon.Settings, _ => UiIcon.Transfer };
             var heading = ImGui.GetCursorScreenPos();
             TraderStyle.DrawIcon(icon,heading+new Vector2(TraderStyle.Px(15),TraderStyle.Px(16)),TraderStyle.Accent,10);
             ImGui.Dummy(new(TraderStyle.Px(30),TraderStyle.Px(32))); ImGui.SameLine();
             ImGui.AlignTextToFramePadding(); ImGui.TextUnformatted(route.Area);
             TraderStyle.Tooltip(route.Detail);
             ImGui.TableNextColumn();
-            var helpIndex = selectedPage is 11 or 12 ? 5 : selectedPage;
+            var helpIndex = selectedPage is 11 or 12 or 14 ? 5 : selectedPage;
             var pose = selectedPage switch { 0 => MascotPose.Welcome, 1 or 2 => MascotPose.Parcel, 4 => MascotPose.Fuel, 7 => MascotPose.Coin, _ => MascotPose.Cozy };
-            MascotGuide.HelpButton("PageHelp", () => plugin.Mascot.Get(pose), route.Title, selectedPage == 13 ? "A local timeline of task milestones. Select a row to inspect it and open its workspace. Notifications are optional; shared events appear when their store data refreshes." : PageHelp[helpIndex], plugin.Config.ShowMascotIllustrations);
+            MascotGuide.HelpButton("PageHelp", () => plugin.Mascot.Get(pose), route.Title, selectedPage == 14 ? LedgerPanel.Help : selectedPage == 13 ? "A local timeline of task milestones. Select a row to inspect it and open its workspace. Notifications are optional; shared events appear when their store data refreshes." : PageHelp[helpIndex], plugin.Config.ShowMascotIllustrations);
             ImGui.TableNextColumn();
             ImGui.BeginDisabled(!plugin.Trader.IsRunning && !plugin.Fuel.Active && !(plugin.Workflow.Busy || plugin.Listings.Busy) && !plugin.FuelQueue.Active && !plugin.Utilities.Active);
             if (TraderStyle.DangerButton("Stop all", new(-1, 32))) plugin.QueueAction(plugin.StopAll);

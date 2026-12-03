@@ -16,6 +16,7 @@ public sealed class Configuration : IPluginConfiguration
     public Core.Ui.ActivityPreferences Notifications { get; set; } = new();
     public Core.Ui.WorkspacePreferences Ui { get; set; } = new();
     public Core.Search.ItemSearchPreferences ItemSearch { get; set; } = new();
+    public Core.Ledger.LedgerPreferences Ledger { get; set; } = new();
     public WorkflowSettings Workflow { get; set; } = new();
     public FuelQueueSettings FuelSettings { get; set; } = new();
     public Dictionary<ulong, FuelAccessSnapshot> FuelAccessSnapshots { get; set; } = [];
@@ -34,6 +35,8 @@ public sealed class Configuration : IPluginConfiguration
         Ui.Normalize();
         ItemSearch ??= new();
         ItemSearch.Normalize();
+        Ledger ??= new();
+        Ledger.Normalize();
         Workflow ??= new();
         FuelSettings ??= new();
         FuelAccessSnapshots ??= [];

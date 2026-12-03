@@ -33,6 +33,7 @@ public sealed class Plugin : IDalamudPlugin
 
     [PluginService] public static INotificationManager Notifications { get; private set; } = null!;
     internal ActivityService ActivityFeed { get; private set; } = null!;
+    internal Ledger.LedgerService Ledger { get; private set; } = null!;
 
     public Configuration Config { get; private set; }
     internal MascotArt Mascot { get; } = new();
@@ -87,6 +88,7 @@ public sealed class Plugin : IDalamudPlugin
             OwedInvoices = new Store.OwedInvoiceService(this);
             Listings = new Store.MannequinListingService(this);
             ActivityFeed = new(this);
+            Ledger = new(this);
             Trader.Diagnostic = Workflow.RecordTradeDiagnostic;
             Fuel.Diagnostic = message => Workflow.RecordDiagnostic("fuel purchase " + message);
             Save();
@@ -204,6 +206,7 @@ public sealed class Plugin : IDalamudPlugin
         OwedInvoices.Update();
         try { Store.Update(); } catch { Log.Warning("Private catalogue update failed; gameplay is unaffected."); }
         try { ActivityFeed.Update(); } catch (Exception ex) { Log.Warning(ex, "Activity overview could not update; gameplay is unaffected."); }
+        Ledger.Update();
         if (lastStatus != Trader.Status) { lastStatus = Trader.Status; Record(lastStatus); }
         if (lastFuelStatus != Fuel.Status) { lastFuelStatus = Fuel.Status; Record(lastFuelStatus); }
         if (lastFuelQueueStatus != FuelQueue.Status) { lastFuelQueueStatus = FuelQueue.Status; Record(lastFuelQueueStatus); }
@@ -235,6 +238,7 @@ public sealed class Plugin : IDalamudPlugin
         PluginInterface.UiBuilder.OpenConfigUi -= Open;
         CommandManager.RemoveHandler("/ashetrader");
         ActivityFeed.Dispose();
+        Ledger.Dispose();
         Trader.Dispose();
         FuelQueue.Shutdown();
         Utilities.Shutdown();

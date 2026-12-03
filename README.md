@@ -4,6 +4,14 @@ Dalamud API 15 / .NET 10 plugin for two-account item transfers between game inst
 
 This is a development build with automated coverage for planning, journals, LAN transport and coordinator behavior. The new fuel queue still needs in-game validation of supplier travel, purchases and repeated deposits. The development agent has not performed live game actions.
 
+## Version 0.11.0.0 — Account Ledger and saved item lists
+
+Ledger adds daily/monthly views of observed gil and item changes, with account selection, persisted history, and a treasures section valued at NPC sale prices. It reads Allagan Tools caches through the AutoRetainer character roster without logging characters in. Update both paired clients to sync their private histories; friends and hosted stores do not receive this data.
+
+In Ledger → Items, enter comma-separated partial item names and choose **Save as new list**. Switch lists from the selector, update or rename them, or delete a shortcut without deleting history. The last filter and selection are remembered locally. All known personal items continue recording regardless of the selected list.
+
+The first observation and newly discovered storage establish baselines, not earnings. Missing caches retain previous balances. Observations are dated when detected, cannot reconstruct earlier history, and are not a complete transaction journal or profit calculation. See [Ledger setup, interpretation and validation](docs/ledger.md).
+
 ## Version 0.10.0.0 — Fresh starts, route previews and activity
 
 **End job** now cancels remaining work immediately, including interrupted trades and relay cargo. Completed deliveries and unresolved evidence are retained in Past Trades and an ended-job archive. A new job reads current inventory caches and makes a new plan; it never reconciles or resumes the ended plan. Both clients must stop old actions before a new run executes. Update both clients for this stop acknowledgment.

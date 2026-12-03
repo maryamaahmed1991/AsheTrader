@@ -69,12 +69,13 @@ public static class WorkspaceNavigation
         new(0, "Connections", "PCs & plugins", "Pair PCs and check integrations", "connection pairing trusted devices dependencies"),
         new(12, "Connections", "Characters", "Import and manage your roster", "profiles autoretainer account"),
         new(13, "Timeline", "Timeline", "Activity across your tasks", "history unattended notifications recovery progress"),
+        new(14, "Ledger", "Ledger", "Daily and monthly gil, items and treasures", "accounting balances growth salvage saved lists"),
         new(5, "Settings", "Settings", "Appearance and local preferences", "theme accent contrast illustrations log advanced"),
     ];
     public static readonly string[] TransferTabs = ["Jobs", "Review & run", "Activity", "Schedules", "History", "Manual"];
     public static readonly int[] TransferPages = [1, 2, 3, 9, 10, 11];
     public static bool IsTransfer(int page) => page is 1 or 2 or 3 or 9 or 10 or 11;
-    public static bool IsPage(int page) => page is >= 0 and <= 13;
+    public static bool IsPage(int page) => page is >= 0 and <= 14;
     public static WorkspaceRoute Get(int page) => Array.Find(Routes, r => r.Id == page) ?? Routes[0];
     public static bool Matches(WorkspaceRoute route, string query)
     {

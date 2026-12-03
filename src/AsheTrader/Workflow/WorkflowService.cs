@@ -222,7 +222,7 @@ public sealed partial class WorkflowService : IDisposable
 
     public PeerRoster LocalRoster() => new()
     {
-        ProtocolVersion = 7,
+        ProtocolVersion = 8,
         PeerId = Settings.PeerId, Name = Settings.PeerName, ControlEnabled = host || RemoteControlAllowed,
         Characters = plugin.Config.Characters.Where(x => FriendCharacterAllowed(x.ContentId)).Select(x => new CharacterProfile
         {
@@ -276,6 +276,7 @@ public sealed partial class WorkflowService : IDisposable
             }
             if (friendOrder == null) SyncItemSearchConnection();
             if (friendOrder == null) UpdateInventorySync(now);
+            UpdateLedgerSync(now);
             for (var i = 0; i < 64 && connectionId.HasValue && peer.TryReceive(out var message, connectionId); i++)
             {
                 peerSeenAt = now;
@@ -314,7 +315,7 @@ public sealed partial class WorkflowService : IDisposable
 
     private void Send<T>(string kind, T payload, Guid? correlation = null)
     {
-        if (friendOrder != null && (kind.StartsWith("item-search",StringComparison.Ordinal) || kind.StartsWith("inventory-",StringComparison.Ordinal) || kind.StartsWith("cache-",StringComparison.Ordinal)))
+        if (friendOrder != null && (kind.StartsWith("item-search",StringComparison.Ordinal) || kind.StartsWith("inventory-",StringComparison.Ordinal) || kind.StartsWith("cache-",StringComparison.Ordinal) || kind.StartsWith("ledger-",StringComparison.Ordinal)))
             throw new InvalidOperationException("Private inventory sharing is unavailable during a friend delivery.");
         if (!HasAcceptedConnection) throw new InvalidOperationException("The connected PC's identity has not yet been accepted.");
         peer.Send(new PeerMessage(kind, Guid.NewGuid(), correlation, JsonConvert.SerializeObject(payload)), connectionId);
@@ -325,6 +326,7 @@ public sealed partial class WorkflowService : IDisposable
         ValidateFriendMessage(message);
         if (ReceiveTrustedDevice(message)) return;
         if (ReceiveItemSearch(message)) return;
+        if (ReceiveLedger(message)) return;
         switch (message.Kind)
         {
             case "heartbeat": break;
