@@ -10,6 +10,7 @@ public sealed class UtilityEntry
 }
 public sealed class UtilityRun
 {
+    public Guid Id { get; set; } = Guid.NewGuid();
     public bool EnableAutoRetainerAfterCompletion { get; set; }
     public bool CompletedNormally { get; set; }
     public List<UtilityEntry> Entries { get; set; } = [];

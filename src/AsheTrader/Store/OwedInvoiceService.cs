@@ -14,6 +14,7 @@ internal sealed class OwedInvoiceService(Plugin plugin) : IDisposable
     private long nextRefresh;
     private long refreshedAt;
     public OwedInvoicePage? Snapshot { get; private set; }
+    public string SelectedStoreUrl => selected?.Url ?? "";
     public bool Busy => pending != null;
     public string Error { get; private set; } = "";
     public string TravelStatus { get; private set; } = "";

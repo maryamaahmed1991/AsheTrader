@@ -199,30 +199,22 @@ public sealed class StorageRecoveryCoordinatorTests
     }
 
     [Fact]
-    public void EndJobExplainsAutomaticStorageTallyBeforeTheRemainingRelayDelivery()
+    public void EndJobKeepsUncertainEvidenceWithoutReconciliationOrRelayDelivery()
     {
         var service = StoppedPartialDeposit();
         var pending = service.Run!.Pending.Single();
-        var originalEvidence = JsonConvert.SerializeObject(pending.Response);
-        var first = Assert.Throws<InvalidOperationException>(service.EndPausedJob);
-        Assert.Contains("Resume / tally inventories", first.Message);
-        Assert.Contains("deliver any remaining relay cargo", first.Message);
-        Assert.Equal(first.Message, service.Run.Status);
-        Assert.Equal(originalEvidence, JsonConvert.SerializeObject(pending.Response));
-        service.ResolvePendingStorage(pending.Command.Id);
-        Assert.Equal("", service.LastError);
-        Assert.Contains(service.Diagnostics, line => line.Contains("Storage review requested"));
-        Assert.Contains(service.Diagnostics, line => line.Contains("Storage review accepted"));
-        var second = Assert.Throws<InvalidOperationException>(service.EndPausedJob);
-        Assert.Contains("relay still holds undelivered cargo", second.Message);
-        Assert.True(service.Run.Paused);
-        Assert.NotEqual(CoordinatorStep.Finished, service.Run.Step);
+        var evidence = JsonConvert.SerializeObject(pending.Response);
+        var actions = service.Trace.Count;
+        service.EndPausedJob();
+        service.Resume();
+        service.Tick();
+        Assert.True(service.Run.EndedByUser);
+        Assert.Equal(CoordinatorStep.Finished, service.Run.Step);
+        Assert.False(service.Run.CompletedNormally);
+        Assert.Equal(evidence, JsonConvert.SerializeObject(pending.Response));
+        Assert.Equal(actions, service.Trace.Count);
         Assert.Equal(100UL, service.Run.Deposited[2]);
-        service.Resume(); service.RunToTerminal();
-        Assert.False(service.Run.Paused, service.LastError);
-        Assert.Equal(600UL, new TransferJobLedger(service.Run.Journal!).DeliveredTo(2));
     }
-
     [Fact]
     public void AutomaticPartialTallyMigratesLegacyAppliedFlagAndAddsOnlyTheNewMovement()
     {

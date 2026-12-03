@@ -195,7 +195,7 @@ public sealed class ParallelPreparationCoordinatorTests
     }
 
     [Fact]
-    public void EndingAfterCompletedStorageBeforeItsResultWasConsumedAccountsThatMovementOnce()
+    public void EndingPreservesUnconsumedStorageEvidenceWithoutIssuingAnotherAction()
     {
         var service = new WorkflowService(PeerA, PeerB, Sim(1, PeerA, stored: 100), Sim(2, PeerB));
         service.StartJob(Saved());
@@ -209,7 +209,9 @@ public sealed class ParallelPreparationCoordinatorTests
         service.EndPausedJob();
 
         Assert.Equal(CoordinatorStep.Finished, service.Run.Step);
-        Assert.Equal(100UL, service.Run.Withdrawn[1]);
+        Assert.Equal(0UL, service.Run.Withdrawn.GetValueOrDefault(1UL));
+        Assert.Equal(100U, service.Run.Pending.Single(p => p.Command.Operation.Kind == GameOperationKind.Withdraw).Response!.Observation!.MovedQuantity);
+        Assert.True(service.Run.EndedByUser);
         Assert.Equal(0UL, new TransferJobLedger(service.Run.Journal!).DeliveredTo(2));
         Assert.Single(service.Trace, trace => trace.Operation == GameOperationKind.Withdraw);
         Assert.Empty(service.Trades);

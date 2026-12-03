@@ -109,9 +109,9 @@ public sealed partial class WorkflowService
             Issue(peerId, command, inventoryItemIndex: itemIndex);
             if (run.Pending.Any(pending => pending.Response is { Success: false })) break;
         }
-        run.Status = $"{Character(visit.SenderId).Character.Name}: {VisitStageLabel(visit.Sender)} · "
+        var status = $"{Character(visit.SenderId).Character.Name}: {VisitStageLabel(visit.Sender)} · "
             + $"{Character(visit.ReceiverId).Character.Name}: {VisitStageLabel(visit.Receiver)} · {visit.Lines.Count} item(s) in this visit";
-        SaveRun();
+        if (run.Status != status) { run.Status = status; SaveRun(); }
         return true;
     }
 

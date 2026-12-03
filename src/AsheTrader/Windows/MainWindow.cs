@@ -13,6 +13,7 @@ namespace AsheTrader.Windows;
 public sealed class MainWindow : Window
 {
     private readonly Plugin plugin;
+    private readonly TimelinePanel timelinePanel;
     private readonly WorkflowPanel workflowPanel;
     private readonly ItemSearchPanel itemSearchPanel;
     private readonly FuelPanel fuelPanel;
@@ -60,6 +61,7 @@ public sealed class MainWindow : Window
     public MainWindow(Plugin plugin) : base("Ashe's Trader###AsheTraderMain")
     {
         this.plugin = plugin;
+        timelinePanel = new(plugin);
         selectedPage = plugin.Config.Ui.Page;
         preferencesView = plugin.Config.Ui.PreferencesView;
         manualView = plugin.Config.Ui.ManualView;
@@ -93,7 +95,7 @@ public sealed class MainWindow : Window
             var paused = plugin.Workflow.Run is { Paused: true, Step: not Workflow.CoordinatorStep.Finished }
                 || plugin.FuelQueue.HasUnfinishedRun && !plugin.FuelQueue.Active || plugin.Utilities.HasUnfinishedRun && !plugin.Utilities.Active;
             plugin.Config.Ui.Page = selectedPage;
-            selectedPage = shell.Navigation(plugin.Config.Ui, plugin.Workflow.Connected, active ? "Running" : paused ? "Paused" : "Idle", Version);
+            selectedPage = shell.Navigation(plugin.Config.Ui, plugin.Workflow.Connected, plugin.ActivityFeed.Overall, Version);
         }
         ImGui.EndChild(); ImGui.PopStyleColor();
         ImGui.SameLine(0, TraderStyle.Px(16));
@@ -117,6 +119,7 @@ public sealed class MainWindow : Window
                 if (!workflowPanel.ConnectionWizardVisible && TraderStyle.Tabs("ConnectionViews", ConnectionTabs, ref tab)) selectedPage = tab == 1 ? 12 : 0;
             }
             if (selectedPage <= 3) selectedPage = workflowPanel.Draw(selectedPage);
+            else if (selectedPage == 13) { if (timelinePanel.Draw() is { } entry) OpenTimelineEntry(entry); }
             else if (selectedPage == 6) itemSearchPanel.Draw();
             else if (selectedPage == 7) storePanel.Draw();
             else if (selectedPage == 8) utilitiesPanel.Draw();
@@ -152,6 +155,13 @@ public sealed class MainWindow : Window
             plugin.Save();
         }
     }
+    private void OpenTimelineEntry(ActivityEntry entry)
+    {
+        selectedPage = entry.Page;
+        if (entry.Page == 7) storePanel.OpenTimelineEntry(entry);
+        if (entry.Page == 10 && Guid.TryParse(entry.Target, out var receipt)) workflowPanel.OpenReceipt(receipt);
+        if (entry.Page == 4) { plugin.Config.Ui.FuelPage = plugin.FuelQueue.Active ? 2 : 3; fuelPanel.OpenTimeline(); }
+    }
     private static readonly string[] ConnectionTabs = ["PCs & plugins", "Characters"];
     private void DrawPageHeader()
     {
@@ -171,7 +181,7 @@ public sealed class MainWindow : Window
             ImGui.TableNextColumn();
             var helpIndex = selectedPage is 11 or 12 ? 5 : selectedPage;
             var pose = selectedPage switch { 0 => MascotPose.Welcome, 1 or 2 => MascotPose.Parcel, 4 => MascotPose.Fuel, 7 => MascotPose.Coin, _ => MascotPose.Cozy };
-            MascotGuide.HelpButton("PageHelp", () => plugin.Mascot.Get(pose), route.Title, PageHelp[helpIndex], plugin.Config.ShowMascotIllustrations);
+            MascotGuide.HelpButton("PageHelp", () => plugin.Mascot.Get(pose), route.Title, selectedPage == 13 ? "A local timeline of task milestones. Select a row to inspect it and open its workspace. Notifications are optional; shared events appear when their store data refreshes." : PageHelp[helpIndex], plugin.Config.ShowMascotIllustrations);
             ImGui.TableNextColumn();
             ImGui.BeginDisabled(!plugin.Trader.IsRunning && !plugin.Fuel.Active && !(plugin.Workflow.Busy || plugin.Listings.Busy) && !plugin.FuelQueue.Active && !plugin.Utilities.Active);
             if (TraderStyle.DangerButton("Stop all", new(-1, 32))) plugin.QueueAction(plugin.StopAll);
@@ -208,6 +218,8 @@ public sealed class MainWindow : Window
             var open = plugin.Config.OpenOnLoad;
             if (TraderStyle.Toggle("Open the plugin window", ref open)) { plugin.Config.OpenOnLoad = open; plugin.Save(); }
             ImGui.Spacing(); ImGui.Separator(); ImGui.Spacing();
+            TimelinePanel.DrawNotificationOptions(plugin);
+            ImGui.Spacing(); ImGui.Separator();
             TraderStyle.Section("Shared configuration", "Reload settings after editing them outside this client.");
             if (TraderStyle.SecondaryButton("Reload shared settings")) plugin.ReloadSettings();
             TraderStyle.Help("StopCommand", "Stopping an operation", "Use Stop all or /ashetrader stop to stop operations on this client. Progress remains available in the task's Activity view.");

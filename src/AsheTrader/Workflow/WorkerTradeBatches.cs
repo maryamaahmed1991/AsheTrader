@@ -67,7 +67,7 @@ public sealed partial class WorkflowService
         record.TradeTallyRound = request.RoundId;
         record.TradeTallyItems = Clone(record.Response.TradeItems);
         record.TradeTallyCurrent = current.Count == 1 ? current.Values.Single() : null;
-        SaveWorkers();
+        SaveWorkers(record);
         RecordDiagnostic($"Automatic multi-item trade tally; command={request.CommandId}; round={request.RoundId}; items={signature}");
         return new(request.CommandId, request.RoundId, true, false, Clone(record.Response));
     }

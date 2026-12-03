@@ -31,6 +31,9 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] public static IChatGui ChatGui { get; private set; } = null!;
     [PluginService] public static ITextureProvider TextureProvider { get; private set; } = null!;
 
+    [PluginService] public static INotificationManager Notifications { get; private set; } = null!;
+    internal ActivityService ActivityFeed { get; private set; } = null!;
+
     public Configuration Config { get; private set; }
     internal MascotArt Mascot { get; } = new();
     public TradeRunner Trader { get; }
@@ -83,6 +86,7 @@ public sealed class Plugin : IDalamudPlugin
             Billing = new Store.BillingService(this);
             OwedInvoices = new Store.OwedInvoiceService(this);
             Listings = new Store.MannequinListingService(this);
+            ActivityFeed = new(this);
             Trader.Diagnostic = Workflow.RecordTradeDiagnostic;
             Fuel.Diagnostic = message => Workflow.RecordDiagnostic("fuel purchase " + message);
             Save();
@@ -199,6 +203,7 @@ public sealed class Plugin : IDalamudPlugin
         Billing.Update();
         OwedInvoices.Update();
         try { Store.Update(); } catch { Log.Warning("Private catalogue update failed; gameplay is unaffected."); }
+        try { ActivityFeed.Update(); } catch (Exception ex) { Log.Warning(ex, "Activity overview could not update; gameplay is unaffected."); }
         if (lastStatus != Trader.Status) { lastStatus = Trader.Status; Record(lastStatus); }
         if (lastFuelStatus != Fuel.Status) { lastFuelStatus = Fuel.Status; Record(lastFuelStatus); }
         if (lastFuelQueueStatus != FuelQueue.Status) { lastFuelQueueStatus = FuelQueue.Status; Record(lastFuelQueueStatus); }
@@ -229,6 +234,7 @@ public sealed class Plugin : IDalamudPlugin
         PluginInterface.UiBuilder.OpenMainUi -= Open;
         PluginInterface.UiBuilder.OpenConfigUi -= Open;
         CommandManager.RemoveHandler("/ashetrader");
+        ActivityFeed.Dispose();
         Trader.Dispose();
         FuelQueue.Shutdown();
         Utilities.Shutdown();

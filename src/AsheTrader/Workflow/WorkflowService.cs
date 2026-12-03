@@ -14,7 +14,7 @@ public sealed partial class WorkflowService : IDisposable
     private readonly Plugin plugin;
     private readonly WorkflowPeer peer = new();
     private readonly GameWorkflowExecutor executor = new();
-    private readonly SettingsFileStore workerFile;
+    private readonly WorkerJournalStore workerFile;
     private readonly SettingsFileStore runFile;
     private Dictionary<Guid, WorkerRecord> workerRecords = [];
     private WorkerRecord? activeWorker;
@@ -69,11 +69,11 @@ public sealed partial class WorkflowService : IDisposable
             if (activeWorker?.Command.Id != checkpoint.OperationId)
                 throw new InvalidOperationException("The storage movement has no active durable worker command.");
             activeWorker.StorageCheckpoint = Clone(checkpoint);
-            SaveWorkers();
+            SaveWorkers(activeWorker!);
         };
         try
         {
-            workerRecords = JsonConvert.DeserializeObject<Dictionary<Guid, WorkerRecord>>(workerFile.Load() ?? "{}") ?? [];
+            workerRecords = workerFile.Load();
             Run = JsonConvert.DeserializeObject<CoordinatorRun>(runFile.Load() ?? "null");
             if (Run is { Step: not CoordinatorStep.Finished })
             {
@@ -83,6 +83,7 @@ public sealed partial class WorkflowService : IDisposable
             }
         }
         catch (Exception ex) { journalHealthy = false; error = $"Journal could not be loaded: {ex.Message}"; }
+        InitializeEndedJobs();
         InitializeTrustedPairing();
         InitializeSchedules();
         if (journalHealthy && Run != null) SaveRun();
@@ -221,7 +222,7 @@ public sealed partial class WorkflowService : IDisposable
 
     public PeerRoster LocalRoster() => new()
     {
-        ProtocolVersion = 6,
+        ProtocolVersion = 7,
         PeerId = Settings.PeerId, Name = Settings.PeerName, ControlEnabled = host || RemoteControlAllowed,
         Characters = plugin.Config.Characters.Where(x => FriendCharacterAllowed(x.ContentId)).Select(x => new CharacterProfile
         {
@@ -296,6 +297,7 @@ public sealed partial class WorkflowService : IDisposable
                         Ambiguous = result.MovementUncertain, Observation = result, Quantity = result.MovedQuantity });
             }
             UpdateWorkerTrade();
+            UpdateEndedJobs();
             var wasRunning = RunningJob;
             if (RunningJob) AdvanceCoordinator();
             if (wasRunning && Run is { Step: CoordinatorStep.Finished, CompletedNormally: true }) BeginCompletionHandoff();
@@ -367,6 +369,12 @@ public sealed partial class WorkflowService : IDisposable
             case "resolve":
                 if (!host && RemoteControlAllowed) ResolveWorker(Decode<ManualResolution>(message.Payload), acceptedPeerId!.Value);
                 break;
+            case "end-job":
+                if (!host) ReceiveEndJob(Decode<EndJobRequest>(message.Payload), acceptedPeerId!.Value);
+                break;
+            case "job-ended":
+                if (host) AcceptJobEnded(Decode<Guid>(message.Payload));
+                break;
             case "pause": Pause("Peer requested pause.", false); break;
             default: throw new InvalidDataException("Unsupported peer message.");
         }
@@ -396,6 +404,8 @@ public sealed partial class WorkflowService : IDisposable
         if (command.Kind is not (WorkerCommandKind.Game or WorkerCommandKind.EnableAutoRetainer or WorkerCommandKind.PauseAutoRetainer)) _ = MultiItemTradeEvidence.Lines(command);
         if (friendOrder != null && caller != Settings.PeerId) FriendTransferPolicy.ValidateRecipientCommand(friendOrder, command, workerRecords.Values);
         var fingerprint = JsonConvert.SerializeObject(command);
+        if (cancelledCommands.Contains(command.Id))
+        { Reply(caller, new() { CommandId = command.Id, Error = "This operation belongs to an ended job and will not run again." }); return; }
         if (workerRecords.TryGetValue(command.Id, out var previous))
         {
             if (previous.Fingerprint != fingerprint)
@@ -404,7 +414,7 @@ public sealed partial class WorkflowService : IDisposable
             return;
         }
         if (!journalHealthy) throw new InvalidOperationException("Worker journal is unavailable.");
-        if (workerRecords.Values.Any(x => x.Command.Kind is WorkerCommandKind.ReceiveBatch or WorkerCommandKind.SendBatch
+        if (workerRecords.Values.Any(x => !cancelledCommands.Contains(x.Command.Id) && x.Command.Kind is WorkerCommandKind.ReceiveBatch or WorkerCommandKind.SendBatch
             && (x.Response == null || x.Response.Ambiguous))
             && !(command.Kind == WorkerCommandKind.Game && command.Operation.Kind is GameOperationKind.Login or GameOperationKind.Inspect or GameOperationKind.ReadCachedInventory))
         { Reply(caller, new() { CommandId = command.Id, Error = "This worker has an unresolved trade. Reconcile it before issuing more work." }); return; }
@@ -426,7 +436,7 @@ public sealed partial class WorkflowService : IDisposable
         activeWorker = new WorkerRecord { Command = command, Fingerprint = fingerprint };
         RecordDiagnostic($"Worker accepted command={command.Id}; job={command.JobId}; kind={command.Kind}/{command.Operation.Kind}; character={character.ContentId}; item={command.Operation.ItemId}; HQ={command.Operation.HighQuality}; quantity={command.Operation.Quantity}");
         workerRecords[command.Id] = activeWorker;
-        SaveWorkers(); // Persist intent before any native action.
+        SaveWorkers(activeWorker!); // Persist intent before any native action.
         error = "";
         try
         {
@@ -450,7 +460,7 @@ public sealed partial class WorkflowService : IDisposable
                     command.Operation.Destination = Settings.StorageRoutes.GetValueOrDefault(character.ContentId);
                     if (command.Operation.Kind == GameOperationKind.Deposit)
                         command.Operation.AllowedRetainerIds = Settings.AllowedRetainers.GetValueOrDefault(character.ContentId) ?? [];
-                    SaveWorkers();
+                    SaveWorkers(activeWorker!);
                 }
                 if (!executor.Execute(command.Operation)) throw new InvalidOperationException("The local executor did not accept the operation.");
                 return;
@@ -491,11 +501,11 @@ public sealed partial class WorkflowService : IDisposable
                 BeforeQuantity = startingCounts[new(line.ItemId, line.HighQuality)], Quantity = line.Quantity,
             }).ToList();
             activeWorker.BeforeQuantity = lines.Count == 1 ? activeWorker.TradeBaselines[0].BeforeQuantity : null;
-            SaveWorkers();
+            SaveWorkers(activeWorker!);
             if (command.Kind == WorkerCommandKind.ReceiveBatch) plugin.Trader.ReceiveBatch(lines, target);
             else plugin.Trader.SendBatch(lines, target);
             activeWorker.TradeStarted = true;
-            SaveWorkers();
+            SaveWorkers(activeWorker!);
         }
         catch (Exception ex) { CompleteWorker(new() { CommandId = command.Id, Error = ex.Message }); }
     }
@@ -532,13 +542,16 @@ public sealed partial class WorkflowService : IDisposable
             response.NeverStarted = true;
         activeWorker.Response = response;
         var destination = activeReplyPeer;
-        SaveWorkers(); // An acknowledgment never precedes durable completion.
+        SaveWorkers(activeWorker!); // An acknowledgment never precedes durable completion.
         activeWorker = null;
         Reply(destination, response);
     }
 
     private void HandleQuery(Guid id, Guid caller)
     {
+        if (cancelledCommands.Contains(id))
+        { Reply(caller, new() { CommandId = id, Error = "This job was ended. Its remaining commands cannot resume." }); return; }
+
         if (friendOrder != null && caller != Settings.PeerId && !plugin.Friends.AcceptingCommands)
         { Reply(caller,new(){CommandId=id,Error="The friend delivery is stopped on this PC. Reconnect it before reconciling."});return; }
         if (!journalHealthy) throw new InvalidOperationException("The worker journal cannot be read; its outcomes cannot be inferred.");
@@ -555,7 +568,7 @@ public sealed partial class WorkflowService : IDisposable
             if (activeWorker != null || executor.IsBusy || plugin.Trader.IsRunning || plugin.Fuel.Active || (plugin.FuelQueue.HasUnfinishedRun || (plugin.Utilities.HasUnfinishedRun || plugin.Listings?.Busy == true))) return;
             if (Plugin.PlayerState.ContentId != record.Command.Operation.CharacterId)
             { Reply(caller, new() { CommandId = id, Error = "Log in the original cargo character before resuming saddlebag arrangement." }); return; }
-            activeReplyPeer = caller; activeWorker = record; record.Response = null; SaveWorkers();
+            activeReplyPeer = caller; activeWorker = record; record.Response = null; SaveWorkers(record);
             try { if (!executor.Execute(record.Command.Operation)) throw new InvalidOperationException("Cargo recovery could not start."); }
             catch (Exception ex) { CompleteWorker(new() { CommandId = id, Error = ex.Message }); }
             return;
@@ -568,13 +581,13 @@ public sealed partial class WorkflowService : IDisposable
         if (record.Command.Kind is WorkerCommandKind.ReceiveBatch or WorkerCommandKind.SendBatch && !record.TradeStarted)
         {
             var notStarted = new WorkerResponse { CommandId = id, NeverStarted = true, Unchanged = true, Error = "No trade action was started for this operation." };
-            record.Response = notStarted; SaveWorkers(); Reply(caller, notStarted); return;
+            record.Response = notStarted; SaveWorkers(record); Reply(caller, notStarted); return;
         }
         if (record.Command.Kind is WorkerCommandKind.SendBatch or WorkerCommandKind.ReceiveBatch
             && MultiItemTradeEvidence.IsVector(record.Command) && Plugin.PlayerState.ContentId == record.Command.Operation.CharacterId)
         {
             var outcome = MultiItemTradeEvidence.Capture(record.Command, record.Response, record.TradeBaselines, ReadBatchItemCounts(record.Command));
-            record.Response = outcome; SaveWorkers(); Reply(caller, outcome); return;
+            record.Response = outcome; SaveWorkers(record); Reply(caller, outcome); return;
         }
         // Inventory deltas after interruption are evidence for the operator, not proof that a trade succeeded.
         if (record.Command.Kind is WorkerCommandKind.ReceiveBatch or WorkerCommandKind.SendBatch
@@ -584,13 +597,13 @@ public sealed partial class WorkflowService : IDisposable
             var before = record.BeforeQuantity.Value;
             var outcome = TradeReconciliationEvidence.Capture(record.Command, record.Response, before, after);
             RecordDiagnostic($"Trade reconciliation evidence command={id}; before={before}; current={after}; unchanged={outcome.Unchanged}; originalError={outcome.Error}");
-            record.Response = outcome; SaveWorkers(); Reply(caller, outcome); return;
+            record.Response = outcome; SaveWorkers(record); Reply(caller, outcome); return;
         }
         Reply(caller, record.Response ?? new() { CommandId = id, Ambiguous = true,
             Error = "Interrupted operation has no verified outcome. Log in the original character, inspect inventory, and resume reconciliation." });
     }
 
-    public void Pause(string reason, bool notify = true)
+    public void Pause(string reason, bool notify = true, bool attention = true)
     {
         if (friendOrder != null && reason is "Paused by user." or "Ending friend delivery.") plugin.Friends.Pause();
         ScheduleFriendRecovery();
@@ -601,11 +614,12 @@ public sealed partial class WorkflowService : IDisposable
         trustedRun.Cancel();
         CancelCompletionHandoff();
         plugin.CompletionHandoff?.Cancel();
-        error = reason;
-        if (Run != null)
+        error = Run?.EndedByUser == true ? "" : reason;
+        if (Run != null && !Run.EndedByUser)
         {
             if (Run.Step != CoordinatorStep.Finished && Run.HistoryNotes.LastOrDefault()?.Message != reason)
                 Run.HistoryNotes.Add(new(DateTimeOffset.UtcNow, reason));
+            Run.NeedsAttention = attention && reason is not ("Peer requested pause." or "Plugin unloaded.");
             Run.Paused = true; Run.Status = reason; TrySaveRun();
         }
         if (Plugin.Framework.IsInFrameworkUpdateThread && !Plugin.Framework.IsFrameworkUnloading) executor.Stop(reason);
@@ -642,6 +656,7 @@ public sealed partial class WorkflowService : IDisposable
         TradeTallyReply reply;
         try
         {
+            if (cancelledCommands.Contains(request.CommandId)) throw new InvalidOperationException("This job ended; its inventory will not be reconciled.");
             if (!journalHealthy || request.RoundId == Guid.Empty) throw new InvalidOperationException("The saved worker journal or tally request is unavailable.");
             if (!workerRecords.TryGetValue(request.CommandId, out var record))
                 reply = new(request.CommandId, request.RoundId, true, false,
@@ -659,7 +674,7 @@ public sealed partial class WorkflowService : IDisposable
             else if (!record.TradeStarted)
             {
                 record.Response = new() { CommandId = request.CommandId, NeverStarted = true, Unchanged = true, Error = "No native trade action was started." };
-                SaveWorkers();
+                SaveWorkers(record);
                 reply = new(request.CommandId, request.RoundId, true, false, Clone(record.Response));
             }
             else if (MultiItemTradeEvidence.IsVector(record.Command))
@@ -683,7 +698,7 @@ public sealed partial class WorkflowService : IDisposable
                     record.TradeTallyRound = request.RoundId;
                     record.TradeTallyCurrent = current;
                     record.Response = TradeReconciliationEvidence.Capture(record.Command, record.Response, before, current);
-                    SaveWorkers();
+                    SaveWorkers(record);
                     RecordDiagnostic($"Automatic trade tally; command={request.CommandId}; round={request.RoundId}; before={before}; current={current}");
                     reply = new(request.CommandId, request.RoundId, true, false, Clone(record.Response));
                 }
@@ -699,6 +714,7 @@ public sealed partial class WorkflowService : IDisposable
         TradeResolutionReply reply;
         try
         {
+            if (cancelledCommands.Contains(resolution.CommandId)) throw new InvalidOperationException("This job ended; its inventory will not be reconciled.");
             if (!journalHealthy || !workerRecords.TryGetValue(resolution.CommandId, out var record))
                 throw new InvalidOperationException("The trade worker record is unavailable during automatic reconciliation.");
             var settled = record.Response is { Success: true } or { AutoReconciled: true } or { OperatorReviewed: true } or { NeverStarted: true };
@@ -711,7 +727,7 @@ public sealed partial class WorkflowService : IDisposable
                     : ReadQuantity(record.Command.Operation.ItemId, record.Command.Operation.HighQuality);
                 record.Response = TradeReconciliationEvidence.Settle(record, resolution, current);
             }
-            SaveWorkers();
+            SaveWorkers(record);
             error = "";
             RecordDiagnostic($"Automatic trade outcome saved; command={resolution.CommandId}; round={resolution.RoundId}; transferred={resolution.Transferred}; quantity={record.Response.Quantity}");
             reply = new(resolution.CommandId, resolution.RoundId, Clone(record.Response));
@@ -721,10 +737,13 @@ public sealed partial class WorkflowService : IDisposable
         else Send("trade-settle-result", reply);
     }
 
-    private void SaveWorkers()
+    private void SaveWorkers(WorkerRecord record)
     {
-        if (!workerFile.TrySave(JsonConvert.SerializeObject(workerRecords), out var failure))
-        { journalHealthy = false; throw new IOException(failure); }
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        try { workerFile.Save(record); }
+        catch { journalHealthy = false; throw; }
+        var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        if (elapsed >= 50) RecordDiagnostic($"Worker record save took {elapsed:F0}ms; command={record.Command.Id}; retained={workerRecords.Count}");
     }
     private void SaveRun()
     {
@@ -755,6 +774,7 @@ public sealed partial class WorkflowService : IDisposable
 
     private void ResolveWorker(ManualResolution resolution, Guid caller)
     {
+        if (cancelledCommands.Contains(resolution.CommandId)) return;
         if (resolution.StorageVerifiedOnly)
         {
             if (resolution.Transferred || !journalHealthy
@@ -778,7 +798,7 @@ public sealed partial class WorkflowService : IDisposable
             var storageCurrent = ReadQuantity(storageRecord.Command.Operation.ItemId, storageRecord.Command.Operation.HighQuality);
             var storageResponse = StorageReconciliation.Review(storageRecord.Command, storageRecord.Response, storageCurrent);
             storageRecord.Response = storageResponse;
-            SaveWorkers(); // The review is durable before its acknowledgement is sent.
+            SaveWorkers(storageRecord); // The review is durable before its acknowledgement is sent.
             RecordDiagnostic($"Storage review saved; command={resolution.CommandId}; confirmedMoved={storageResponse.Observation!.MovedQuantity}; bagAtStop={storageResponse.Observation.BagQuantity}; remainsPaused=True");
             Reply(caller, storageResponse);
             return;
@@ -802,7 +822,7 @@ public sealed partial class WorkflowService : IDisposable
             Unchanged = !resolution.Transferred, OperatorReviewed = true, Quantity = resolution.Transferred ? wanted : 0,
             BeforeQuantity = before, CurrentQuantity = current,
             Error = resolution.Transferred ? "" : "Operator confirmed no transfer." };
-        record.Response = response; SaveWorkers(); Reply(caller, response);
+        record.Response = response; SaveWorkers(record); Reply(caller, response);
     }
 
     public IReadOnlyList<RetainerInventorySnapshot> GetKnownRetainers(ulong characterId) => workerRecords.Values

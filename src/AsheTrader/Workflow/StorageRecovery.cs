@@ -100,7 +100,7 @@ public sealed partial class WorkflowService
                 Unchanged = moved == 0, Observation = observation, Error = message,
             };
             record.Response = response;
-            SaveWorkers(); // Persist the tally before replying; future queries replay it exactly.
+            SaveWorkers(record); // Persist the tally before replying; future queries replay it exactly.
             storageRecoveryProbes.Remove(command.Id);
             RecordDiagnostic($"Storage automatic tally saved; command={command.Id}; moved={moved}; requested={command.Operation.Quantity}; bags={bags.Quantity}; pairedRetainerObservation={probe.UsedRetainerObservation}");
             return true;

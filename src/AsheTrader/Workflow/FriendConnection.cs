@@ -20,16 +20,16 @@ public sealed partial class WorkflowService
     private bool RemoteControlAllowed => friendOrder!=null || Settings.AllowRemoteControl;
     public bool CanStartFriendDelivery => LocalReadyForJob && Run is not {Step:not CoordinatorStep.Finished}
         && !WaitingForPeer && !HasQueuedTransfer && !completionDeadline.HasValue && !plugin.CompletionHandoff.Pending
-        && !workerRecords.Values.Any(r=>r.Command.Kind is WorkerCommandKind.SendBatch or WorkerCommandKind.ReceiveBatch && (r.Response==null||r.Response.Ambiguous))
+        && !workerRecords.Values.Any(r=>!cancelledCommands.Contains(r.Command.Id)&&r.Command.Kind is WorkerCommandKind.SendBatch or WorkerCommandKind.ReceiveBatch && (r.Response==null||r.Response.Ambiguous))
         && (!Connected || RemoteReadyForJob && !remoteHasUnfinishedJob);
     public bool FriendDeliveryFinished => friendOrder!=null && host && Run is {Step:CoordinatorStep.Finished}
         && Run.ScheduleOccurrenceId==friendOrder.Id && (!Run.CompletedNormally||friendCompletionChecked)
-        && !completionDeadline.HasValue && !plugin.CompletionHandoff.Pending && activeWorker==null;
+        && !WaitingForEndStop && !completionDeadline.HasValue && !plugin.CompletionHandoff.Pending && activeWorker==null;
     public bool FriendWorkerIdle => activeWorker==null && !executor.IsBusy && !plugin.Trader.IsRunning && !plugin.CompletionHandoff.Pending;
     public bool CanRestoreFriendDelivery(FriendOrder order) => LocalReadyForJob && !WaitingForPeer && !HasQueuedTransfer
         && !completionDeadline.HasValue && !plugin.CompletionHandoff.Pending
         && (Run is not {Step:not CoordinatorStep.Finished} || Run.FriendRequestId==order.Id && Run.Paused)
-        && !workerRecords.Values.Any(r=>r.Command.JobId!=order.Id && r.Command.Kind is WorkerCommandKind.SendBatch or WorkerCommandKind.ReceiveBatch && (r.Response==null||r.Response.Ambiguous));
+        && !workerRecords.Values.Any(r=>!cancelledCommands.Contains(r.Command.Id)&&r.Command.JobId!=order.Id && r.Command.Kind is WorkerCommandKind.SendBatch or WorkerCommandKind.ReceiveBatch && (r.Response==null||r.Response.Ambiguous));
 
     private bool FriendRecoveryReady => friendOrder!=null && plugin.Friends.AutomaticRecoveryEnabled
         && journalHealthy && !friendNeedsRecoveryPreparation && FriendWorkerIdle;
@@ -125,6 +125,7 @@ public sealed partial class WorkflowService
         : id.ToString(System.Globalization.CultureInfo.InvariantCulture)==friendOrder.Recipient.ContentId);
     partial void ValidateStartContext(Guid? friendRequest)
     {
+        if (WaitingForEndStop) throw new InvalidOperationException("The previous job has ended. Waiting for the other client to acknowledge stopping; no reconciliation is needed. Update both clients if this persists.");
         if(friendOrder!=null&&friendRequest!=friendOrder.Id)throw new InvalidOperationException("Finish the friend delivery before starting another transfer.");
     }
     partial void ValidateResumeContext()
@@ -135,8 +136,8 @@ public sealed partial class WorkflowService
     private void ValidateFriendMessage(PeerMessage message)
     {
         if(friendOrder==null)return;
-        string[] allowed=host?["heartbeat","device-ready","roster","roster-request","response","trade-tally-result","trade-settle-result","pause"]
-            :["heartbeat","device-ready","roster","roster-request","command","query","trade-tally","trade-settle","pause"];
+        string[] allowed=host?["heartbeat","device-ready","roster","roster-request","response","trade-tally-result","trade-settle-result","job-ended","pause"]
+            :["heartbeat","device-ready","roster","roster-request","command","query","trade-tally","trade-settle","end-job","pause"];
         if(!allowed.Contains(message.Kind))throw new InvalidDataException("Message is outside the friend delivery.");
         if(!host&&message.Kind is "query" or "trade-tally" or "trade-settle")
         {

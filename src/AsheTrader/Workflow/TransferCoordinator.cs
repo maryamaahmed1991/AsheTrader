@@ -226,41 +226,21 @@ public sealed partial class WorkflowService
         SaveRun();
     }
 
+    partial void StopAndArchiveEndedJob(CoordinatorRun run);
     public void EndPausedJob()
     {
-        if (Run is not { Paused: true }) return;
+        if (Run is null or { Step: CoordinatorStep.Finished }) return;
         OnExplicitEndRequested();
-        if (activeWorker != null || executor.IsBusy || plugin.Trader.IsRunning) throw new InvalidOperationException("Wait until local work stops.");
-        if (Run.VisitMode && Run.VisitPlanningComplete) { EndPausedVisitJob(); return; }
-        if (Run.Preparation != null && Run.Pending.Any(pending => pending.Response == null))
-            RefuseToEndPausedJob("Use Resume / tally inventories to finish stopping and recovering both PCs before ending the job.");
-        var unresolvedStorage = Run.Pending.FirstOrDefault(pending => StorageReconciliation.IsStorage(pending.Command)
-            && pending.Response?.NeverStarted != true && !StorageReconciliation.IsReviewed(pending.Response)
-            && (pending.Response?.Observation == null || pending.Response.Ambiguous));
-        if (unresolvedStorage != null)
-            RefuseToEndPausedJob("Use Resume / tally inventories to resolve the interrupted retainer movement first, then let the job deliver any remaining relay cargo before ending it. The saved movement and its confirmed progress are preserved.");
-        foreach (var pending in Run.Pending.Where(pending => StorageReconciliation.IsStorage(pending.Command)))
-            AccountStorageMovement(pending, pending.Command.Operation.CharacterId);
-        if (Run.Journal != null)
-        {
-            var ledger = new TransferJobLedger(Run.Journal);
-            if (ledger.HasPendingOperation) RefuseToEndPausedJob("Use Resume / tally inventories to resolve the pending trade before ending the job.");
-            if (Run.Journal.Plan.Allocations.Where(x => x.Legs.Count == 2).Any(x => ledger.RelayCargo(x.Legs[0].ReceiverId) > 0))
-                RefuseToEndPausedJob("A relay still holds undelivered cargo. Use Resume / tally inventories to finish delivering it before ending this job.");
-            ledger.Pause("Job ended by user before all requested quantities were delivered.");
-        }
+        Run.EndedByUser = true;
+        Run.EndedAt = DateTimeOffset.UtcNow;
+        Run.Paused = true;
+        Run.CompletedNormally = false;
         Run.Step = CoordinatorStep.Finished;
-        Run.Status = "Job ended by user. Confirmed progress is preserved in the journal.";
+        Run.Status = "Job ended. Remaining deliveries are cancelled; confirmed progress and uncertain outcomes stay in history. New jobs read stock afresh.";
+        Run.HistoryNotes.Add(new(DateTimeOffset.UtcNow, Run.Status));
         error = "";
-        SaveRun();
-    }
-
-    private void RefuseToEndPausedJob(string reason)
-    {
-        error = Run!.Status = reason;
-        RecordDiagnostic($"End paused job blocked: {reason}");
-        SaveRun();
-        throw new InvalidOperationException(reason);
+        try { StopAndArchiveEndedJob(Run); }
+        finally { SaveRun(); }
     }
 
     private static string StorageReviewMessage(PendingCommand pending)
@@ -333,7 +313,7 @@ public sealed partial class WorkflowService
     private void AcceptResponse(Guid sourcePeer, WorkerResponse response)
     {
         var pending = Run?.Pending.Concat(Run.CompletionCommands).FirstOrDefault(x => x.Command.Id == response.CommandId && x.PeerId == sourcePeer);
-        if (pending == null) return;
+        if (pending == null || Run!.EndedByUser) return;
         if (response.Ready) pending.Ready = true;
         else
         {

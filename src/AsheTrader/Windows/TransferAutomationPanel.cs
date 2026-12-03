@@ -19,6 +19,7 @@ public sealed partial class WorkflowPanel
     private Guid? editSchedule;
     private Guid? deleteSchedule;
     private Guid selectedReceipt;
+    internal void OpenReceipt(Guid id) { selectedReceipt = id; historySearch = ""; historyIssuesOnly = false; historyPage = 0; }
     private string historySearch = "";
     private bool historyIssuesOnly;
     private bool showScheduleEditor;

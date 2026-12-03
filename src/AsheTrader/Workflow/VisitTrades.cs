@@ -252,28 +252,4 @@ public sealed partial class WorkflowService
         if (run.Visit != null) ResumeCharacterVisit();
         else { run.Paused = false; run.Step = CoordinatorStep.SelectLeg; resendAt = 0; SaveRun(); }
     }
-
-    private void EndPausedVisitJob()
-    {
-        var run = Run!;
-        if (run.VisitBatch != null || run.Pending.Any(pending => pending.Response == null || pending.Response.Ambiguous))
-            RefuseToEndPausedJob("Resume to tally the pending visit before ending this job.");
-        foreach (var pending in run.Pending.Where(p => p.Command.Operation.Kind == GameOperationKind.ArrangeSaddlebags))
-        {
-            if (pending.Response?.NeverStarted == true) continue;
-            if (pending.Response is not { Success: true, Observation.SaddlebagsAvailable: true })
-                RefuseToEndPausedJob("Resume to reconcile the interrupted saddlebag move before ending this job.");
-            ApplyRecoveredCargo(pending);
-        }
-        foreach (var pending in run.Pending.Where(pending => StorageReconciliation.IsStorage(pending.Command)))
-            AccountStorageMovement(pending, pending.Command.Operation.CharacterId);
-        foreach (var item in run.VisitItems.Values.Where(item => item.Journal != null))
-        {
-            var ledger = new TransferJobLedger(item.Journal!);
-            if (ledger.HasPendingOperation || item.Journal!.Plan.Allocations.Any(allocation => allocation.Legs.Count == 2 && ledger.RelayCargo(allocation.Legs[0].ReceiverId) > 0))
-                RefuseToEndPausedJob("Resume to reconcile the pending trade and deliver all remaining relay cargo before ending this job.");
-        }
-        run.Step = CoordinatorStep.Finished; run.Status = "Job ended by user. Confirmed item deliveries remain saved.";
-        run.Pending.Clear(); run.Visit = null; SaveRun();
-    }
 }

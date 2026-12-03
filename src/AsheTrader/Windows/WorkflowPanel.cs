@@ -45,10 +45,10 @@ public sealed partial class WorkflowPanel(Plugin plugin)
     private bool ReadyConnection => Service.Connected && Service.RemoteRoster != null;
     private bool CoordinatorRole => HasUnfinishedJob || (Service.PairingEnabled ? Service.IsHost
         : Service.HasHostedDeviceLink ? Settings.RememberedHost == true : coordinatorRole ?? Settings.RememberedHost ?? !Settings.AllowRemoteControl);
-    private IEnumerable<PendingCommand> PendingStorage => Service.Run is { Paused: true, TradeOperationId: null } run
+    private IEnumerable<PendingCommand> PendingStorage => Service.Run is { Paused: true, Step: not CoordinatorStep.Finished, TradeOperationId: null } run
         ? run.Pending.Where(pending => StorageReconciliation.IsStorage(pending.Command)) : [];
     private bool NeedsStorageRecovery => PendingStorage.Any(pending => pending.Response is { Ambiguous: true });
-    private bool NeedsTradeRecovery => Service.Run is { Paused: true, TradeOperationId: not null };
+    private bool NeedsTradeRecovery => Service.Run is { Paused: true, Step: not CoordinatorStep.Finished, TradeOperationId: not null };
     private SavedTransferJob? SelectedJob => Settings.Jobs.FirstOrDefault(x => x.Definition.Id == selectedJob) ?? Settings.Jobs.FirstOrDefault();
 
     public int Draw(int pageIndex)
@@ -120,20 +120,19 @@ public sealed partial class WorkflowPanel(Plugin plugin)
         if (Service.Busy)
         {
             if (TraderStyle.SecondaryButton("Pause workflow"))
-                plugin.QueueAction(() => Service.Pause("Paused by user."));
+                plugin.QueueAction(() => Service.Pause("Paused by user.", attention: false));
         }
         if (Service.Run is { Paused: true, Step: not CoordinatorStep.Finished })
         {
-            var needsRecovery = NeedsStorageRecovery || NeedsTradeRecovery;
             ImGui.BeginDisabled(!Service.IsHost || (!Service.Connected && !Service.CanQueueTransfer) || LocalActionRunning);
             if (TraderStyle.PrimaryButton(Service.Connected ? "Resume / tally inventories" : "Resume when PC is ready"))
                 plugin.QueueAction(Service.ResumeWhenReady);
             ImGui.EndDisabled();
-            ImGui.SameLine();
-            ImGui.BeginDisabled(LocalActionRunning || needsRecovery);
-            if (TraderStyle.ConfirmButton("EndTransfer", "End paused job", "End this transfer?", "Completed movements and history are kept. Remaining deliveries will be cancelled after reconciliation.", "End job")) plugin.QueueAction(Service.EndPausedJob);
-            ImGui.EndDisabled();
             ImGui.TextDisabled("Resume reconciles current inventory and continues the remaining work.");
+        }
+        if (Service.Run is { Step: not CoordinatorStep.Finished })
+        {
+            if (TraderStyle.ConfirmButton("EndTransfer", "End job", "End this transfer?", "Cancel all remaining work on both clients. Confirmed deliveries and uncertain outcomes stay in history. No reconciliation or remaining delivery is required to end it.", "End job")) plugin.QueueAction(Service.EndPausedJob);
         }
     }
 
@@ -572,6 +571,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
 
         var scanBlockers = GetScanBlockers(job);
         var transferBlockers = GetTransferBlockers(job);
+        DrawRunPreview(job, scanBlockers.Count == 0);
         var ready = scanBlockers.Count == 0 && transferBlockers.Count == 0;
         if (TraderStyle.BeginCard("LaunchChecklist"))
         {
@@ -587,13 +587,6 @@ public sealed partial class WorkflowPanel(Plugin plugin)
             if (TraderStyle.PrimaryButton(Service.Connected ? "Start transfer" : "Start when other PC is ready", new Vector2(-1, 44)))
             {
                 plugin.QueueAction(() => Service.StartWhenReady(job));
-                page = 3;
-            }
-            ImGui.EndDisabled();
-            ImGui.BeginDisabled(scanBlockers.Count > 0);
-            if (TraderStyle.SecondaryButton("Check cached inventories only", new Vector2(-1, 0)))
-            {
-                plugin.QueueAction(() => Service.StartWhenReady(job, true));
                 page = 3;
             }
             ImGui.EndDisabled();
@@ -848,7 +841,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
 
     private void DrawTradeRecovery()
     {
-        if (Service.Run is not { Paused: true, TradeOperationId: not null } run) return;
+        if (Service.Run is not { Paused: true, Step: not CoordinatorStep.Finished, TradeOperationId: not null } run) return;
         var pending = run.Pending.Where(x => x.Command.Kind is WorkerCommandKind.SendBatch or WorkerCommandKind.ReceiveBatch).ToArray();
         UiTone.Wrapped(UiTone.Info, "Interrupted trade — inventory tally");
         ImGui.TextWrapped("Resume reads both original characters' current item counts and reconciles this batch automatically. A matching transfer is credited once; unchanged counts allow another attempt. Conflicting counts stay paused with an explanation.");

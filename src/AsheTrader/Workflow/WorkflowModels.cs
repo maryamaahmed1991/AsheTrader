@@ -133,6 +133,8 @@ public sealed class TransferPreparation
 
 public sealed class CoordinatorRun
 {
+    public bool EndedByUser { get; set; }
+    public bool NeedsAttention { get; set; }
     public Guid RunId { get; set; } = Guid.NewGuid();
     public DateTimeOffset? StartedAt { get; set; }
     public DateTimeOffset? EndedAt { get; set; }

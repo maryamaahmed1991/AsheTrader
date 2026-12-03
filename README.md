@@ -4,6 +4,16 @@ Dalamud API 15 / .NET 10 plugin for two-account item transfers between game inst
 
 This is a development build with automated coverage for planning, journals, LAN transport and coordinator behavior. The new fuel queue still needs in-game validation of supplier travel, purchases and repeated deposits. The development agent has not performed live game actions.
 
+## Version 0.10.0.0 — Fresh starts, route previews and activity
+
+**End job** now cancels remaining work immediately, including interrupted trades and relay cargo. Completed deliveries and unresolved evidence are retained in Past Trades and an ended-job archive. A new job reads current inventory caches and makes a new plan; it never reconciles or resumes the ended plan. Both clients must stop old actions before a new run executes. Update both clients for this stop acknowledgment.
+
+Worker checkpoints now save per-operation records instead of rewriting the full history; character preparation no longer saves an unchanged status every frame. Existing journals are preserved and loaded automatically. Keep both the legacy journal and the new `worker-records` / `ended-transfers` directories when backing up progress; older versions do not understand the new records, so do not downgrade an active installation.
+
+Transfers → Review & run adds a cached route preview with providers, relays, recipients, item quantities and travel implications. The new Timeline collects local run milestones and already-refreshed store events, with filtering and links to their workspaces. Optional completion, attention and invoice notifications are off by default. Enable them under Timeline → Notifications or Settings → Behavior.
+
+Hosted store owners must redeploy the Worker for friend-delivery stop messages. No database migration is required. See [validation and behavior details](docs/activity-and-fresh-starts.md).
+
 ## Version 0.9.9.0 — Workspace usability pass
 
 Transfers use a larger searchable provider table, explicit matching-only selection, visible job names, focused schedule dialogs and selectable history receipts. Inventory gives character locations their own view in narrow windows. Fuel separates history from activity and keeps run controls on the relevant pages. Utilities gives its roster the available space and explains blocked starts.

@@ -40,7 +40,7 @@ public sealed partial class WorkflowService
     public bool HasQueuedTransfer => waitingTransfer != null;
     public bool CanQueueTransfer => HasTrustedPeer && Settings.RememberedHost == true;
     private string EffectivePairingKey => deviceSecret?.PairingKey is { Length: > 0 } secret ? secret : Settings.PairingKey;
-    private bool LocalReadyForJob => !Busy && !plugin.Trader.IsRunning && !plugin.Fuel.Active && !(plugin.FuelQueue.HasUnfinishedRun || (plugin.Utilities.HasUnfinishedRun || plugin.Listings?.Busy == true)) && journalHealthy;
+    private bool LocalReadyForJob => !WaitingForEndStop && !Busy && !plugin.Trader.IsRunning && !plugin.Fuel.Active && !(plugin.FuelQueue.HasUnfinishedRun || (plugin.Utilities.HasUnfinishedRun || plugin.Listings?.Busy == true)) && journalHealthy;
 
     private void InitializeTrustedPairing()
     {
@@ -226,8 +226,8 @@ public sealed partial class WorkflowService
 
     public void StartWhenReady(SavedTransferJob job, bool scanOnly = false)
     {
-        if (Connected && RemoteRoster is { ControlEnabled: true } && RemoteReadyForJob) { if (scanOnly) ScanJob(job); else StartJob(job); return; }
-        RequireIdle();
+        if (!WaitingForEndStop && Connected && RemoteRoster is { ControlEnabled: true } && RemoteReadyForJob) { if (scanOnly) ScanJob(job); else StartJob(job); return; }
+        if (!WaitingForEndStop) RequireIdle();
         if (!CanQueueTransfer) throw new InvalidOperationException("Pair this coordinator with your other PC first.");
         if (Run is { Step: not CoordinatorStep.Finished }) throw new InvalidOperationException("Resume or end the existing job first.");
         foreach (var item in job.ItemDefinitions) JobPlanner.ValidateDefinition(item);

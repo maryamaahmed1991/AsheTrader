@@ -19,6 +19,7 @@ public sealed class FuelQueueRun
     public List<FuelQueueEntry> Entries { get; set; } = [];
     public int Index { get; set; }
     public bool Paused { get; set; } = true;
+    public bool NeedsAttention { get; set; }
     public bool Finished { get; set; }
     public string Status { get; set; } = "Fuel queue ready.";
     public FuelQueueStage Stage { get; set; }
@@ -292,6 +293,7 @@ public sealed class FuelQueueService
     {
         if (!HasUnfinishedRun) return;
         Run!.Paused = true;
+        Run.NeedsAttention = reason != "Fuel queue paused by user.";
         StopHomeTravel();
         try { plugin.Fuel.Stop(); } catch (Exception ex) { Plugin.Log.Warning(ex, "Could not stop fuel purchases"); }
         try { destination.Stop(); } catch (Exception ex) { Plugin.Log.Warning(ex, "Could not stop the fuel destination route"); }

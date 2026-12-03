@@ -181,7 +181,7 @@ export async function orders(request,env,path,credential,h) {
    if(!granted)fail(403,'Request permission revoked.');if(row.state!=='active')fail(409,'Delivery is not active.');
    const x=await body(request),side=host?'host':'guest',other=host?'guest':'host';
    if(!Number.isSafeInteger(x.after)||x.after<0||!Array.isArray(x.messages)||x.messages.length>32)fail(400,'Invalid delivery exchange.');
-   const allowed=host?['heartbeat','device-ready','roster','roster-request','command','query','trade-tally','trade-settle','pause']:['heartbeat','device-ready','roster','roster-request','response','trade-tally-result','trade-settle-result','pause'];
+   const allowed=host?['heartbeat','device-ready','roster','roster-request','command','query','trade-tally','trade-settle','end-job','pause']:['heartbeat','device-ready','roster','roster-request','response','trade-tally-result','trade-settle-result','job-ended','pause'];
    const statements=[db.prepare('DELETE FROM transfer_messages WHERE order_id=? AND sender=? AND sequence<=?').bind(row.id,other,x.after)];
    for(const m of x.messages){uuid(m.id);if(!allowed.includes(m.kind)||typeof m.payload!=='string'||m.payload.length>100000)fail(400,'Message not allowed.');
     const message={id:m.id,kind:m.kind,correlationId:m.correlationId==null?null:uuid(m.correlationId),payload:m.payload};

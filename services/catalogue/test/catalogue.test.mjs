@@ -233,6 +233,17 @@ test('delivery exchange rejects unrelated readers, guest commands and private in
  assert.equal((await f.call(path+'/exchange',f.p.token,'POST',input)).status,403);
  assert.equal(f.db.prepare('SELECT state FROM transfer_orders').get().state,'active');
 });
+test('ended-job stop and acknowledgment are restricted to the correct delivery side',async()=>{
+ const f=await transferFixture();await f.call('/v1/transfers/orders',f.r.token,'POST',f.request);
+ const path=`/v1/transfers/orders/${f.request.id}`;await f.call(path+'/claim',f.p.token,'POST',{});
+ const send=(key,kind)=>f.call(path+'/exchange',key,'POST',{after:0,messages:[{id:crypto.randomUUID(),kind,payload:'{}'}]});
+ assert.equal((await send(f.p.token,'end-job')).status,200);
+ assert.equal((await send(f.r.token,'job-ended')).status,200);
+ assert.equal((await send(f.r.token,'end-job')).status,400);
+ assert.equal((await send(f.p.token,'job-ended')).status,400);
+ const outsider=await f.key();assert.equal((await send(outsider.token,'job-ended')).status,403);
+});
+
 test('settling consumes reservation once, persists receipt, and permits fresh stock after completion',async()=>{
  const f=await transferFixture();await f.call('/v1/transfers/orders',f.r.token,'POST',f.request);
  const path=`/v1/transfers/orders/${f.request.id}`;await f.call(path+'/claim',f.p.token,'POST',{});
