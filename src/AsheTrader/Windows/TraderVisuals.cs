@@ -138,7 +138,8 @@ internal static partial class TraderStyle
         d.AddRectFilled(p,p+box,ImGui.GetColorU32(new Vector4(Accent.X,Accent.Y,Accent.Z,.10f)),Px(8));
         DrawIcon(icon,p+box*.5f,Accent,8);
         ImGui.Dummy(box); ImGui.SameLine(); ImGui.BeginGroup();
-        ImGui.PushStyleColor(ImGuiCol.Text,Text); ImGui.TextWrapped(value); ImGui.PopStyleColor();
+        using (PushHeadingFont?.Invoke())
+        { ImGui.PushStyleColor(ImGuiCol.Text,Text); ImGui.TextWrapped(value); ImGui.PopStyleColor(); }
         ImGui.PushStyleColor(ImGuiCol.Text,Muted); ImGui.TextWrapped(label); ImGui.PopStyleColor(); ImGui.EndGroup();
     }
     internal static void Metrics(string id,UiIcon first,string value1,string label1,UiIcon second,string value2,string label2,UiIcon third,string value3,string label3)

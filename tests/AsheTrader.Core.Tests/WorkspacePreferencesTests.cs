@@ -8,7 +8,7 @@ public sealed class WorkspacePreferencesTests
     [Fact]
     public void ReloadRestoresWorkspaceAndIndependentSubpages()
     {
-        var original = new WorkspacePreferences { Page = 10, TransferPage = 10, ConnectionPage = 12, FuelPage = 3, ConnectionSection = 2, PreferencesView = 1, ManualView = 1, InvoiceView = 2, StorePage = 3, Accent = 2, HighContrast = true, DarkMode = true };
+        var original = new WorkspacePreferences { Page = 10, TransferPage = 10, ConnectionPage = 12, FuelPage = 3, ConnectionSection = 2, PreferencesView = 1, ManualView = 1, InvoiceView = 2, StorePage = 3, Accent = 2, HighContrast = true, DarkMode = true, TextSize = 2 };
         var restored = JsonSerializer.Deserialize<WorkspacePreferences>(JsonSerializer.Serialize(original))!;
         restored.Normalize();
         Assert.Equal(10, restored.Page);
@@ -23,6 +23,7 @@ public sealed class WorkspacePreferencesTests
         Assert.Equal(2, restored.Accent);
         Assert.True(restored.HighContrast);
         Assert.True(restored.DarkMode);
+        Assert.Equal(2, restored.TextSize);
     }
 
     [Fact]
@@ -32,6 +33,7 @@ public sealed class WorkspacePreferencesTests
         restored.Normalize();
         Assert.Equal(1, restored.Page);
         Assert.False(restored.DarkMode);
+        Assert.Equal(1, restored.TextSize);
         Assert.Equal(3, restored.Accent);
         Assert.Equal(-1, restored.StorePage); // First visit chooses the page appropriate for this PC's role.
         Assert.All(WorkspaceNavigation.TransferPages, page => Assert.Equal("Transfers", WorkspaceNavigation.Get(page).Area));
@@ -40,7 +42,7 @@ public sealed class WorkspacePreferencesTests
     [Fact]
     public void UnknownPagesAndThemeValuesCannotBreakRendering()
     {
-        var preferences = new WorkspacePreferences { Page = 500, TransferPage = 7, ConnectionPage = 4, FuelPage = -30, ConnectionSection = 90, PreferencesView = -2, ManualView = 90, InvoiceView = -4, StorePage = 30, Accent = 999 };
+        var preferences = new WorkspacePreferences { Page = 500, TransferPage = 7, ConnectionPage = 4, FuelPage = -30, ConnectionSection = 90, PreferencesView = -2, ManualView = 90, InvoiceView = -4, StorePage = 30, Accent = 999, TextSize = 999 };
         preferences.Normalize();
         Assert.Equal(1, preferences.Page);
         Assert.Equal(1, preferences.TransferPage);
@@ -52,6 +54,7 @@ public sealed class WorkspacePreferencesTests
         Assert.Equal(0, preferences.InvoiceView);
         Assert.Equal(4, preferences.StorePage); // Invoices is the fifth store page.
         Assert.Equal(4, preferences.Accent);
+        Assert.Equal(2, preferences.TextSize);
     }
 
     [Theory]

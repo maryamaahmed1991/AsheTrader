@@ -68,7 +68,7 @@ The previous eleven-entry sidebar mixed daily operations with setup. Transfer jo
 
 ## Reusable system
 
-`TraderStyle` owns neutral backgrounds, text, borders, accent presets, semantic success/warning/error/information colors, corner radii and logical dimensions. Spacing uses 4/8/12/16/24 increments. Native font metrics remain intact; muted secondary text and alignment establish hierarchy without enlarged page typography. All dimensions are converted through `Px` once.
+`TraderStyle` owns neutral backgrounds, text, borders, accent presets, semantic success/warning/error/information colors, corner radii and logical dimensions. Spacing uses 4/8/12/16/24 increments. Plugin-scoped managed fonts provide 18/20/23 px body text (Standard/Comfortable/Large), with Comfortable as the default and headings at 120%. Dalamud builds the fonts with its configured default family, language glyphs and UI scale. Rows, controls, dialogs and responsive breakpoints scale with the text preference; each existing window size is preserved. Font handles are created once and disposed on unload, and scoped pushes restore the host font after rendering. All dimensions are converted through `Px` once.
 
 `TraderComponents` supplies adaptive tabs, primary/secondary/destructive actions, search fields, toggles, tooltips, empty states, confirmation dialogs, common data-table flags and pagination. Tabs become a full-width picker when their labels do not fit. `UiTone` supplies status/progress treatments. Colors supplement explicit labels.
 
@@ -95,3 +95,9 @@ The previous eleven-entry sidebar mixed daily operations with setup. Transfer jo
 6. Inspect long results and receipts, advance a page, and use the relevant sort/search controls. Check game item icons when textures have loaded.
 
 No networking protocol, automation state machine, cloud catalogue API or saved job schema was changed for this redesign.
+
+## Readability pass (0.11.2.0)
+
+Settings → Appearance → Text size changes all workspaces, tables, menus and help popups. Existing configurations receive Comfortable automatically. Key figures and section headings use a separate rasterized heading font. Summary figures never shrink below body size to fit; narrow layouts wrap or stack instead. Sidebar footer space follows line metrics. The initial window size is 1240×860; existing saved window dimensions are retained.
+
+Validation: 1,223 core tests and six native dispatch checks passed; release build has zero warnings/errors. Native ImGui previews cover light/dark Ledger, narrow and wide layouts, 150% UI scale, the Large text setting, and 1,906 items. Shared component sample screens cover Transfers, Inventory, Stores/invoices, Fuel, Utilities, Connections and Settings. These are sample-data renders, not in-game screenshots; game-font appearance and live interaction still need a user check.

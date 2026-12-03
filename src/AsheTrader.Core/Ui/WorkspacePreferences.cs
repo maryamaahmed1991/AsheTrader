@@ -23,6 +23,7 @@ public sealed class WorkspacePreferences
     public string InvoiceStoreUrl { get; set; } = "";
     public int Accent { get; set; } = 3;
     public bool DarkMode { get; set; }
+    public int TextSize { get; set; } = 1; // Comfortable by default; local presentation only.
     public bool HighContrast { get; set; }
     public ConnectionSetupProgress ConnectionSetup { get; set; } = new();
 
@@ -48,6 +49,7 @@ public sealed class WorkspacePreferences
         CollapsedProviderWorlds ??= [];
         InvoiceSide = Math.Clamp(InvoiceSide, -1, 1);
         Accent = Math.Clamp(Accent, 0, 4);
+        TextSize = Math.Clamp(TextSize, 0, 2);
     }
 }
 

@@ -33,11 +33,16 @@ internal static partial class TraderStyle
     private static bool highContrast;
     internal const float ControlHeight = 34;
     internal const float Radius = 10;
-    internal static float Scale => ImGuiHelpers.GlobalScale;
+    internal static float TextScale { get; private set; } = 1;
+    internal static Func<IDisposable>? PushHeadingFont { get; set; }
+    internal static readonly string[] TextSizeNames = ["Standard", "Comfortable", "Large"];
+    internal static float FontPixels(int size) => size switch { 0 => 18, 2 => 23, _ => 20 };
+    internal static float Scale => ImGuiHelpers.GlobalScale * TextScale;
     internal static float Px(float value) => value * Scale;
     private static readonly Stack<bool> Sections = [];
-    internal static ThemeScope Theme(int accent = 3, bool contrast = false, bool darkMode = false)
+    internal static ThemeScope Theme(int accent = 3, bool contrast = false, bool darkMode = false, int textSize = 1)
     {
+        TextScale = FontPixels(textSize) / 17f;
         DarkMode = darkMode;
         Accent = Accents[Math.Clamp(accent, 0, Accents.Length - 1)];
         highContrast = contrast;
@@ -45,8 +50,12 @@ internal static partial class TraderStyle
     }
     internal static void Section(string title, string? subtitle = null)
     {
-        // Keep native font metrics, keyboard scale and clipping predictable.
-        ImGui.TextColored(Text, title);
+        using (PushHeadingFont?.Invoke())
+        {
+            ImGui.PushStyleColor(ImGuiCol.Text, Text);
+            ImGui.TextWrapped(title);
+            ImGui.PopStyleColor();
+        }
         if (!string.IsNullOrWhiteSpace(subtitle))
         {
             ImGui.PushStyleColor(ImGuiCol.Text, Muted);

@@ -12,7 +12,13 @@ internal static partial class TraderStyle
         if (TraderStyle.Toggle("Dark mode", ref darkMode)) { preferences.DarkMode = darkMode; save(); }
         TraderStyle.NextAction(180);
         if (TraderStyle.SecondaryButton("Use default appearance"))
-        { preferences.DarkMode = false; preferences.Accent = 3; preferences.HighContrast = false; save(); }
+        { preferences.DarkMode = false; preferences.Accent = 3; preferences.HighContrast = false; preferences.TextSize = 1; save(); }
+        ImGui.Spacing();
+        TraderStyle.Section("Text size", "Applies to every workspace, table, menu and help popup.");
+        var textSize = preferences.TextSize;
+        if (TraderStyle.Segmented("TextSize", TraderStyle.TextSizeNames, ref textSize))
+        { preferences.TextSize = textSize; save(); }
+        ImGui.TextWrapped("Comfortable is the default. Your Dalamud UI scale still applies on top.");
         ImGui.Spacing();
         TraderStyle.Section("Accent color", "Applied across every workspace");
         var accent = preferences.Accent;
@@ -34,7 +40,13 @@ internal static partial class TraderStyle
         var p = ImGui.GetCursorScreenPos();
         var measured = ImGui.CalcTextSize(text);
         scale = Math.Min(scale, ImGui.GetContentRegionAvail().X / Math.Max(1, measured.X));
-        scale = Math.Max(.5f, scale);
+        if (scale < 1)
+        {
+            ImGui.PushStyleColor(ImGuiCol.Text, color);
+            ImGui.TextWrapped(text);
+            ImGui.PopStyleColor();
+            return;
+        }
         ImGui.GetWindowDrawList().AddText(ImGui.GetFont(), ImGui.GetFontSize() * scale, p, ImGui.GetColorU32(color), text);
         ImGui.Dummy(new(measured.X * scale, ImGui.GetTextLineHeight() * scale));
     }

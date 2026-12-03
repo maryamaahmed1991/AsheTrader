@@ -25,7 +25,7 @@ internal sealed class WorkspaceShell
         if (TraderStyle.SecondaryButton("Go to…", new(-1, 32))) OpenSearch();
         TraderStyle.Tooltip("Quick navigation · Ctrl+K while this window is focused");
         ImGui.Dummy(new(0, TraderStyle.Px(8)));
-        if (ImGui.BeginChild("NavigationItems", new(0, Math.Max(TraderStyle.Px(100), ImGui.GetContentRegionAvail().Y - TraderStyle.Px(80)))))
+        if (ImGui.BeginChild("NavigationItems", new(0, Math.Max(TraderStyle.Px(100), ImGui.GetContentRegionAvail().Y - (3 * ImGui.GetTextLineHeightWithSpacing() + TraderStyle.Px(18))))))
         {
             for (var i = 0; i < Areas.Length; i++)
             {

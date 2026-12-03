@@ -10,7 +10,7 @@ using Lumina.Excel.Sheets;
 
 namespace AsheTrader.Windows;
 
-public sealed class MainWindow : Window
+public sealed class MainWindow : Window, IDisposable
 {
     private readonly Plugin plugin;
     private readonly TimelinePanel timelinePanel;
@@ -30,6 +30,8 @@ public sealed class MainWindow : Window
     private List<(uint Id, string Name)>? catalog;
     private int selectedPage;
     private TraderStyle.ThemeScope? theme;
+    private readonly TraderFonts fonts;
+    private IDisposable? bodyFont;
     private readonly WorkspaceShell shell = new();
     private string characterFilter = "";
     private int manualView;
@@ -62,6 +64,8 @@ public sealed class MainWindow : Window
     public MainWindow(Plugin plugin) : base("Ashe's Trader###AsheTraderMain")
     {
         this.plugin = plugin;
+        fonts = new(Plugin.PluginInterface.UiBuilder.FontAtlas);
+        TraderStyle.PushHeadingFont = fonts.PushHeading;
         timelinePanel = new(plugin);
         ledgerPanel = new(plugin);
         selectedPage = plugin.Config.Ui.Page;
@@ -72,18 +76,31 @@ public sealed class MainWindow : Window
         fuelPanel = new FuelPanel(plugin);
         storePanel = new StorePanel(plugin);
         utilitiesPanel = new UtilitiesPanel(plugin);
-        Size = new Vector2(1080, 760);
+        Size = new Vector2(1240, 860);
         SizeCondition = ImGuiCond.FirstUseEver;
         SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(880, 620), MaximumSize = new Vector2(float.MaxValue) };
         Flags |= ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse;
     }
 
-    public override void PreDraw() => theme = TraderStyle.Theme(plugin.Config.Ui.Accent, plugin.Config.Ui.HighContrast, plugin.Config.Ui.DarkMode);
+    public override void PreDraw()
+    {
+        fonts.Select(plugin.Config.Ui.TextSize);
+        bodyFont = fonts.PushBody();
+        theme = TraderStyle.Theme(plugin.Config.Ui.Accent, plugin.Config.Ui.HighContrast, plugin.Config.Ui.DarkMode, plugin.Config.Ui.TextSize);
+    }
+
+    public void Dispose()
+    {
+        TraderStyle.PushHeadingFont = null;
+        fonts.Dispose();
+    }
 
     public override void PostDraw()
     {
         theme?.Dispose();
         theme = null;
+        bodyFont?.Dispose();
+        bodyFont = null;
     }
 
     public override void Draw()
@@ -179,7 +196,8 @@ public sealed class MainWindow : Window
             var heading = ImGui.GetCursorScreenPos();
             TraderStyle.DrawIcon(icon,heading+new Vector2(TraderStyle.Px(15),TraderStyle.Px(16)),TraderStyle.Accent,10);
             ImGui.Dummy(new(TraderStyle.Px(30),TraderStyle.Px(32))); ImGui.SameLine();
-            ImGui.AlignTextToFramePadding(); ImGui.TextUnformatted(route.Area);
+            using (fonts.PushHeading())
+            { ImGui.AlignTextToFramePadding(); ImGui.TextUnformatted(route.Area); }
             TraderStyle.Tooltip(route.Detail);
             ImGui.TableNextColumn();
             var helpIndex = selectedPage is 11 or 12 or 14 ? 5 : selectedPage;

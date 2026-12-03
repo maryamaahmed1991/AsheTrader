@@ -250,6 +250,7 @@ public sealed class Plugin : IDalamudPlugin
         Friends.Dispose();
         Fuel.Stop();
         windows.RemoveAllWindows();
+        mainWindow.Dispose();
         clientLease.Dispose();
     }
 }
