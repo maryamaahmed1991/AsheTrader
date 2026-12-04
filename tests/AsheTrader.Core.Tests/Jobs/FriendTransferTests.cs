@@ -24,6 +24,30 @@ public class FriendTransferTests
     private static WorkerCommand Receive(FriendOrder order,uint count=40)=>new(){Id=Guid.NewGuid(),JobId=order.Id,Kind=WorkerCommandKind.ReceiveBatch,
         Operation=new(){CharacterId=ulong.Parse(order.Recipient.ContentId),ItemId=10155,Quantity=count}};
     [Fact]
+    public void NewRequestUsesPublishedHoldsAndKeepsOriginalDemandForShortfallReporting()
+    {
+        var order = Order();
+        var template = new SavedTransferJob
+        {
+            Definition = new() { ItemId = 10155, Sources = [1], SourceHoldQuantity = 200 },
+            AdditionalItems = [new() { ItemId = 5110, Sources = [1], SourceHoldQuantity = 10 }]
+        };
+        var job = FriendTransferPolicy.Build(order, template, [1]);
+        Assert.Equal(200UL, job.Definition.SourceHoldQuantity);
+        Assert.Equal(10UL, job.AdditionalItems[0].SourceHoldQuantity);
+        Assert.Equal(100UL, job.Definition.Recipients[0].Quantity);
+        var plan = JobPlanner.Plan(job.Definition,
+        [
+            new() { CharacterId = 1, PeerId = order.HostPeer, BagQuantity = 250,
+                Verification = InventoryVerification.Verified, RetainerRosterVerified = true },
+            new() { CharacterId = ulong.Parse(order.Recipient.ContentId), PeerId = order.GuestPeer,
+                Verification = InventoryVerification.Verified, RetainerRosterVerified = true }
+        ]);
+        Assert.Equal(50UL, plan.AllocatedQuantity);
+        Assert.Equal(50UL, Assert.Single(plan.UnmetTargets).Missing);
+        Assert.Equal(200UL, plan.ProtectedStock[1]);
+    }
+    [Fact]
     public void BuildsOneMultiItemJobWithOnlyLocalProvidersAndRequestedRecipient()
     {
         var order=Order();var template=new SavedTransferJob{Definition=new(){ItemId=10155,Sources=[1,2,3],Recipients=[new(){CharacterId=4}]},AdditionalItems=[new(){ItemId=5110,Sources=[3,2]}],Meeting=new(){TerritoryId=1,AetheryteId=2}};

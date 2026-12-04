@@ -388,7 +388,9 @@ internal sealed class FriendTransferService : IDisposable
                 var d=publishing!.ItemDefinitions.ElementAt(publishIndex);
                 var stock=reader.Results.SelectMany(r=>r.Items).Where(i=>i.HighQuality==d.HighQuality).ToArray();
                 var total=stock.Aggregate(0UL,(sum,i)=>checked(sum+i.Quantity));
-                if(total>0)publishItems.Add(new(d.ItemId,stock[0].Name,d.HighQuality,Math.Min(total,1_000_000_000UL)));
+                // Subtract once across the selected providers. The service separately subtracts request reservations.
+                var surplus=SupplyStockPolicy.PublishableQuantity(total,d.SourceHoldQuantity);
+                if(surplus>0)publishItems.Add(new(d.ItemId,stock[0].Name,d.HighQuality,surplus));
                 if(++publishIndex<publishing.ItemDefinitions.Count()){BeginCache();return;}
                 var snapshot=publishing;publishing=null;var items=publishItems.ToArray();var access=publishingAccess!;
                 if(automaticPublication)

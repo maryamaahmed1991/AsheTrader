@@ -31,6 +31,7 @@
     <Compile Include="../../src/AsheTrader/Workflow/TransferScheduleModels.cs" Link="Production/TransferScheduleModels.cs" />
     <Compile Include="../../src/AsheTrader/Workflow/TransferScheduleQueue.cs" Link="Production/TransferScheduleQueue.cs" />
     <Compile Include="../../src/AsheTrader/Workflow/TransferCoordinator.cs" Link="Production/TransferCoordinator.cs" />
+    <Compile Include="../../src/AsheTrader/Workflow/SourceHoldGuard.cs" Link="Production/SourceHoldGuard.cs" />
     <Compile Include="../../src/AsheTrader/Workflow/ParallelPreparation.cs" Link="Production/ParallelPreparation.cs" />
     <Compile Include="../../src/AsheTrader/Workflow/AutomaticTradeRecovery.cs" Link="Production/AutomaticTradeRecovery.cs" />
     <Compile Include="../../src/AsheTrader/Workflow/AutomaticRelays.cs" Link="Production/AutomaticRelays.cs" />

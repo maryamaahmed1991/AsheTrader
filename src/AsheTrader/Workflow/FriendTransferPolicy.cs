@@ -26,6 +26,7 @@ public static class FriendTransferPolicy
             if(sources.Count==0||line.Quantity==0||line.Quantity>1_000_000_000)throw new InvalidDataException("Invalid requested stock or supplying characters.");
             definitions.Add(new(){Id=definitions.Count==0?order.Id:Guid.NewGuid(),Name=$"Friend delivery to {order.Recipient.Name}",
                 ItemId=line.ItemId,HighQuality=line.HighQuality,QuantityMode=JobQuantityMode.DeliverAmount,Sources=sources,
+                SourceHoldQuantity=selected.SourceHoldQuantity,
                 Recipients=[new(){CharacterId=recipient,Quantity=line.Quantity}]});
         }
         if(definitions.Select(x=>(x.ItemId,x.HighQuality)).Distinct().Count()!=definitions.Count)throw new InvalidDataException("Duplicate requested item.");

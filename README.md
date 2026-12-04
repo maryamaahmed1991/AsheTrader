@@ -4,6 +4,14 @@ Dalamud API 15 / .NET 10 plugin for two-account item transfers between game inst
 
 This is a development build with automated coverage for planning, journals, LAN transport and coordinator behavior. The new fuel queue still needs in-game validation of supplier travel, purchases and repeated deposits. The development agent has not performed live game actions.
 
+## Version 0.12.2.0 — Personal stock holds
+
+**Stores → My stock → Items & prices** adds a **Hold** column. Set the quantity to keep for yourself, then **Review & publish changes**. Hold applies once across that item's selected providers on this supplying client; Normal and HQ have separate holds. A quantity of 0 keeps the previous behavior.
+
+With 5,000 in stock and 1,000 on Hold, the Shop offers 4,000 before outstanding request reservations. Fully held items are omitted from the offer. Automatic count refresh uses the last published hold, and delivery planning protects it when current cached stock is lower than the earlier publication. Existing requests must finish or be cancelled before changing the published supply. Other supplying clients have their own holds. No Worker or database update is required.
+
+Stock still comes from inventory caches: changes outside the plugin that have not reached those caches cannot be accounted for yet. See [friend deliveries](docs/friend-deliveries.md) for setup and validation.
+
 ## Version 0.12.1.0 — Clearer boundaries and compact headers
 
 Ledger → Items now has one saved-list dropdown with **Edit** on its right. The editor holds naming, item filters, creation and deletion; **Save & use** applies the edits together, while **Cancel** discards them. Lists remain view filters and never delete recorded history.

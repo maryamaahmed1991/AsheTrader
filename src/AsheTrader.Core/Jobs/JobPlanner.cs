@@ -100,6 +100,7 @@ public static class JobPlanner
             var stock = byCharacter[sourceId].TotalQuantity;
             plan.SourceBudgets[sourceId] = stock - plan.ProtectedStock.GetValueOrDefault(sourceId);
         }
+        ProtectSourceHold(definition, plan);
 
         var available = new Dictionary<ulong, ulong>(plan.SourceBudgets);
         foreach (var recipient in definition.Recipients)
@@ -140,6 +141,28 @@ public static class JobPlanner
                 plan.UnmetTargets.Add(new UnmetTarget { CharacterId = recipient.CharacterId, Requested = requested.Value, Allocated = allocated });
         }
         return plan;
+    }
+
+    private static void ProtectSourceHold(TransferJobDefinition definition, TransferPlan plan)
+    {
+        var remaining = definition.SourceHoldQuantity;
+        // A source that is also a recipient may already retain stock. It counts toward
+        // the aggregate minimum; never reserve the same units twice or lower its protection.
+        foreach (var source in definition.Sources)
+            remaining -= Math.Min(remaining, plan.ProtectedStock.GetValueOrDefault(source));
+        if (remaining == 0) return;
+
+        // Leave small providers untouched where possible so the surplus can be collected
+        // from fewer, larger providers. This distribution is stable across selection order.
+        foreach (var source in definition.Sources.OrderBy(id => plan.SourceBudgets[id]).ThenBy(id => id))
+        {
+            var held = Math.Min(remaining, plan.SourceBudgets[source]);
+            if (held == 0) continue;
+            plan.SourceBudgets[source] -= held;
+            plan.ProtectedStock[source] = checked(plan.ProtectedStock.GetValueOrDefault(source) + held);
+            remaining -= held;
+            if (remaining == 0) break;
+        }
     }
 
     private static bool SameWorld(string left, string right) => !string.IsNullOrWhiteSpace(left)
@@ -188,7 +211,7 @@ internal static class JobModelCopies
     public static TransferJobDefinition Definition(TransferJobDefinition definition) => new()
     {
         Id = definition.Id, Name = definition.Name, ItemId = definition.ItemId, HighQuality = definition.HighQuality,
-        QuantityMode = definition.QuantityMode, Sources = [.. definition.Sources],
+        QuantityMode = definition.QuantityMode, Sources = [.. definition.Sources], SourceHoldQuantity = definition.SourceHoldQuantity,
         Recipients = definition.Recipients.Select(rule => new RecipientRule { CharacterId = rule.CharacterId, Quantity = rule.Quantity }).ToList(),
         RelayCharacters = new(definition.RelayCharacters),
     };

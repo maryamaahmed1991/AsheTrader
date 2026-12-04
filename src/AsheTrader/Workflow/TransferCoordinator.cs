@@ -744,7 +744,12 @@ public sealed partial class WorkflowService
                 break;
             case CoordinatorStep.TravelReceiver: Perform(leg.ReceiverId, GameOperationKind.TravelMeeting, CoordinatorStep.PreviewBatch, destination: run.EffectiveMeeting ?? run.Job.Meeting); break;
             case CoordinatorStep.PreviewBatch:
-                if (run.Pending.Count == 0) Issue(leg.SenderPeerId, Command(leg.SenderId, GameOperationKind.Inspect, run.DesiredQuantity, workerKind: WorkerCommandKind.PreviewBatch));
+                if (run.Pending.Count == 0)
+                {
+                    run.DesiredQuantity = SourceHoldBatchQuantity(run.Journal.Plan, run.LegIndex, leg.SenderId,
+                        run.SenderBagQuantity, run.DesiredQuantity, run.Snapshots, run.Withdrawn, run.Deposited);
+                    Issue(leg.SenderPeerId, Command(leg.SenderId, GameOperationKind.Inspect, run.DesiredQuantity, workerKind: WorkerCommandKind.PreviewBatch));
+                }
                 else if (run.Pending[0].Response is { } preview)
                 {
                     if (!preview.Success || preview.Quantity == 0 || preview.Quantity > run.DesiredQuantity) throw new InvalidOperationException(preview.Error.Length > 0 ? preview.Error : "Invalid batch preview.");

@@ -15,12 +15,20 @@ The friend needs AutoRetainer, Allagan Tools, Lifestream and vnavmesh installed 
 ## Supplying PC
 
 1. Keep this PC's existing publisher credential in Stores. Each supplying PC needs its own publisher credential.
-2. Open **My stock → 1 Providers**, name the supply profile and select provider characters. **Select All** and **Select None** apply to this PC's roster; the filter helps find individual characters or worlds.
-3. Choose **Next: choose items**, search for items and select Normal or HQ. Each item uses all selected providers by default. Expand an item to choose a smaller set of providers for that item. In **3 Publish**, stand at an outdoor meeting spot with a main aetheryte and click **Record my current location**, then **Publish delivery stock** (or **Refresh & publish stock**). The meeting world is chosen automatically. Allagan Tools supplies carried and retainer stock; publication does not log in characters. Missing caches block publication.
+2. Open **My stock → Providers** and select provider characters. Search and world groups help find characters; bulk selection applies to matching rows. The supply profile name is in **Settings**.
+3. In **Items & prices**, add items and select Normal or HQ. Each item uses all selected providers by default; select its row to choose a smaller set. Enter a **Hold** quantity to keep personal stock, and optionally set a unit price. In **Settings**, record an outdoor meeting spot with a main aetheryte, then **Review & publish changes**. The meeting world is chosen automatically. Allagan Tools supplies carried and retainer stock; publication does not log in characters. Missing caches block publication.
 4. Use **Manage who can request** to go directly to **People & PCs** and grant a specific friend access to a supplying PC. New friends see no items until you choose their access.
 5. Enable **Allow deliveries while this PC is idle** in My stock. Publication alone does not enable game actions. Keep the game and plugin running.
 
-No saved transfer job or recipient is needed to configure supplies. Draft selections are saved independently and do not change the published profile until you publish again. Existing 0.7.0.0 profiles carry over, including item-specific providers and meeting points. Requests with existing reservations must finish or be cancelled before replacing stock. Supply settings are independent on each PC. Publish again after inventory changes or a delivery to refresh available counts.
+No saved transfer job or recipient is needed to configure supplies. Draft selections are saved independently and do not change the published profile until you publish again. Existing profiles carry over, including item-specific providers and meeting points; missing Hold values default to 0. Requests with existing reservations must finish or be cancelled before replacing stock. Supply settings are independent on each client. **Refresh counts** and automatic stock refresh use the last published selection and holds without applying draft edits.
+
+### Personal stock holds
+
+**Hold** is a minimum to retain across an item's selected providers on this supplying client, not an amount to keep on every character. Normal and HQ are independent. For example, 5,000 cached items with a 1,000 hold publishes 4,000; 700 already reserved for requests leaves 3,300 available. Items whose stock is at or below their hold are omitted from the published offer. A hold larger than current stock does not generate a request to restock it.
+
+Hold edits are local drafts until **Review & publish changes** succeeds. The review lists old and new amounts. Other supplying clients keep their own holds; set them separately. Available counts and automatic refresh continue using confirmed published settings. The request service subtracts reservations after the hold, so reserved quantities are not deducted twice.
+
+Delivery planning applies the published hold to the current discovered provider stock and reports a shortfall if there is less surplus than the original request. Smaller providers are retained first where possible to reduce visits. Execution also checks existing carried-stock observations before sending; it does not add scans between trades. Unobserved changes in cached storage remain a limitation, so a cache estimate cannot guarantee an exact live balance after unrelated manual actions.
 
 The **Not published**, **Unpublished changes**, and **Published** badges describe your stock selection. Shop uses this single publication. There is no separate catalogue editor or mode. Legacy catalogue data is retained for older clients, but does not grant request permission or contribute to this Shop.
 

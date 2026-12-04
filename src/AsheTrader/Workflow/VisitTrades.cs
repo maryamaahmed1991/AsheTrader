@@ -58,6 +58,9 @@ public sealed partial class WorkflowService
             var quantity = (uint)Math.Min(Math.Min(line.MaximumQuantity, ledger.RemainingForLeg(line.AllocationId, line.LegIndex)),
                 Math.Min((ulong)line.SenderBagQuantity, cap));
             if (quantity == 0) continue;
+            quantity = SourceHoldBatchQuantity(item.Journal!.Plan, line.LegIndex, visit.SenderId,
+                line.SenderBagQuantity, quantity, item.Snapshots, item.Withdrawn, item.Deposited,
+                item.PackedCargo.GetValueOrDefault(visit.SenderId));
             if (knownSlots)
             {
                 var needSlots = quantity > merge ? ((ulong)quantity - merge + line.StackSize - 1) / line.StackSize : 0;

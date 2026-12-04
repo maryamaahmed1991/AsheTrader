@@ -4,6 +4,41 @@ namespace AsheTrader.Core.Tests.Jobs;
 
 public class FriendSupplyProfileTests
 {
+    [Fact]
+    public void HoldsPersistThroughPublishingAndDraftChangesStayIsolated()
+    {
+        var profile = Profile();
+        profile.Items[0].HoldQuantity = 5000;
+        profile.Items[1].HoldQuantity = ulong.MaxValue;
+        var published = profile.ToTemplate([11, 22]);
+        var restored = Newtonsoft.Json.JsonConvert.DeserializeObject<SavedTransferJob>(
+            Newtonsoft.Json.JsonConvert.SerializeObject(published))!;
+        Assert.Equal(5000UL, restored.Definition.SourceHoldQuantity);
+        Assert.Equal(ulong.MaxValue, restored.AdditionalItems[0].SourceHoldQuantity);
+        var draft = FriendSupplyProfile.FromLegacy(restored);
+        Assert.True(draft.MatchesPublished(restored));
+        Assert.Equal(ulong.MaxValue, draft.Items[1].HoldQuantity);
+        draft.Items[0].HoldQuantity = 9000;
+        Assert.False(draft.MatchesPublished(restored));
+        draft.RestoreProviders(FriendSupplyProfile.FromLegacy(restored));
+        Assert.Equal(9000UL, draft.Items[0].HoldQuantity);
+        Assert.Equal(5000UL, restored.Definition.SourceHoldQuantity);
+        Assert.Equal(5000UL, published.Definition.SourceHoldQuantity);
+    }
+
+    [Fact]
+    public void ExistingSavedProfilesHaveZeroHoldAndQualityHoldsAreIndependent()
+    {
+        var legacy = Newtonsoft.Json.JsonConvert.DeserializeObject<FriendSupplyItem>("{\"ItemId\":10155}")!;
+        Assert.Equal(0UL, legacy.HoldQuantity);
+        var profile = Profile();
+        profile.Items[0].HoldQuantity = 100;
+        profile.Items.Add(new() { ItemId = 10155, HighQuality = true, HoldQuantity = 7 });
+        var definitions = profile.ToTemplate([11, 22]).ItemDefinitions.ToArray();
+        Assert.Equal(100UL, definitions.Single(d => d.ItemId == 10155 && !d.HighQuality).SourceHoldQuantity);
+        Assert.Equal(7UL, definitions.Single(d => d.ItemId == 10155 && d.HighQuality).SourceHoldQuantity);
+    }
+
     private static FriendSupplyProfile Profile() => new()
     {
         Providers = [11, 22], Items = [new() { ItemId = 10155 }, new() { ItemId = 5110, Providers = [22] }],

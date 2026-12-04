@@ -305,8 +305,16 @@ public sealed class TransferJobLedger
             if (journal.Plan.Definition.QuantityMode == JobQuantityMode.RestockToTotal)
             {
                 var protectedStock = journal.Plan.ProtectedStock.GetValueOrDefault(recipient.CharacterId);
-                if (protectedStock > cap) throw new InvalidDataException("Protected stock exceeds the recipient's total-stock target.");
-                cap -= protectedStock;
+                if (protectedStock > cap)
+                {
+                    // A selected source can retain surplus above its restock target for a
+                    // personal hold. This does not increase the quantity it may receive.
+                    if (!journal.Plan.Definition.Sources.Contains(recipient.CharacterId)
+                        || protectedStock - cap > journal.Plan.Definition.SourceHoldQuantity)
+                        throw new InvalidDataException("Protected stock exceeds the recipient's total-stock target.");
+                    cap = 0;
+                }
+                else cap -= protectedStock;
             }
             if (allocated > cap) throw new InvalidDataException("Allocations exceed a recipient's configured quantity.");
         }

@@ -46,7 +46,8 @@ public sealed class FriendSupplyProfile
         foreach(var item in Items)
         {
             var definition=definitions.SingleOrDefault(d=>d.ItemId==item.ItemId&&d.HighQuality==item.HighQuality);
-            if(definition==null||!(item.Providers??Providers).ToHashSet().SetEquals(definition.Sources))return false;
+            if(definition==null||item.HoldQuantity!=definition.SourceHoldQuantity
+                ||!(item.Providers??Providers).ToHashSet().SetEquals(definition.Sources))return false;
         }
         var location=template.Meeting;
         return Meeting.WorldId==location.WorldId&&Meeting.TerritoryId==location.TerritoryId&&Meeting.AetheryteId==location.AetheryteId
@@ -65,7 +66,7 @@ public sealed class FriendSupplyProfile
             Meeting = CopyMeeting(template.Meeting),
             Items = definitions.Select(d => new FriendSupplyItem
             {
-                ItemId = d.ItemId, HighQuality = d.HighQuality,
+                ItemId = d.ItemId, HighQuality = d.HighQuality, HoldQuantity = d.SourceHoldQuantity,
                 Providers = d.Sources.ToHashSet().SetEquals(providers) ? null : d.Sources.Distinct().ToList()
             }).ToList()
         };
@@ -92,7 +93,7 @@ public sealed class FriendSupplyProfile
             return new TransferJobDefinition
             {
                 Name = Name.Trim(), ItemId = item.ItemId, HighQuality = item.HighQuality,
-                Sources = selected.ToList(), QuantityMode = JobQuantityMode.MoveAll,
+                Sources = selected.ToList(), QuantityMode = JobQuantityMode.MoveAll, SourceHoldQuantity = item.HoldQuantity,
                 Recipients = []
             };
         }).ToArray();
@@ -112,6 +113,8 @@ public sealed class FriendSupplyItem
 {
     public uint ItemId { get; set; }
     public bool HighQuality { get; set; }
+    /// <summary>Personal stock kept across this item's selected providers, once per supplying client.</summary>
+    public ulong HoldQuantity { get; set; }
     // Null uses every provider in the profile; an explicit list narrows this item only.
     public List<ulong>? Providers { get; set; }
 }
