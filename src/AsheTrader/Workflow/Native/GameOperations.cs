@@ -42,6 +42,9 @@ public sealed class GameOperationResult
     public Guid Id { get; set; }
     public bool Success { get; set; }
     public string Error { get; set; } = string.Empty;
+    // A bounded startup recovery failed or found UI that must be reviewed locally.
+    // Older workers omit this optional field and retain the existing retry behavior.
+    public bool RequiresOperatorAttention { get; set; }
     public ulong CharacterId { get; set; }
     public uint BagQuantity { get; set; }
     // Live position only; zero for cache-only observations or older workers.

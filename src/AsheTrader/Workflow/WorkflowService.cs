@@ -544,8 +544,12 @@ public sealed partial class WorkflowService : IDisposable
             response.NeverStarted = true;
         activeWorker.Response = response;
         var destination = activeReplyPeer;
+        var requiresAttention = IsOperatorAttentionFailure(activeWorker.Command, response);
         SaveWorkers(activeWorker!); // An acknowledgment never precedes durable completion.
         activeWorker = null;
+        // Clear the worker first: holding recovery may pause the coordinator and stop
+        // native execution. It must not recursively complete this same worker.
+        if (requiresAttention) BlockAutomaticFriendRecovery(response.Error);
         Reply(destination, response);
     }
 

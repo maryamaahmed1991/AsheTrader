@@ -101,6 +101,9 @@ public sealed partial class GameWorkflowExecutor
         teleportRequest.Reset();
         statusBeforeCutscene = string.Empty;
         conditionalInnSkipMode = false;
+        retainerListExit.Reset();
+        startupRetainerListExitEntered = false;
+        startupRequiresAttention = false;
         operationStarted = Environment.TickCount64;
         lastDiagnosticState = string.Empty;
         Trace($"operation begin; kind={command.Kind}; character={command.CharacterId}; name={NativeRetainers.DiagnosticText(command.CharacterName)}; world={NativeRetainers.DiagnosticText(command.World)}; item={command.ItemId}; hq={command.HighQuality}; quantity={command.Quantity}");
@@ -237,6 +240,7 @@ public sealed partial class GameWorkflowExecutor
                 movementConfirmation?.Suspend(pausedFor.Value);
                 saddlebagConfirmation?.Suspend(pausedFor.Value);
                 teleportRequest.Suspend(pausedFor.Value);
+                retainerListExit.Suspend(pausedFor.Value);
                 if (relogIdleSince.HasValue) relogIdleSince += pausedFor.Value;
                 if (worldTravelIdleSince.HasValue) worldTravelIdleSince += pausedFor.Value;
                 Status = statusBeforeCutscene;
@@ -258,7 +262,11 @@ public sealed partial class GameWorkflowExecutor
                 }
             }
             if (NativeRetainers.HasUnrelatedModal && stage is not Stage.WaitLogin and not Stage.WaitWorld and not Stage.WaitInn)
+            {
+                if (stage == Stage.Begin && (startupRetainerListExitEntered || StartupWindowVisible("RetainerList")))
+                    startupRequiresAttention = true;
                 throw new InvalidOperationException("An unrelated trade or confirmation dialog interrupted the operation.");
+            }
 
             switch (stage)
             {
@@ -417,6 +425,7 @@ public sealed partial class GameWorkflowExecutor
         }
         catch (Exception ex)
         {
+            if (stage == Stage.Begin && startupRetainerListExitEntered) startupRequiresAttention = true;
             Trace($"operation exception; type={ex.GetType().Name}; message={NativeRetainers.DiagnosticText(ex.Message)}");
             Plugin.Log.Warning(ex, "Workflow operation stopped");
             Finish(false, ex.Message);
@@ -425,6 +434,13 @@ public sealed partial class GameWorkflowExecutor
 
     private void Begin()
     {
+        // A completed AR task can leave its top-level bell list open. Close only that
+        // idle list and observe the interaction ending before login/inspection/travel.
+        // Never act on another character's UI for a non-login operation.
+        if (operation!.Kind != GameOperationKind.Login
+            && (!PlayerReady || Plugin.PlayerState.ContentId != operation.CharacterId))
+            throw new InvalidOperationException("The required character is not logged in and ready.");
+        if (!PrepareExistingRetainerList()) return;
         if (operation!.Kind == GameOperationKind.Login)
         {
             if (PlayerReady && Plugin.PlayerState.ContentId == operation.CharacterId) { Finish(true); return; }
@@ -453,14 +469,7 @@ public sealed partial class GameWorkflowExecutor
         if (operation.Kind is GameOperationKind.Withdraw or GameOperationKind.Deposit)
             SaveStorageCheckpoint(NativeRetainers.ReadBags(operation.ItemId, operation.HighQuality).Quantity, 0, 0);
         if (state.Ready && operation.Kind is GameOperationKind.ScanRetainers or GameOperationKind.Withdraw or GameOperationKind.Deposit)
-        {
-            var suppressed = Plugin.PluginInterface.GetIpcSubscriber<bool>("AutoRetainer.GetSuppressed").InvokeFunc();
-            if (!suppressed)
-            {
-                Plugin.PluginInterface.GetIpcSubscriber<bool, object>("AutoRetainer.SetSuppressed").InvokeAction(true);
-                restoreArSuppression = true;
-            }
-        }
+            AcquireAutoRetainerSuppression();
         if (LifestreamBusy()) throw new InvalidOperationException("Lifestream is already busy.");
         if (operation.Kind == GameOperationKind.TravelMeeting)
         {
@@ -775,6 +784,7 @@ public sealed partial class GameWorkflowExecutor
         var result = new GameOperationResult
         {
             Id = op.Id, Success = success, Error = error, CharacterId = op.CharacterId, MovedQuantity = moved, MovementUncertain = movementUncertain,
+            RequiresOperatorAttention = !success && startupRequiresAttention,
             StorageCheckpoint = storageCheckpoint,
             RetainerRosterVerified = success && rosterLoaded && observed.Count == roster.Count && (op.Kind != GameOperationKind.Deposit || op.AllowedRetainerIds.Length == 0),
             Retainers = observed.ToList(), ObservedAt = DateTimeOffset.UtcNow,
@@ -915,6 +925,8 @@ public sealed partial class GameWorkflowExecutor
             Trace($"snapshot reason={NativeRetainers.DiagnosticText(reason)}; stage={stage}; stageElapsedMs={(operation == null ? 0 : now - stageStarted)}; operationElapsedMs={(operation == null ? 0 : now - operationStarted)}; loggedIn={Plugin.ClientState.IsLoggedIn}; currentCharacter={Plugin.PlayerState.ContentId}; territory={Plugin.ClientState.TerritoryType}; currentWorld={CurrentWorld}; homeWorld={HomeWorld}; playerReady={PlayerReady}; moved={moved}; movementIssued={movementIssued}; ownsAR={ownsRelog}; suppressesAR={restoreArSuppression}; ownsLS={ownsLifestream}; ownsNav={ownsNavigation}");
             if (stage == Stage.Saddlebags)
                 Trace($"saddlebags unlocked={NativeSaddlebags.Unlocked}; open={NativeSaddlebags.Open}; visible={NativeSaddlebags.Visible}; openAttempts={saddlebagOpening.Attempts}; interactionBlocked={NativeRetainers.BellInteractionBlocked}; loaded={NativeSaddlebags.Loaded}; silentReadReady={saddlebagReadSession.CanReadSilently}; premium={NativeSaddlebags.Premium}; pending={NativeSaddlebags.Pending}; target={operation?.Quantity}; conservedTotal={operation?.CargoExpectedTotal}; observed={saddlebagObservation?.Quantity}; waitingMove={saddlebagConfirmation != null}");
+            if (retainerListExit.Started)
+                Trace($"startup retainer-list exit attempts={retainerListExit.Attempts}; requiresAttention={startupRequiresAttention}; reason={NativeRetainers.DiagnosticText(retainerListExit.Reason)}");
             var expected = operation != null && retainerIndex >= 0 && retainerIndex < roster.Count ? CurrentRetainer : null;
             uint? menuRow = stage is Stage.QuitRetainer or Stage.WaitListAgain ? 2383U
                 : stage is Stage.WaitRetainer or Stage.OpenInventory or Stage.WaitInventory ? 2378U : null;

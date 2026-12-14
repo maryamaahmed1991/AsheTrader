@@ -93,6 +93,9 @@ public sealed class PendingCommand
     public bool InventoryAdjustmentApplied { get; set; }
     public uint? AppliedStorageQuantity { get; set; }
     public bool StorageRecoveryRequested { get; set; }
+    // Resume acknowledges this command's startup stop; its saved reply may still
+    // be queried to retire the original operation before fresh preparation.
+    public bool OperatorAttentionAcknowledged { get; set; }
     public int CargoRecoveryAttempts { get; set; }
     // Null means the active item; a value identifies a completed item whose received stock is being stored.
     public int? InventoryItemIndex { get; set; }

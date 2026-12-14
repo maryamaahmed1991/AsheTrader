@@ -4,6 +4,12 @@ Dalamud API 15 / .NET 10 plugin for two-account item transfers between game inst
 
 This is a development build with automated coverage for planning, journals, LAN transport and coordinator behavior. The new fuel queue still needs in-game validation of supplier travel, purchases and repeated deposits. The development agent has not performed live game actions.
 
+## Version 0.12.2.1 — Resume past an idle retainer list
+
+Transfer preparation now closes an idle top-level summoning-bell list before logging in, inspecting inventory or travelling. It waits for AutoRetainer and Lifestream to be idle, temporarily suppresses AutoRetainer while closing, and confirms that the list and bell interaction have both ended. The ordinary path adds no wait when no list is open.
+
+Closing is bounded to three attempts over twenty seconds. An unrelated menu, quantity/confirmation window or unsuccessful cleanup requests attention instead of letting a friend delivery retry the same blocker indefinitely. Existing explicit pauses remain paused. Update both delivery clients, then continue a deliberately paused request from Stores → Activity. No Worker or database update is needed.
+
 ## Version 0.12.2.0 — Personal stock holds
 
 **Stores → My stock → Items & prices** adds a **Hold** column. Set the quantity to keep for yourself, then **Review & publish changes**. Hold applies once across that item's selected providers on this supplying client; Normal and HQ have separate holds. A quantity of 0 keeps the previous behavior.

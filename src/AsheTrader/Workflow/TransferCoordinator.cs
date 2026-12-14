@@ -134,6 +134,9 @@ public sealed partial class WorkflowService
             throw new InvalidOperationException("Wait for the local operation to stop before resuming.");
         if (Run is not { Paused: true, Step: not CoordinatorStep.Finished }) return;
         error = "";
+        foreach (var pending in Run.Pending)
+            if (pending.Response is { } response && IsOperatorAttentionFailure(pending.Command, response))
+                pending.OperatorAttentionAcknowledged = true;
         if (Run.Step == CoordinatorStep.ScheduledStart)
         {
             if (RemoteRoster!.ProtocolVersion < 5) throw new InvalidOperationException("Update both PCs before resuming scheduled AR preparation.");
@@ -344,6 +347,12 @@ public sealed partial class WorkflowService
             }
         }
         SaveRun();
+        if (!pending.OperatorAttentionAcknowledged && IsOperatorAttentionFailure(pending.Command, response))
+        {
+            BlockAutomaticFriendRecovery(response.Error);
+            if (!Run!.Paused) Pause(response.Error);
+            return;
+        }
         if (!response.Ready && !response.Success && !response.OperatorReviewed && !response.AutoReconciled
             && pending.Command.Kind is WorkerCommandKind.SendBatch or WorkerCommandKind.ReceiveBatch)
         {
@@ -361,6 +370,13 @@ public sealed partial class WorkflowService
             }
         }
     }
+
+    private static bool IsOperatorAttentionFailure(WorkerCommand command, WorkerResponse response) =>
+        command.Kind == WorkerCommandKind.Game && response.CommandId == command.Id
+        && !response.Ready && !response.Success && !response.OperatorReviewed && !response.AutoReconciled
+        && response.Observation is { Success: false, RequiresOperatorAttention: true } observation
+        && observation.Id == command.Operation.Id && observation.Id == command.Id
+        && observation.CharacterId == command.Operation.CharacterId;
 
     private bool Perform(ulong characterId, GameOperationKind kind, CoordinatorStep next, Action<GameOperationResult>? apply = null,
         uint quantity = 0, TravelLocation? destination = null, int? inventoryItemIndex = null)
