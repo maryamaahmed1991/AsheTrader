@@ -1,5 +1,7 @@
 using System.Numerics;
 using AsheTrader.Core.Store;
+using AsheTrader.Core.Ui;
+using AsheTrader.Store;
 using AsheTrader.Workflow;
 using Dalamud.Bindings.ImGui;
 
@@ -189,20 +191,25 @@ internal sealed partial class StorePanel
         }
         if (TraderStyle.BeginCard("CurrentStoreDelivery"))
         {
-            var paused = service.NeedsReconnect;
-            var recovering = !paused && (!plugin.Workflow.Connected || service.Supplying && plugin.Workflow.Run is { Paused: true, Step: not CoordinatorStep.Finished });
-            TraderStyle.Badge(paused ? service.PausedByUser?"PAUSED":"NEEDS ATTENTION" : recovering?"RECOVERING":active.State.ToUpperInvariant(), paused ? TraderStyle.Gold : TraderStyle.Accent);
+            var presentation = FriendDeliveryStatus.Read(service, plugin.Workflow);
+            TraderStyle.Badge(presentation.Label, presentation.State is ActivityState.Attention or ActivityState.Paused ? TraderStyle.Gold
+                : presentation.State == ActivityState.Waiting ? TraderStyle.Muted : TraderStyle.Accent);
             ImGui.TextWrapped($"{(service.Supplying ? "Supplying" : "Receiving")} · {active.Recipient.Name}@{active.Recipient.World}");
-            ImGui.TextWrapped(service.Supplying && plugin.Workflow.FriendDeliveryConnected ? plugin.Workflow.Status : service.Status);
-            if(recovering) ImGui.TextWrapped("Waiting for both PCs, then reconciling and continuing automatically. No button press is needed.");
-            if(service.RecoveryAttention.Length>0)UiTone.Wrapped(UiTone.Warning,service.RecoveryAttention);
+            ImGui.TextWrapped(presentation.Detail);
             ImGui.BeginDisabled(service.Busy);
-            if (service.NeedsReconnect && TraderStyle.ActionButton(service.PausedByUser?"Continue delivery":"Retry after resolving issue")) plugin.QueueAction(service.Reconnect);
-            if (!service.NeedsReconnect && TraderStyle.ActionButton("Pause delivery")) plugin.QueueAction(()=>{plugin.Workflow.Pause("Paused by user.");service.Pause();});
-            if (active.State == "queued" && TraderStyle.ConfirmButton("CancelActiveRequest", "Cancel queued request", "Cancel this request?", "Reserved stock will become available again. Completed deliveries are retained.", "Cancel request")) plugin.QueueAction(() => service.Cancel(active));
-            if (active.State == "active" && service.Supplying && plugin.Workflow.FriendDeliveryConnected)
+            if (presentation.Finalizing)
             {
-                if (TraderStyle.ConfirmButton("EndDelivery", "End delivery safely", "End this delivery?", "Stop remaining transfers and reconcile completed movements before releasing the reservation.", "End delivery")) plugin.QueueAction(() => { plugin.Workflow.Pause("Ending friend delivery."); plugin.Workflow.EndPausedJob(); });
+                if (service.NeedsReconnect && presentation.State == ActivityState.Attention && TraderStyle.ActionButton("Retry finalization")) plugin.QueueAction(service.Reconnect);
+            }
+            else
+            {
+                if (service.NeedsReconnect && TraderStyle.ActionButton(service.PausedByUser?"Continue delivery":"Retry after resolving issue")) plugin.QueueAction(service.Reconnect);
+                if (!service.NeedsReconnect && TraderStyle.ActionButton("Pause delivery")) plugin.QueueAction(()=>{plugin.Workflow.Pause("Paused by user.");service.Pause();});
+            }
+            if (active.State == "queued" && TraderStyle.ConfirmButton("CancelActiveRequest", "Cancel queued request", "Cancel this request?", "Reserved stock will become available again. Completed deliveries are retained.", "Cancel request")) plugin.QueueAction(() => service.Cancel(active));
+            if (!presentation.Finalizing && active.State == "active" && service.Supplying && plugin.Workflow.FriendDeliveryConnected)
+            {
+                if (TraderStyle.ConfirmButton("EndDelivery", "End delivery", "End this delivery?", "Stop remaining transfers and record confirmed deliveries. Both clients confirm their actions have stopped before unused stock is released. No inventory reconciliation is required.", "End delivery")) plugin.QueueAction(() => { plugin.Workflow.Pause("Ending friend delivery."); plugin.Workflow.EndPausedJob(); });
             }
             ImGui.EndDisabled();
         }

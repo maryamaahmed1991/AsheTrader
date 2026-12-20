@@ -17,6 +17,7 @@ public sealed partial class WorkflowService
     private int friendResumeAttempts;
     private long? friendIdleSince;
     public bool FriendDeliveryConnected => friendOrder!=null;
+    public bool FriendDeliveryTransportReady => friendOrder!=null && HasAcceptedConnection;
     private bool RemoteControlAllowed => friendOrder!=null || Settings.AllowRemoteControl;
     public bool CanStartFriendDelivery => LocalReadyForJob && Run is not {Step:not CoordinatorStep.Finished}
         && !WaitingForPeer && !HasQueuedTransfer && !completionDeadline.HasValue && !plugin.CompletionHandoff.Pending
@@ -24,19 +25,48 @@ public sealed partial class WorkflowService
         && (!Connected || RemoteReadyForJob && !remoteHasUnfinishedJob);
     public bool FriendDeliveryFinished => friendOrder!=null && host && Run is {Step:CoordinatorStep.Finished}
         && Run.ScheduleOccurrenceId==friendOrder.Id && (!Run.CompletedNormally||friendCompletionChecked)
-        && !WaitingForEndStop && !completionDeadline.HasValue && !plugin.CompletionHandoff.Pending && activeWorker==null;
+        && !WaitingForEndStop && !completionDeadline.HasValue && FriendWorkerIdle;
     public bool FriendWorkerIdle => activeWorker==null && !executor.IsBusy && !plugin.Trader.IsRunning && !plugin.CompletionHandoff.Pending;
     public bool CanRestoreFriendDelivery(FriendOrder order) => LocalReadyForJob && !WaitingForPeer && !HasQueuedTransfer
         && !completionDeadline.HasValue && !plugin.CompletionHandoff.Pending
         && (Run is not {Step:not CoordinatorStep.Finished} || Run.FriendRequestId==order.Id && Run.Paused)
         && !workerRecords.Values.Any(r=>!cancelledCommands.Contains(r.Command.Id)&&r.Command.JobId!=order.Id && r.Command.Kind is WorkerCommandKind.SendBatch or WorkerCommandKind.ReceiveBatch && (r.Response==null||r.Response.Ambiguous));
 
-    private bool FriendRecoveryReady => friendOrder!=null && plugin.Friends.AutomaticRecoveryEnabled
+    private static EndedFriendRunIdentity EndedFriendIdentity(CoordinatorRun run) => new(run.RunId,
+        run.Job.Definition.Id, run.FriendRequestId, run.ScheduleOccurrenceId,
+        run.Step == CoordinatorStep.Finished, run.EndedByUser, run.CompletedNormally);
+
+    public bool IsEndedFriendDelivery(FriendOrder order) => Run is { } run
+        && FriendDeliveryCleanupPolicy.IsEndedSupplierRun(order, Settings.PeerId, EndedFriendIdentity(run));
+
+    private bool EndingFriendDelivery => friendOrder is { } order && IsEndedFriendDelivery(order);
+
+    public bool CanRestoreEndedFriendDelivery(FriendOrder order)
+    {
+        if (Run is not { } run || !IsEndedFriendDelivery(order)) return false;
+        // Reattaching this ended request only sends its durable stop and receipt.
+        // Keep every ordinary-work guard, except this run's own stop acknowledgment.
+        var idle = !Busy && !plugin.Trader.IsRunning && !plugin.Fuel.Active
+            && !plugin.FuelQueue.HasUnfinishedRun && !plugin.Utilities.HasUnfinishedRun
+            && plugin.Listings?.Busy != true && journalHealthy && !WaitingForPeer && !HasQueuedTransfer
+            && !completionDeadline.HasValue && !plugin.CompletionHandoff.Pending
+            && (friendOrder == null || friendOrder.Id == order.Id)
+            && !workerRecords.Values.Any(r => !cancelledCommands.Contains(r.Command.Id)
+                && r.Command.JobId != order.Id && r.Command.Kind is WorkerCommandKind.SendBatch or WorkerCommandKind.ReceiveBatch
+                && (r.Response == null || r.Response.Ambiguous));
+        var matchingArchive = TryGetEndedFriendStop(order, out _);
+        var unrelatedStop = endedJobs.Values.Any(e => e.Record.Outgoing && !e.Record.Acknowledged
+            && e.Record.Request.RunId != run.RunId);
+        return FriendDeliveryCleanupPolicy.CanRestoreTransport(order, Settings.PeerId,
+            EndedFriendIdentity(run), idle, matchingArchive, unrelatedStop);
+    }
+
+    private bool FriendRecoveryReady => friendOrder!=null && !EndingFriendDelivery && plugin.Friends.AutomaticRecoveryEnabled
         && journalHealthy && !friendNeedsRecoveryPreparation && FriendWorkerIdle;
 
     private void UpdateFriendRecoveryPreparation(long now)
     {
-        if(friendOrder==null||!friendNeedsRecoveryPreparation||!plugin.Friends.AutomaticRecoveryEnabled||!journalHealthy||!FriendWorkerIdle)return;
+        if(friendOrder==null||EndingFriendDelivery||!friendNeedsRecoveryPreparation||!plugin.Friends.AutomaticRecoveryEnabled||!journalHealthy||!FriendWorkerIdle)return;
         if(!Plugin.ClientState.IsLoggedIn||Plugin.ObjectTable.LocalPlayer==null) {friendIdleSince=null;return;}
         if(!plugin.AutoRetainer.TryDisableMultiMode(out var reason))
         {friendIdleSince=null;return;} // Plugin readiness may be transient during reload.
@@ -59,12 +89,14 @@ public sealed partial class WorkflowService
         if(friendOrder!=null) {if(friendOrder.Id==order.Id)return;throw new InvalidOperationException("Finish the active friend delivery first.");}
         var supplying=access.Role=="publisher";
         if(order.State!="active" || (supplying?order.HostPeer:order.GuestPeer)!=Settings.PeerId)throw new InvalidDataException("This request belongs to another PC.");
-        if(!CanStartFriendDelivery && !CanRestoreFriendDelivery(order))
+        var ending = IsEndedFriendDelivery(order);
+        if(ending ? !CanRestoreEndedFriendDelivery(order) : !CanStartFriendDelivery && !CanRestoreFriendDelivery(order))
             throw new InvalidOperationException("Finish the current job before connecting the friend delivery.");
+        if(ending) PrepareEndedFriendStop(order);
         friendPreviousHost=host;friendPreviousSuppressed=autoConnectionSuppressed;
         friendOrder=order;friendTemplate=template;host=supplying;friendCompletionChecked=false;
         remoteFriendRecoveryReady=false;friendResumeAttempts=0;friendResumeAt=Environment.TickCount64+5000;
-        friendNeedsRecoveryPreparation=true;friendIdleSince=null;
+        friendNeedsRecoveryPreparation=!ending;friendIdleSince=null;
         scanner.Stop();advertiser.Stop();peer.Stop();autoConnectionSuppressed=true;
         localDirectory.Withdraw();
         CancelItemSearch();inventorySender=null;inventoryReceiver=null;
@@ -73,6 +105,9 @@ public sealed partial class WorkflowService
     }
     public void StartFriendDelivery()
     {
+        // Ending reconnects the transport solely to stop the peer and publish the
+        // existing receipt. It never relogs, changes AR mode, or resumes the run.
+        if(EndingFriendDelivery)return;
         if(friendOrder==null||!host||!HasAcceptedConnection||RemoteRoster is not {ProtocolVersion:>=6}||!RemoteReadyForJob)return;
         if(Run?.ScheduleOccurrenceId==friendOrder.Id)
         {

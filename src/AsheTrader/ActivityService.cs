@@ -1,6 +1,7 @@
 using AsheTrader.Core;
 using AsheTrader.Core.Ui;
 using AsheTrader.Core.Store;
+using AsheTrader.Store;
 using AsheTrader.Fuel;
 using AsheTrader.Workflow;
 using Dalamud.Interface.ImGuiNotification;
@@ -94,12 +95,9 @@ internal sealed class ActivityService : IDisposable
         initializedSources.Add("Utilities");
         if (plugin.Friends.Active is { } active)
         {
-            var state = plugin.Friends.RecoveryAttention.Length > 0 ? ActivityState.Attention
-                : plugin.Friends.PausedByUser ? ActivityState.Paused
-                : !workflow.Connected ? ActivityState.Waiting
-                : workflow.Run is { Paused: true } && plugin.Friends.AutomaticRecoveryEnabled ? ActivityState.Recovering : ActivityState.Working;
+            var presentation = FriendDeliveryStatus.Read(plugin.Friends, workflow);
             Observe(new("request:" + active.Id, "Requests", "Delivery to " + active.Recipient.Name,
-                plugin.Friends.RecoveryAttention.Length > 0 ? plugin.Friends.RecoveryAttention : plugin.Friends.Status, state, now, 7, active.Id.ToString()), true);
+                presentation.Detail, presentation.State, now, 7, active.Id.ToString()), true);
         }
         foreach (var order in plugin.Friends.IncomingOrders.Concat(plugin.Friends.RequestedOrders).Concat(plugin.Billing.Activity).DistinctBy(o => o.Id))
         {

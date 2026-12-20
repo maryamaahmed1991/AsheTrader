@@ -244,7 +244,7 @@ public sealed partial class WorkflowService : IDisposable
             var now = Environment.TickCount64;
             UpdateLocalDirectory(now);
             UpdateProviderReadiness(now);
-            if(friendOrder!=null&&plugin.Friends.AutomaticRecoveryEnabled&&peer.TransportRecoveryFailure is {Length:>0} failure)
+            if(friendOrder!=null&&(plugin.Friends.AutomaticRecoveryEnabled||plugin.Friends.AutomaticFinalizationEnabled)&&peer.TransportRecoveryFailure is {Length:>0} failure)
             {plugin.Friends.HoldRecovery(failure);Pause(failure);}
             if (friendOrder == null) UpdateTrustedPairing(now);
             if (peer.SessionIdentity is { } session && connectionId != session.ConnectionId)

@@ -1,4 +1,6 @@
 using AsheTrader.Core.Store;
+using AsheTrader.Core.Ui;
+using AsheTrader.Store;
 using AsheTrader.Workflow;
 using Dalamud.Bindings.ImGui;
 
@@ -57,7 +59,7 @@ internal sealed partial class StorePanel
         {
             if (TraderStyle.SearchField("##OrderSearch", "Find a recipient, item or order…", ref orderFilter)) orderPage = 0;
             ImGui.TableNextColumn(); ImGui.SetNextItemWidth(-1);
-            if (ImGui.Combo("##OrderState", ref orderStateFilter, "All orders\0In progress\0Delivered\0Cancelled\0")) orderPage = 0;
+            if (ImGui.Combo("##OrderState", ref orderStateFilter, "All orders\0In progress\0Finished\0Cancelled\0")) orderPage = 0;
             TraderStyle.Tooltip("Filter delivery status"); ImGui.EndTable();
         }
         var filtered = orderRows.Where(o => (orderStateFilter == 0 || orderStateFilter == 1 && o.State is "queued" or "active"
@@ -81,7 +83,16 @@ internal sealed partial class StorePanel
                 if (ImGui.Selectable(order.Recipient.Name + "##" + order.Id, selectedOrder == order.Id, ImGuiSelectableFlags.SpanAllColumns)) selectedOrder = order.Id;
                 ImGui.TextDisabled(order.Recipient.World);
                 ImGui.TableNextColumn();
-                TraderStyle.Badge(OrderStateLabel(order.State), order.State == "completed" ? TraderStyle.Success : order.State == "cancelled" ? TraderStyle.Muted : TraderStyle.Accent);
+                if (CurrentOrderPresentation(order) is { } presentation)
+                    TraderStyle.Badge(presentation.Label, presentation.State is ActivityState.Attention or ActivityState.Paused ? TraderStyle.Gold
+                        : presentation.State == ActivityState.Waiting ? TraderStyle.Muted : TraderStyle.Accent);
+                else
+                {
+                    var outcome = ReadOrderReceipt(order)?.Outcome;
+                    TraderStyle.Badge(FriendDeliveryPresentation.OrderLabel(order.State, outcome),
+                        order.State == "cancelled" || order.State == "completed" && outcome == "Ended" ? TraderStyle.Muted
+                            : order.State == "completed" ? TraderStyle.Success : TraderStyle.Accent);
+                }
                 if (!wide) ImGui.TextDisabled(order.CreatedAt.ToLocalTime().ToString("g"));
                 if (wide) { ImGui.TableNextColumn(); ImGui.TextUnformatted($"{order.Items.Length} types"); ImGui.TableNextColumn(); ImGui.TextUnformatted(order.CreatedAt.ToLocalTime().ToString("g")); }
             }
@@ -95,8 +106,20 @@ internal sealed partial class StorePanel
         ImGui.PopID();
     }
 
-    private static string OrderStateLabel(string state) => state switch
-    { "queued" => "Reserved · waiting", "active" => "Delivering", "completed" => "Delivered", "cancelled" => "Cancelled", _ => state };
+    private TradeReceipt? ReadOrderReceipt(FriendOrder order)
+    {
+        if (order.Receipt is not { } json) return null;
+        if (receiptCache.TryGetValue(json, out var receipt)) return receipt;
+        if (receiptCache.Count >= 100) receiptCache.Clear();
+        try { receipt = Newtonsoft.Json.JsonConvert.DeserializeObject<TradeReceipt>(json, new Newtonsoft.Json.JsonSerializerSettings() { MaxDepth = 32, TypeNameHandling = Newtonsoft.Json.TypeNameHandling.None }); }
+        catch (Newtonsoft.Json.JsonException) { receipt = null; }
+        receiptCache[json] = receipt;
+        return receipt;
+    }
+
+    private FriendDeliveryPresentation? CurrentOrderPresentation(FriendOrder order) =>
+        order.Id == plugin.Friends.Active?.Id && order.State is "queued" or "active"
+            ? FriendDeliveryStatus.Read(plugin.Friends, plugin.Workflow) : null;
 
     private void DrawOrderDetails(FriendOrder order)
     {
@@ -107,23 +130,19 @@ internal sealed partial class StorePanel
         var paid = issued?.Paid == true || owed?.Paid == true;
         var paymentReady = listing?.State == "created" || owed?.Payment?.State == "created";
         var invoiced = issued != null || owed != null;
+        var receipt = ReadOrderReceipt(order);
+        var ended = order.State == "completed" && receipt?.Outcome == "Ended";
         TraderStyle.Section($"{order.Recipient.Name}@{order.Recipient.World}", $"Order {order.Id.ToString()[..8]} · {order.CreatedAt.ToLocalTime():g}");
-        if (order.State != "cancelled")
+        if (ended) TraderStyle.Badge("Ended · confirmed deliveries retained", TraderStyle.Muted);
+        else if (order.State != "cancelled")
             TraderStyle.Journey("OrderJourney", OrderMilestones, paid ? 5 : paymentReady ? 4 : invoiced ? 3 : order.State == "completed" ? 2 : 1, listing?.State == "attention" || owed?.Payment?.State == "attention");
         else TraderStyle.Badge("Cancelled · reservation released", TraderStyle.Muted);
         if (order.State is "queued" or "active")
-            ImGui.TextWrapped(order.State == "queued" ? "Stock is reserved. Delivery waits until both clients are ready." : "Delivery is running. Confirmed quantities will appear when its receipt is published.");
+            ImGui.TextWrapped(CurrentOrderPresentation(order)?.Detail ?? (order.State == "queued"
+                ? "Stock is reserved. Delivery waits until both clients are ready."
+                : "Delivery is running. Confirmed quantities will appear when its receipt is published."));
 
-        TradeReceipt? receipt = null;
-        if (order.Receipt is {} json)
-        {
-            try
-            {
-                if (!receiptCache.TryGetValue(json, out receipt))
-                { if (receiptCache.Count >= 100) receiptCache.Clear(); receipt = Newtonsoft.Json.JsonConvert.DeserializeObject<TradeReceipt>(json, new Newtonsoft.Json.JsonSerializerSettings() { MaxDepth = 32, TypeNameHandling = Newtonsoft.Json.TypeNameHandling.None }); receiptCache[json] = receipt; }
-            }
-            catch (Newtonsoft.Json.JsonException) { UiTone.Wrapped(UiTone.Warning, "Receipt unavailable. The supplier retains its Past Trades record."); }
-        }
+        if (order.Receipt != null && receipt == null) UiTone.Wrapped(UiTone.Warning, "Receipt unavailable. The supplier retains its Past Trades record.");
         if (receipt != null) ImGui.TextWrapped(receipt.Outcome);
         var wide = ImGui.GetContentRegionAvail().X >= TraderStyle.Px(650);
         if (ImGui.BeginTable("OrderAmounts", wide ? 4 : 2, TraderStyle.DataTable | ImGuiTableFlags.ScrollY, new(0, TraderStyle.Px(190))))

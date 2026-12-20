@@ -44,8 +44,8 @@ public sealed partial class WorkflowService
         executor.CaptureDiagnosticSnapshot("User requested diagnostic report");
         plugin.Trader.CaptureDiagnosticSnapshot("User requested diagnostic report");
         plugin.FuelQueue.CaptureDiagnosticSnapshot("User requested diagnostic report");
-        var header = new WorkflowTrace(40, 2000);
-        header.Add("Report", $"Ashe's Trader {typeof(Plugin).Assembly.GetName().Version}; format 11; timestamps UTC; this PC only");
+        var header = new WorkflowTrace(48, 2000);
+        header.Add("Report", $"Ashe's Trader {typeof(Plugin).Assembly.GetName().Version}; format 12; timestamps UTC; this PC only");
         header.Add("Session", $"Role={(IsHost ? "coordinator" : "worker")}; connected={Connected}; paired={HasAcceptedConnection}; remoteControl={Settings.AllowRemoteControl}; journalHealthy={journalHealthy}");
         header.Add("Client", $"peer={Settings.PeerId}; process={Environment.ProcessId}; sameComputer={Settings.SameComputer}; localCoordinators={LocalCoordinators.Count}; listeningPort={peer.BoundPort}");
         if (peer.TransportDiagnostics is { } transport) header.Add("Transport", transport);
@@ -56,6 +56,13 @@ public sealed partial class WorkflowService
         {
             header.Add("FriendDelivery", $"request={delivery.Id}; state={delivery.State}; supplying={plugin.Friends.Supplying}; connected={FriendDeliveryConnected}; reconnectNeeded={plugin.Friends.NeedsReconnect}; status={plugin.Friends.Status}; error={plugin.Friends.Error}");
             header.Add("FriendRecovery", $"automatic={plugin.Friends.AutomaticRecoveryEnabled}; userPaused={plugin.Friends.PausedByUser}; peerReady={remoteFriendRecoveryReady}; preparing={friendNeedsRecoveryPreparation}; attempts={friendResumeAttempts}; attention={plugin.Friends.RecoveryAttention}");
+            header.Add("FriendConnection", $"hostedRequest={friendOrder?.Id}; transportConnected={Connected}; acceptedPeer={acceptedPeerId}; remoteRosterPeer={RemoteRoster?.PeerId}; expectedHost={delivery.HostPeer}; expectedGuest={delivery.GuestPeer}; finalizing={plugin.Friends.FinalizingDelivery}; waitReason={plugin.Friends.DeliveryWaitReason}");
+        }
+        header.Add("EndStops", $"waiting={WaitingForEndStop}; pending={endedJobs.Values.Count(e => !e.Record.Acknowledged)}");
+        foreach (var entry in endedJobs.Values.Where(e => !e.Record.Acknowledged).Take(4))
+        {
+            var stopped = entry.Record;
+            header.Add("EndStop", $"run={stopped.Request.RunId}; job={stopped.Request.JobId}; caller={stopped.Caller}; requestedPeer={stopped.Request.PeerId}; outgoing={stopped.Outgoing}; acknowledged={stopped.Acknowledged}; commands={stopped.Request.Commands.Length}; archivedFriendRequest={stopped.Audit?.FriendRequestId}; matchesCurrentRun={stopped.Request.RunId == Run?.RunId}");
         }
         if (plugin.Utilities.Run is { } utility)
             header.Add("Utilities", $"stage={utility.Stage}; index={utility.Index}/{utility.Entries.Count}; paused={utility.Paused}; enableARAfterCompletion={utility.EnableAutoRetainerAfterCompletion}; status={utility.Status}; error={plugin.Utilities.Error}");
@@ -83,7 +90,7 @@ public sealed partial class WorkflowService
         if (Run is { } run)
         {
             header.Add("Schedule", $"run={run.RunId}; occurrence={run.ScheduleOccurrenceId}; started={run.StartedAt:O}; ended={run.EndedAt:O}; schedulesPaused={SchedulesSuspended}; enabledSchedules={Schedules.Count(s => s.Enabled)}; claimedStart={HasInterruptedScheduledStart}; status={ScheduleStatus}");
-            header.Add("Coordinator", $"job={run.Job.Definition.Id}; step={run.Step}; paused={run.Paused}; itemIndex={run.ActiveItemIndex}; discoveryIndex={run.DiscoveryIndex}/{run.DiscoveryOrder.Count}; pending={run.Pending.Count}; enableARAfterCompletion={run.Job.EnableAutoRetainerAfterCompletion}; completedNormally={run.CompletedNormally}; handoffReplies={run.CompletionCommands.Count(p => p.Response != null)}/{run.CompletionCommands.Count}");
+            header.Add("Coordinator", $"job={run.Job.Definition.Id}; friendRequest={run.FriendRequestId}; step={run.Step}; paused={run.Paused}; endedByUser={run.EndedByUser}; itemIndex={run.ActiveItemIndex}; discoveryIndex={run.DiscoveryIndex}/{run.DiscoveryOrder.Count}; pending={run.Pending.Count}; enableARAfterCompletion={run.Job.EnableAutoRetainerAfterCompletion}; completedNormally={run.CompletedNormally}; handoffReplies={run.CompletionCommands.Count(p => p.Response != null)}/{run.CompletionCommands.Count}");
             if (run.VisitMode)
                 header.Add("Visits", $"planningComplete={run.VisitPlanningComplete}; itemPlans={run.VisitItems.Count}; completedItems={run.CompletedItems.Count}; mixedBatchItems={run.VisitBatch?.Lines.Count ?? 0}");
             foreach (var item in run.VisitItems.Values)

@@ -1,4 +1,5 @@
 using AsheTrader.Core;
+using AsheTrader.Core.Store;
 using Newtonsoft.Json;
 
 namespace AsheTrader.Workflow;
@@ -66,7 +67,11 @@ public sealed partial class WorkflowService
 
     partial void StopAndArchiveEndedJob(CoordinatorRun run)
     {
-        var other = RemoteRoster?.PeerId ?? Settings.ExpectedRemotePeerId ?? Guid.Empty;
+        // A hosted request has its own recipient. A disconnected relay must never
+        // fall back to the user's ordinary paired PC for the stop acknowledgment.
+        var delivery = friendOrder ?? plugin.Friends.Active;
+        var other = delivery != null && delivery.Id == run.FriendRequestId && delivery.HostPeer == Settings.PeerId
+            ? delivery.GuestPeer : RemoteRoster?.PeerId ?? Settings.ExpectedRemotePeerId ?? Guid.Empty;
         var ids = run.Pending.Select(p => p.Command.Id).Concat(run.CompletionCommands.Select(p => p.Command.Id))
             .Concat(activeWorker?.Command.JobId != run.Job.Definition.Id ? [] : new[] { activeWorker.Command.Id }).Distinct().ToArray();
         var record = new EndedJobRecord
@@ -82,6 +87,52 @@ public sealed partial class WorkflowService
         StopEndedCommands(record.Request);
         nextEndSignal = 0;
         UpdateEndedJobs();
+    }
+
+    private bool TryGetEndedFriendStop(FriendOrder order, out EndedJobRecord record)
+    {
+        record = null!;
+        if (Run is not { } run || !endedJobs.TryGetValue(run.RunId, out var entry)) return false;
+        var candidate = entry.Record;
+        if (!FriendDeliveryCleanupPolicy.IsMatchingStopArchive(order, Settings.PeerId, EndedFriendIdentity(run),
+                candidate.Request.RunId, candidate.Request.JobId, candidate.Caller, candidate.Outgoing,
+                candidate.Audit is { } audit ? EndedFriendIdentity(audit) : null)) return false;
+        record = candidate;
+        return true;
+    }
+
+    public void ValidateEndedFriendDeliveryCleanup(FriendOrder order) => _ = ValidatedEndedFriendStop(order);
+
+    private EndedJobRecord ValidatedEndedFriendStop(FriendOrder order)
+    {
+        if (!TryGetEndedFriendStop(order, out var record) || Run is not { } run)
+            throw new InvalidDataException("The ended delivery has no matching durable stop record. Preserve diagnostics before continuing.");
+        if (record.Request.PeerId == order.GuestPeer) return record;
+        var peers = run.Pending.Concat(run.CompletionCommands)
+            .Concat(record.Audit!.Pending).Concat(record.Audit.CompletionCommands).Select(p => p.PeerId);
+        if (!FriendDeliveryCleanupPolicy.CanCorrectStopTarget(order, Settings.PeerId, EndedFriendIdentity(run),
+                true, record.Acknowledged, record.Request.PeerId, peers))
+            throw new InvalidDataException("The ended delivery's saved stop target conflicts with its recipient. Preserve diagnostics before continuing.");
+        return record;
+    }
+
+    private void PrepareEndedFriendStop(FriendOrder order)
+    {
+        var record = ValidatedEndedFriendStop(order);
+        if (record.Request.PeerId == order.GuestPeer) return;
+        var run = Run!;
+        // Older versions could record the ordinary pairing target after a hosted
+        // disconnect. Matching journal and server-order identities permit repair
+        // of the target only; the recipient must still acknowledge stopping.
+        var previousTarget = record.Request.PeerId;
+        var repaired = new EndedJobRecord
+        {
+            Request = record.Request with { PeerId = order.GuestPeer }, Caller = record.Caller,
+            Outgoing = record.Outgoing, Acknowledged = false, Audit = record.Audit,
+        };
+        SaveEndedJob(repaired);
+        nextEndSignal = 0;
+        RecordDiagnostic($"Corrected ended friend request stop target; request={order.Id}; run={run.RunId}; previousPeer={previousTarget}; recipientPeer={order.GuestPeer}; acknowledgmentRequired=True");
     }
 
     private void StopEndedCommands(EndJobRequest request)
@@ -139,6 +190,7 @@ public sealed partial class WorkflowService
     private void AcceptJobEnded(Guid id)
     {
         if (!endedJobs.TryGetValue(id, out var entry) || !entry.Record.Outgoing || entry.Record.Request.PeerId != acceptedPeerId) return;
+        if (entry.Record.Acknowledged) return;
         entry.Record.Acknowledged = true; SaveEndedJob(entry.Record);
         RecordDiagnostic($"Ended job stopped on both clients; run={id}. A new job reads stock afresh; the old job will not resume.");
     }

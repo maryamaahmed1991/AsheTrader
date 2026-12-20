@@ -76,8 +76,11 @@ internal sealed class FriendTransferService : IDisposable
     public bool EnableAutoRetainerAfterRequest=>settings.EnableAutoRetainerAfterRequest;
     public bool AcceptingCommands=>armed&&settings.Active is {State:"active"};
     public bool AutomaticRecoveryEnabled=>healthy&&armed&&settings.Recovery.CanRun;
-    public bool PausedByUser=>settings.Recovery.UserPaused;
-    public string RecoveryAttention=>settings.Recovery.AttentionReason;
+    public bool FinalizingDelivery => settings.Supplying && settings.Active is { State: "active" } active && plugin.Workflow.IsEndedFriendDelivery(active);
+    public bool AutomaticFinalizationEnabled => healthy && FinalizingDelivery && settings.Recovery.CanFinalize;
+    public string DeliveryWaitReason { get; private set; } = "";
+    public bool PausedByUser=>!FinalizingDelivery && settings.Recovery.UserPaused;
+    public string RecoveryAttention=>FinalizingDelivery ? settings.Recovery.FinalizationAttentionReason : settings.Recovery.AttentionReason;
     public string ProfileName=>settings.Template?.Definition.Name??"No delivery profile";
     public bool HasPublishedSupply=>settings.Template!=null;
     public bool SupplyHasChanges=>!Supply.MatchesPublished(settings.Template);
@@ -115,7 +118,7 @@ internal sealed class FriendTransferService : IDisposable
             throw new InvalidOperationException("Resolve the pending publication before refreshing counts.");
         RefreshPublishedStock(true);
     }
-    public bool NeedsReconnect=>(settings.Active!=null||settings.Draft!=null)&&!armed;
+    public bool NeedsReconnect=>(settings.Active!=null||settings.Draft!=null)&&(FinalizingDelivery ? !settings.Recovery.CanFinalize : !armed);
     public bool HasPendingRequest=>settings.Draft!=null;
     public StoreAccess? SelectedAccess=>browsing;
     public FriendTransferService(Plugin plugin)
@@ -290,17 +293,30 @@ internal sealed class FriendTransferService : IDisposable
         if(items.Length==0||items.Any(i=>i.Quantity==0||i.Quantity>(offer.Items.SingleOrDefault(s=>s.ItemId==i.ItemId&&s.HighQuality==i.HighQuality)?.Quantity??0)))throw new InvalidOperationException("Choose quantities within available stock.");
         settings.AccessUrl=access.Url;settings.Supplying=false;
         settings.EnableAutoRetainerAfterRequest=enableAutoRetainerAfterRequest;
-        settings.Recovery.Resume();serviceFailures=0;
+        settings.Recovery.Resume();serviceFailures=0;DeliveryWaitReason="";
         settings.Draft=new(Guid.NewGuid(),offer.SourceId,plugin.Config.Workflow.PeerId,new(recipientId.ToString(System.Globalization.CultureInfo.InvariantCulture),recipient.Name,recipient.World),items,offer.PriceRevision);
         Save();armed=true;SubmitDraft();
     }
     private void SubmitDraft()
     {
         var draft=settings.Draft!;var access=Access();
-        Start(async()=>{var order=await api.Request(access,draft.Id,draft.Source,draft.Peer,draft.Recipient,draft.Items,lifetime.Token,draft.PriceRevision);return ()=>{settings.Active=order;settings.Draft=null;Save();Status="Stock reserved. Waiting for the supplier and this PC to be ready.";nextPoll=0;};},true);
+        Start(async()=>{var order=await api.Request(access,draft.Id,draft.Source,draft.Peer,draft.Recipient,draft.Items,lifetime.Token,draft.PriceRevision);return ()=>{settings.Active=order;settings.Draft=null;Save();DeliveryWaitReason="";Status="Stock reserved. Waiting for the supplier and this PC to be ready.";nextPoll=0;};},true);
     }
     public void Reconnect()
-    {settings.Recovery.Resume();Save();armed=true;serviceFailures=0;Error="";nextPoll=0;if(settings.Active is {} active)plugin.Workflow.ReconnectFriendDelivery(Access(),active);if(settings.Draft!=null&&pending==null)SubmitDraft();}
+    {
+        settings.Recovery.Resume();Save();armed=true;serviceFailures=0;Error="";nextPoll=0;
+        SetDeliveryWait(FinalizingDelivery ? "Closing the ended delivery; waiting for both clients to confirm stopping." : "Connecting the delivery; waiting for both clients to be ready.");
+        if(settings.Active is {} active)plugin.Workflow.ReconnectFriendDelivery(Access(),active);
+        if(settings.Draft!=null&&pending==null)SubmitDraft();
+    }
+
+    private void SetDeliveryWait(string reason)
+    {
+        if (DeliveryWaitReason != reason && settings.Active is { } active)
+            plugin.Workflow.RecordDiagnostic($"friend request={active.Id}; finalizing={FinalizingDelivery}; wait={reason}");
+        DeliveryWaitReason = reason;
+        Status = reason;
+    }
     public void Cancel(FriendOrder order)
     {
         var access=settings.Active?.Id==order.Id?Access():order.GuestPeer==plugin.Config.Workflow.PeerId?browsing??Access():plugin.Store.Publisher??throw new InvalidOperationException("Publisher unavailable.");
@@ -338,7 +354,9 @@ internal sealed class FriendTransferService : IDisposable
     }
     public void HoldRecovery(string reason)
     {
-        armed=false;settings.Recovery.Block(reason);Error=reason;Status="Delivery needs attention: "+reason;
+        armed=false;
+        if(FinalizingDelivery)settings.Recovery.BlockFinalization(reason);else settings.Recovery.Block(reason);
+        Error=reason;Status=(FinalizingDelivery?"Closing the delivery needs attention: ":"Delivery needs attention: ")+reason;
         try { Save(); } catch { healthy=false; }
         if(plugin.Workflow.FriendDeliveryConnected&&plugin.Workflow.Busy) plugin.Workflow.Pause("Friend delivery needs attention: "+reason);
     }
@@ -415,10 +433,23 @@ internal sealed class FriendTransferService : IDisposable
         if(pending!=null||publishing!=null||!healthy)return;
         if(settings.Active is {} active)
         {
-            if(!armed&&!(settings.Supplying&&plugin.Workflow.FriendDeliveryFinished))return;
+            var finalizing = FinalizingDelivery;
+            if(finalizing ? !settings.Recovery.CanFinalize : !armed&&!(settings.Supplying&&plugin.Workflow.FriendDeliveryFinished))return;
+            if(finalizing)plugin.Workflow.ValidateEndedFriendDeliveryCleanup(active);
             if(active.State=="active"&&!plugin.Workflow.FriendDeliveryConnected)
             {
-                if(!plugin.Workflow.CanStartFriendDelivery&&!plugin.Workflow.CanRestoreFriendDelivery(active))return;
+                var canConnect = finalizing ? plugin.Workflow.CanRestoreEndedFriendDelivery(active)
+                    : plugin.Workflow.CanStartFriendDelivery || plugin.Workflow.CanRestoreFriendDelivery(active);
+                if(!canConnect)
+                {
+                    SetDeliveryWait(finalizing
+                        ? "Waiting for this client's current task to finish before closing the ended delivery."
+                        : plugin.Workflow.WaitingForEndStop
+                            ? "Waiting for the previous job's stop confirmation before connecting this delivery."
+                            : "Waiting for this client's current task to finish before connecting the delivery.");
+                    return;
+                }
+                SetDeliveryWait(finalizing ? "Connecting to the friend to confirm the ended delivery has stopped." : "Connecting to the friend delivery…");
                 plugin.Workflow.ConnectFriendDelivery(Access(),active,settings.Supplying?settings.Template:null);
             }
             if(settings.Supplying&&active.State=="active")
@@ -433,10 +464,18 @@ internal sealed class FriendTransferService : IDisposable
                     receipt.Movements=[];receipt.Notes=receipt.Notes.TakeLast(10).ToList();
                     if(Environment.TickCount64<nextPoll)return;
                     nextPoll=Environment.TickCount64+5000;
-                    Start(async()=>{await api.Finish(access,active.Id,JsonConvert.SerializeObject(receipt),lifetime.Token);return ()=>{plugin.Workflow.ReleaseFriendDelivery();settings.Active=null;Save();Status="Friend delivery recorded in Past Trades.";nextStockRefresh=Environment.TickCount64+60_000;};},true);
+                    SetDeliveryWait("Publishing the final delivery receipt and settling its reservation…");
+                    Start(async()=>{await api.Finish(access,active.Id,JsonConvert.SerializeObject(receipt),lifetime.Token);return ()=>{plugin.Workflow.ReleaseFriendDelivery();settings.Active=null;Save();DeliveryWaitReason="";Status="Friend delivery recorded in Past Trades.";nextStockRefresh=Environment.TickCount64+60_000;};},true);
                 }
+                else if(finalizing)
+                    SetDeliveryWait(plugin.Workflow.WaitingForEndStop
+                        ? "Delivery ended. Waiting for the friend's client to confirm its actions have stopped."
+                        : "Delivery ended. Waiting for local actions to stop before publishing the receipt.");
+                else DeliveryWaitReason="";
                 return;
             }
+            if(plugin.Workflow.FriendDeliveryTransportReady)
+                DeliveryWaitReason="";
             if(Environment.TickCount64<nextPoll)return;nextPoll=Environment.TickCount64+5000;
             if(active.State=="queued"&&!plugin.Workflow.CanStartFriendDelivery)return;
             var guestAccess=Access();
@@ -453,9 +492,9 @@ internal sealed class FriendTransferService : IDisposable
                         plugin.Workflow.TradeHistory.Record(receipt);
                         if(!plugin.Workflow.TradeHistory.Records.Any(r=>r.Id==receipt.Id))throw new IOException("Could not save the delivery receipt.");
                     }
-                    plugin.Workflow.ReleaseFriendDelivery();settings.Active=null;Save();Status="Delivery finished. See Past Trades for delivered quantities and any shortfall.";
+                    plugin.Workflow.ReleaseFriendDelivery();settings.Active=null;Save();DeliveryWaitReason="";Status="Delivery finished. See Past Trades for delivered quantities and any shortfall.";
                 }
-                else if(latest.State=="cancelled"){settings.Active=null;Save();Status="Request cancelled; no delivery was started.";}
+                else if(latest.State=="cancelled"){settings.Active=null;Save();DeliveryWaitReason="";Status="Request cancelled; no delivery was started.";}
             };},true);
             return;
         }
@@ -475,7 +514,7 @@ internal sealed class FriendTransferService : IDisposable
                 var interrupted=orders.FirstOrDefault(o=>o.HostPeer==peerId&&o.State=="active");
                 if(interrupted!=null)return ()=>
                 {
-                    settings.Active=interrupted;settings.AccessUrl=publisher.Url;settings.Supplying=true;
+                    settings.Active=interrupted;settings.AccessUrl=publisher.Url;settings.Supplying=true;DeliveryWaitReason="";
                     if(!settings.Recovery.CanRestoreClaim(interrupted.Id,plugin.Workflow.Run?.FriendRequestId)) {HoldRecovery("An active request has no matching local transfer journal. Preserve diagnostics; it cannot be restarted as a new delivery.");return;}
                     armed=settings.Enabled&&generation==stopGeneration&&settings.Recovery.CanRun;Save();Status="Restored the active request; reconnecting and reconciling automatically.";
                 };
@@ -490,7 +529,7 @@ internal sealed class FriendTransferService : IDisposable
                     Start(async()=>
                     {
                         var claimed=await api.Claim(publisher,candidate.Id,lifetime.Token);
-                        return ()=>{settings.Active=claimed;settings.AccessUrl=publisher.Url;settings.Supplying=true;Save();armed=settings.Enabled&&generation==stopGeneration&&settings.Recovery.CanRun;Status=armed?"Friend request claimed; preparing both accounts.":"Request claimed while stopping. Continue it explicitly to begin.";};
+                        return ()=>{settings.Active=claimed;settings.AccessUrl=publisher.Url;settings.Supplying=true;Save();DeliveryWaitReason="";armed=settings.Enabled&&generation==stopGeneration&&settings.Recovery.CanRun;Status=armed?"Friend request claimed; preparing both accounts.":"Request claimed while stopping. Continue it explicitly to begin.";};
                     },true);
                 };
             },true);

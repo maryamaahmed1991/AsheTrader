@@ -5,14 +5,19 @@ public sealed class FriendRecoveryState
 {
     public bool UserPaused { get; set; }
     public string AttentionReason { get; set; } = "";
+    // Ending a delivery still needs its stop acknowledgment and hosted receipt.
+    // A gameplay pause must not prevent that cleanup, but cleanup failures can.
+    public string FinalizationAttentionReason { get; set; } = "";
     // Saved before claiming server stock, cleared once the transfer journal exists.
     public Guid? PendingClaimId { get; set; }
     public bool CanRestoreClaim(Guid requestId, Guid? journalRequestId) =>
         journalRequestId == requestId || PendingClaimId == requestId;
     public bool CanRun => !UserPaused && string.IsNullOrEmpty(AttentionReason);
-    public void Resume() { UserPaused = false; AttentionReason = ""; }
+    public bool CanFinalize => string.IsNullOrEmpty(FinalizationAttentionReason);
+    public void Resume() { UserPaused = false; AttentionReason = FinalizationAttentionReason = ""; }
     public void Pause() => UserPaused = true;
     public void Block(string reason) => AttentionReason = reason;
+    public void BlockFinalization(string reason) => FinalizationAttentionReason = reason;
 
     public static int RetryDelay(int failures) => Math.Min(60_000, 5_000 * (1 << Math.Clamp(failures - 1, 0, 4)));
 

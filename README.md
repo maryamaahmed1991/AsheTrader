@@ -4,6 +4,12 @@ Dalamud API 15 / .NET 10 plugin for two-account item transfers between game inst
 
 This is a development build with automated coverage for planning, journals, LAN transport and coordinator behavior. The new fuel queue still needs in-game validation of supplier travel, purchases and repeated deposits. The development agent has not performed live game actions.
 
+## Version 0.12.2.2 — Finish closing ended friend deliveries
+
+An ended friend delivery can reconnect to its recipient solely to confirm stopping and publish its final receipt, including after a plugin reload or reconnection to the owner's ordinary paired PC. It does not resume the ended transfer or change AutoRetainer mode. Stop requests use the request's recipient identity; an older incorrect target is corrected only when the saved order and stop history agree, and still requires the recipient's acknowledgment.
+
+Stores and Timeline now distinguish connecting, paused, recovering, and finalizing deliveries. They no longer show a finished run as actively recovering or treat the owner's ordinary paired connection as the friend connection. Persistent finalization failures request attention instead of retrying indefinitely. Update both delivery clients. If the friend's client was explicitly paused before reloading, use Continue delivery there to reconnect; after the old delivery closes, create a new request for any remaining items. No Worker or database update is needed.
+
 ## Version 0.12.2.1 — Resume past an idle retainer list
 
 Transfer preparation now closes an idle top-level summoning-bell list before logging in, inspecting inventory or travelling. It waits for AutoRetainer and Lifestream to be idle, temporarily suppresses AutoRetainer while closing, and confirms that the list and bell interaction have both ended. The ordinary path adds no wait when no list is open.

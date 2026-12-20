@@ -6,6 +6,41 @@ namespace AsheTrader.Core.Tests;
 public sealed class FriendRecoveryStateTests
 {
     [Fact]
+    public void EndingCanFinishItsReceiptWhileGameplayRemainsExplicitlyPaused()
+    {
+        var state = new FriendRecoveryState();
+        state.Block("Old inventory check failed.");
+        state.Pause();
+        state = JsonConvert.DeserializeObject<FriendRecoveryState>(JsonConvert.SerializeObject(state))!;
+        Assert.True(state.CanFinalize);
+        Assert.False(state.CanRun);
+        Assert.True(state.UserPaused);
+    }
+
+    [Fact]
+    public void FinalizationFailureSurvivesReloadAndNeedsExplicitRetry()
+    {
+        var state = new FriendRecoveryState();
+        state.Pause();
+        state.BlockFinalization("The publisher credential needs reconnecting.");
+        state = JsonConvert.DeserializeObject<FriendRecoveryState>(JsonConvert.SerializeObject(state))!;
+        Assert.False(state.CanFinalize);
+        Assert.False(state.CanRun);
+        Assert.Equal("The publisher credential needs reconnecting.", state.FinalizationAttentionReason);
+        state.Resume();
+        Assert.True(state.CanFinalize);
+        Assert.Empty(state.FinalizationAttentionReason);
+    }
+
+    [Fact]
+    public void ExistingPausedSettingsPermitOnlyTerminalCleanupUntilContinued()
+    {
+        var state = JsonConvert.DeserializeObject<FriendRecoveryState>("{\"UserPaused\":true,\"AttentionReason\":\"Old menu failure\"}")!;
+        Assert.True(state.CanFinalize);
+        Assert.False(state.CanRun);
+    }
+
+    [Fact]
     public void UserPauseAndAttentionSurviveReloadUntilExplicitResume()
     {
         var state = new FriendRecoveryState();
