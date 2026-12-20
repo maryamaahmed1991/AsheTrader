@@ -16,6 +16,7 @@ internal sealed class FriendSettings
     public bool Supplying {get;set;}
     public bool EnableAutoRetainerAfterRequest {get;set;}
     public FriendRecoveryState Recovery {get;set;} = new();
+    public FriendDeliveryCloudState? Cloud {get;set;}
     public FriendRequestDraft? Draft {get;set;}
     public SavedTransferJob? PendingTemplate {get;set;}
     public StoreStockItem[] PendingItems {get;set;}=[];
@@ -26,7 +27,7 @@ internal sealed class FriendSettings
 }
 internal sealed record FriendRequestDraft(Guid Id,string Source,Guid Peer,FriendRecipient Recipient,StoreStockItem[] Items,long PriceRevision=0);
 
-internal sealed class FriendTransferService : IDisposable
+internal sealed partial class FriendTransferService : IDisposable
 {
     private readonly Plugin plugin;
     private readonly FriendTransferApi api=new();
@@ -74,9 +75,10 @@ internal sealed class FriendTransferService : IDisposable
     public FriendOrder? Active=>settings.Active;
     public bool Supplying=>settings.Supplying;
     public bool EnableAutoRetainerAfterRequest=>settings.EnableAutoRetainerAfterRequest;
-    public bool AcceptingCommands=>armed&&settings.Active is {State:"active"};
-    public bool AutomaticRecoveryEnabled=>healthy&&armed&&settings.Recovery.CanRun;
-    public bool FinalizingDelivery => settings.Supplying && settings.Active is { State: "active" } active && plugin.Workflow.IsEndedFriendDelivery(active);
+    public bool AcceptingCommands=>armed&&settings.Active is {State:"active"} active&&CloudReady(active);
+    public bool AutomaticRecoveryEnabled=>healthy&&armed&&settings.Recovery.CanRun&&settings.Active is {} active&&CloudReady(active);
+    public bool FinalizingDelivery => settings.Active is { State: "active" } active
+        && (CloudClosing(active) || settings.Supplying && plugin.Workflow.IsEndedFriendDelivery(active));
     public bool AutomaticFinalizationEnabled => healthy && FinalizingDelivery && settings.Recovery.CanFinalize;
     public string DeliveryWaitReason { get; private set; } = "";
     public bool PausedByUser=>!FinalizingDelivery && settings.Recovery.UserPaused;
@@ -362,6 +364,7 @@ internal sealed class FriendTransferService : IDisposable
     }
     private void UpdateCore()
     {
+        UpdateCloudDelivery();
         if (supplyOverviewRead is { IsCompleted: true } overview)
         { supplyOverviewRead = null; overview.GetAwaiter().GetResult()(); }
         UpdateSupplierStatus();
@@ -433,6 +436,7 @@ internal sealed class FriendTransferService : IDisposable
         if(pending!=null||publishing!=null||!healthy)return;
         if(settings.Active is {} active)
         {
+            if (CloudClosing(active) || !CloudReady(active)) return;
             var finalizing = FinalizingDelivery;
             if(finalizing ? !settings.Recovery.CanFinalize : !armed&&!(settings.Supplying&&plugin.Workflow.FriendDeliveryFinished))return;
             if(finalizing)plugin.Workflow.ValidateEndedFriendDeliveryCleanup(active);

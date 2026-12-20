@@ -12,7 +12,29 @@ public sealed record FriendOffer(string SourceId, string Label, long Revision, D
     FriendStockCount[]? Stock = null, FriendSupplierStatus? Delivery = null, bool CanRequest = false);
 public sealed record FriendOfferState(long Revision, int Enabled, string Label, Guid PeerId, string Items, FriendStockCount[]? Stock = null);
 public sealed record FriendOrder(Guid Id, string SourceId, string ReaderId, Guid HostPeer, Guid GuestPeer,
-    FriendRecipient Recipient, StoreStockItem[] Items, string State, DateTimeOffset CreatedAt, string? Receipt,DateTimeOffset? GuestSeen=null);
+    FriendRecipient Recipient, StoreStockItem[] Items, string State, DateTimeOffset CreatedAt, string? Receipt,DateTimeOffset? GuestSeen=null,
+    FriendDeliveryControl? Control=null);
+public sealed record FriendDeliveryStop(Guid RunId, Guid JobId, Guid PeerId, Guid[] Commands);
+public sealed record FriendDeliveryCheckpointStatus(string Kind, string Detail);
+public sealed record FriendDeliveryProgress(long Sequence, DateTimeOffset UpdatedAt, string Receipt, bool HasUncertain);
+public sealed record FriendDeliveryEvent(long Sequence, DateTimeOffset At, string Kind, string Side, string Detail);
+public sealed record FriendDeliveryControl
+{
+    public Guid OrderId { get; init; }
+    public string State { get; init; } = "";
+    public Guid? RunId { get; init; }
+    public Guid? JobId { get; init; }
+    public DateTimeOffset? StopRequestedAt { get; init; }
+    public string? StopRequestedBy { get; init; }
+    public FriendDeliveryStop? Stop { get; init; }
+    public DateTimeOffset? HostStoppedAt { get; init; }
+    public DateTimeOffset? GuestStoppedAt { get; init; }
+    public FriendDeliveryProgress? Progress { get; init; }
+    public FriendDeliveryProgress? LastUncertainProgress { get; init; }
+    public FriendDeliveryEvent[] Events { get; init; } = [];
+}
+public sealed record FriendDeliveryCheckpoint(Guid RunId, Guid JobId, long Sequence, string Receipt,
+    bool HasUncertain, FriendDeliveryCheckpointStatus? Status=null);
 public sealed record FriendEnvelope(long Sequence, PeerMessage Message);
 public sealed record FriendExchange(FriendEnvelope[] Messages);
 
@@ -26,11 +48,16 @@ public sealed class FriendTransferApi : IDisposable
     public Task<FriendOffer[]> Offers(StoreAccess a,CancellationToken ct) => api.Send<FriendOffer[]>(a,HttpMethod.Get,"v1/transfers/shop",null,ct);
     public Task<JsonElement> SupplierStatus(StoreAccess a,string state,CancellationToken ct) => api.Send<JsonElement>(a,HttpMethod.Put,"v1/transfers/supplier-status",new {state},ct);
     public Task<FriendOrder[]> Orders(StoreAccess a,CancellationToken ct) => api.Send<FriendOrder[]>(a,HttpMethod.Get,"v1/transfers/orders",null,ct);
+    public Task<FriendOrder> Order(StoreAccess a,Guid id,CancellationToken ct) => api.Send<FriendOrder>(a,HttpMethod.Get,$"v1/transfers/orders/{id:D}",null,ct);
     public Task<FriendOrder> Request(StoreAccess a,Guid id,string source,Guid peer,FriendRecipient recipient,StoreStockItem[] items,CancellationToken ct,long priceRevision=0) => api.Send<FriendOrder>(a,HttpMethod.Post,"v1/transfers/orders",new {id,sourceId=source,guestPeer=peer,recipient,items,priceRevision},ct);
     public Task<FriendOrder> Claim(StoreAccess a,Guid id,CancellationToken ct) => api.Send<FriendOrder>(a,HttpMethod.Post,$"v1/transfers/orders/{id:D}/claim",new {},ct);
     public Task<FriendOrder> Presence(StoreAccess a,Guid id,CancellationToken ct) => api.Send<FriendOrder>(a,HttpMethod.Post,$"v1/transfers/orders/{id:D}/presence",new {},ct);
     public Task<JsonElement> Cancel(StoreAccess a,Guid id,CancellationToken ct) => api.Send<JsonElement>(a,HttpMethod.Post,$"v1/transfers/orders/{id:D}/cancel",new {},ct);
     public Task<JsonElement> Finish(StoreAccess a,Guid id,string receipt,CancellationToken ct) => api.Send<JsonElement>(a,HttpMethod.Post,$"v1/transfers/orders/{id:D}/finish",new {receipt},ct);
+    public Task<FriendDeliveryControl> Control(StoreAccess a,Guid id,CancellationToken ct) => api.Send<FriendDeliveryControl>(a,HttpMethod.Get,$"v1/transfers/orders/{id:D}/control",null,ct);
+    public Task<FriendDeliveryControl> Progress(StoreAccess a,Guid id,FriendDeliveryCheckpoint checkpoint,CancellationToken ct) => api.Send<FriendDeliveryControl>(a,HttpMethod.Post,$"v1/transfers/orders/{id:D}/progress",checkpoint,ct);
+    public Task<FriendDeliveryControl> Stop(StoreAccess a,Guid id,FriendDeliveryStop? stop,CancellationToken ct,bool notStarted=false) => api.Send<FriendDeliveryControl>(a,HttpMethod.Post,$"v1/transfers/orders/{id:D}/stop",(object?)stop??new {notStarted},ct);
+    public Task<FriendDeliveryControl> Stopped(StoreAccess a,Guid id,Guid runId,Guid jobId,CancellationToken ct) => api.Send<FriendDeliveryControl>(a,HttpMethod.Post,$"v1/transfers/orders/{id:D}/stopped",new {runId,jobId},ct);
     public Task<FriendExchange> Exchange(StoreAccess a,Guid id,long after,PeerMessage[] messages,CancellationToken ct) => api.Send<FriendExchange>(a,HttpMethod.Post,$"v1/transfers/orders/{id:D}/exchange",new {after,messages},ct);
     public void Dispose()=>api.Dispose();
 }

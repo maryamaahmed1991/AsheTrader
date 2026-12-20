@@ -17,6 +17,7 @@ internal sealed class LedgerService : IDisposable
     private long nextRead, stepAt;
     private Dictionary<Guid, LedgerBook> books = [];
     private readonly Dictionary<uint, LedgerItemInfo> items = [];
+    private LedgerPriceItem[]? priceCatalogue;
     private HashSet<uint>? treasures;
     internal int Revision { get; private set; }
     internal string Status { get; private set; } = "Loading local ledger history…";
@@ -128,6 +129,13 @@ internal sealed class LedgerService : IDisposable
         info = new(item?.Name.ToString() ?? $"Item {id}", item?.Icon ?? 0, item?.PriceLow ?? 0,
             treasures.Contains(id) ? "Salvage" : "");
         items[id] = info; return info;
+    }
+    internal LedgerPriceItem[] PriceItems(string query)
+    {
+        priceCatalogue ??= Plugin.DataManager.GetExcelSheet<Item>()
+            .Where(item => item.RowId > 1 && !item.Name.IsEmpty)
+            .Select(item => new LedgerPriceItem(item.RowId, item.Name.ToString())).ToArray();
+        return LedgerValuation.ResolveItems(priceCatalogue, query);
     }
     public void Dispose()
     {

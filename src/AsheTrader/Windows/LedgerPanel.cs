@@ -7,10 +7,19 @@ namespace AsheTrader.Windows;
 
 internal sealed class LedgerPanel(Plugin plugin)
 {
-    internal const string Help = "The Ledger reads Allagan Tools caches once a minute, without logging characters in. Opening stock and newly discovered storage are baselines, not earnings. Changes are dated when detected, not when they happened in game. Gil and item changes remain unclassified unless evidence exists. Confirmed Ashe's Trader movements between both tracked accounts are excluded from combined gains/losses when both observations are available. Other internal movements still cancel in net totals after both caches update. Offline or missing storage keeps its last balance. Treasure value uses NPC sale prices; it is not additional gil income. Saved lists only filter the view and never reset recording.";
+    internal const string Help = "The Ledger reads Allagan Tools caches once a minute, without logging characters in. Opening stock and newly discovered storage are baselines, not earnings. Changes are dated when detected, not when they happened in game. Gil and item changes remain unclassified unless evidence exists. Confirmed Ashe's Trader movements between both tracked accounts are excluded from combined gains/losses when both observations are available. Other internal movements still cancel in net totals after both caches update. Offline or missing storage keeps its last balance. Treasure value uses NPC sale prices; it is not additional gil income. Saved lists only filter the view and never reset recording. Watched items values the selected list's net changes at your saved gil-per-unit prices; this estimate is separate from actual gil, treasure holdings, and store prices.";
     private DateOnly date = DateOnly.FromDateTime(DateTime.Now);
     private string dateText = DateTime.Now.ToString("yyyy-MM-dd"), dateError = "";
     private List<SavedItemSearch>? listDrafts;
+    private Dictionary<Guid, Dictionary<uint, long>> priceDrafts = [];
+    private readonly Dictionary<(Guid List, uint Item), string> priceInputs = [];
+    private readonly HashSet<(Guid List, uint Item)> invalidPrices = [];
+    private LedgerPriceItem[] priceItems = [];
+    private string? priceQuery;
+    private string priceQueryError = "", listDraftError = "";
+    private Guid? priceList;
+    private int pricePage;
+    private LedgerValuationSummary watchedValue = new(BigInteger.Zero, 0, 0);
     private Guid? editingList;
     private string customDraftQuery = "";
     private bool showListEditor;
@@ -134,7 +143,7 @@ internal sealed class LedgerPanel(Plugin plugin)
     private void Rebuild()
     {
         var p = plugin.Config.Ledger;
-        var key = $"{date}|{p.Monthly}|{p.SelectedSource}|{p.Query}|{sort}|{plugin.Config.Workflow.ExpectedRemotePeerId}";
+        var key = $"{date}|{p.Monthly}|{p.SelectedSource}|{p.SelectedList}|{p.Query}|{sort}|{plugin.Config.Workflow.ExpectedRemotePeerId}";
         if (revision == plugin.Ledger.Revision && key == filterKey) return;
         revision = plugin.Ledger.Revision; filterKey = key;
         var previousObservation = selectedBatch;
@@ -152,6 +161,7 @@ internal sealed class LedgerPanel(Plugin plugin)
         var query = rows.Where(r => r.Key.ItemId != 1 && (terms.Count == 0 || terms.Any(t => Name(r.Key).Contains(t, StringComparison.OrdinalIgnoreCase))));
         filtered = (sort == 1 ? query.OrderByDescending(r => r.Closing) : sort == 2 ? query.OrderBy(r => Name(r.Key), StringComparer.OrdinalIgnoreCase)
             : query.OrderByDescending(r => Math.Abs(r.Net))).ToArray();
+        watchedValue = LedgerValuation.Evaluate(filtered, p.SelectedList is { } list ? p.ListPrices.GetValueOrDefault(list) ?? [] : []);
         var treasureQuery = rows.Where(r => plugin.Ledger.Item(r.Key.ItemId).TreasureGroup.Length > 0);
         treasureRows = (sort == 1 ? treasureQuery.OrderByDescending(r => r.Closing) : sort == 2 ? treasureQuery.OrderBy(r => Name(r.Key), StringComparer.OrdinalIgnoreCase)
             : treasureQuery.OrderByDescending(r => Math.Abs(r.Net))).ToArray();
@@ -159,29 +169,23 @@ internal sealed class LedgerPanel(Plugin plugin)
     private string Name(LedgerKey key) => plugin.Ledger.Item(key.ItemId).Name + (key.HighQuality ? " · HQ" : "");
     private static string Signed(long n) => n > 0 ? $"+{n:N0}" : n < 0 ? $"-{-n:N0}" : "0";
     private static Vector4 Tone(long n) => n > 0 ? TraderStyle.Success : n < 0 ? TraderStyle.Danger : TraderStyle.Muted;
+    private static string Signed(BigInteger n) => n.Sign > 0 ? $"+{n:N0}" : $"{n:N0}";
     private long Value(Func<LedgerRow, long> quantity) => rows.Sum(r => plugin.Ledger.Item(r.Key.ItemId).TreasureGroup.Length > 0
         ? checked(quantity(r) * plugin.Ledger.Item(r.Key.ItemId).VendorPrice) : 0);
     private void DrawOverview()
     {
         var gil = rows.FirstOrDefault(r => r.Key.ItemId == 1);
         var available = ImGui.GetContentRegionAvail().X;
-        var wide = available >= TraderStyle.Px(650);
-        var columns = wide ? 3 : available >= TraderStyle.Px(460) ? 2 : 1;
+        var columns = available >= TraderStyle.Px(1040) ? 4 : available >= TraderStyle.Px(500) ? 2 : 1;
         void Balance() => TraderStyle.SummaryBubble("GilBalance", UiIcon.Store, "Gil on hand", gil == null ? "Not observed" : $"{gil.Closing:N0}", "Recorded gil balance", TraderStyle.Accent, hero: true);
-        if (!wide) Balance();
-        if (ImGui.BeginTable("LedgerBalanceSummary", columns, ImGuiTableFlags.SizingStretchProp))
+        if (ImGui.BeginTable("LedgerBalanceSummary", columns, ImGuiTableFlags.SizingStretchSame))
         {
-            if (wide)
-            {
-                ImGui.TableSetupColumn("Balance", ImGuiTableColumnFlags.WidthStretch, 1.4f);
-                ImGui.TableSetupColumn("Movement", ImGuiTableColumnFlags.WidthStretch, 1);
-                ImGui.TableSetupColumn("Treasures", ImGuiTableColumnFlags.WidthStretch, 1);
-                ImGui.TableNextColumn(); Balance();
-            }
+            ImGui.TableNextColumn(); Balance();
             ImGui.TableNextColumn();
             TraderStyle.SummaryBubble("GilNet", UiIcon.Transfer, "Net gil change", gil == null ? "—" : Signed(gil.Net), "Observed this period", gil == null ? TraderStyle.Muted : Tone(gil.Net));
             ImGui.TableNextColumn();
             TraderStyle.SummaryBubble("TreasureBalance", UiIcon.Items, "Treasures held", $"{Value(r => r.Closing):N0}", "NPC value · separate from gil", TraderStyle.Gold);
+            ImGui.TableNextColumn(); DrawWatchedValue();
             ImGui.EndTable();
         }
         if (gil != null)
@@ -198,6 +202,34 @@ internal sealed class LedgerPanel(Plugin plugin)
             if (gil.AddedBaseline != 0) UiTone.Wrapped(TraderStyle.Muted, $"Coverage adjustment {Signed(gil.AddedBaseline)} gil · excluded from changes");
         }
         ImGui.Dummy(new(0, TraderStyle.Px(8)));
+    }
+    private void DrawWatchedValue()
+    {
+        var p = plugin.Config.Ledger;
+        var list = p.Lists.FirstOrDefault(l => l.Id == p.SelectedList);
+        var amount = watchedValue.NetValue;
+        var fullValue = Signed(amount);
+        // Very large user-entered prices stay exact in the calculation and tooltip.
+        var displayValue = fullValue.Length <= 17 ? fullValue
+            : (amount.Sign < 0 ? "−" : "+") + BigInteger.Abs(amount).ToString()[..4].Insert(1, ".") + "e" + (BigInteger.Abs(amount).ToString().Length - 1);
+        var caption = list == null ? "Select a saved item list" : FitCaption(list.Name)
+            + "\n" + (watchedValue.ObservedItems == 0 ? "No observed items"
+                : watchedValue.PricedItems == 0 ? $"{watchedValue.UnpricedItems:N0} items need prices"
+                : watchedValue.UnpricedItems > 0 ? $"{watchedValue.UnpricedItems:N0} unpriced · estimated gil"
+                : $"All {watchedValue.PricedItems:N0} priced · estimated gil");
+        TraderStyle.SummaryBubble("WatchedValue", UiIcon.Items, "Watched items", list == null || watchedValue.ObservedItems == 0 ? "—"
+            : watchedValue.PricedItems == 0 ? "Not priced" : displayValue, caption,
+            list == null || watchedValue.PricedItems == 0 ? TraderStyle.Muted : amount.Sign > 0 ? TraderStyle.Success : amount.Sign < 0 ? TraderStyle.Danger : TraderStyle.Muted);
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip(list == null ? "Choose a saved list in Items, then Edit to set gil per unit."
+            : $"{list.Name}\nEstimated net item value: {fullValue} gil\n{watchedValue.PricedItems:N0}/{watchedValue.ObservedItems:N0} observed item types priced; {watchedValue.UnpricedItems:N0} unpriced.\nUses this period and account scope. Baselines are excluded. NQ and HQ use the same unit value.\nSeparate from actual gil and treasure value; never added to either. This is not realized profit.");
+    }
+    private static string FitCaption(string text)
+    {
+        var width = Math.Max(1, ImGui.GetContentRegionAvail().X - TraderStyle.Px(36));
+        if (ImGui.CalcTextSize(text).X <= width) return text;
+        var length = text.Length;
+        while (length > 0 && ImGui.CalcTextSize(text[..length] + "…").X > width) length--;
+        return text[..length] + "…";
     }
     private static void Movement(string label, string value, Vector4 tone)
     {
@@ -326,6 +358,12 @@ internal sealed class LedgerPanel(Plugin plugin)
                 ImGui.EndTable();
             }
             if (treasures) ImGui.TextColored(TraderStyle.Gold, $"Held NPC value   {checked(detail.Closing * plugin.Ledger.Item(key.ItemId).VendorPrice):N0} gil");
+            else if (plugin.Config.Ledger.SelectedList is { } listId && plugin.Config.Ledger.ListPrices.GetValueOrDefault(listId)?.TryGetValue(key.ItemId, out var unitValue) == true)
+            {
+                var estimate = new BigInteger(detail.Net) * unitValue;
+                UiTone.Wrapped(estimate.Sign > 0 ? TraderStyle.Success : estimate.Sign < 0 ? TraderStyle.Danger : TraderStyle.Muted,
+                    $"{unitValue:N0} gil / unit · net value {Signed(estimate)} gil");
+            }
             if (detail.MatchedInternal > 0) ImGui.TextWrapped($"{detail.MatchedInternal:N0} units matched to confirmed transfers within these accounts; excluded from gained/lost.");
             if (ImGui.BeginTable("LedgerItemObservations", 2, TraderStyle.DataTable))
             {
@@ -369,6 +407,8 @@ internal sealed class LedgerPanel(Plugin plugin)
     {
         var p = plugin.Config.Ledger;
         listDrafts = p.Lists.Select(l => new SavedItemSearch { Id = l.Id, Name = l.Name, Query = l.Query }).ToList();
+        priceDrafts = LedgerValuation.CopyPrices(p.ListPrices);
+        priceInputs.Clear(); invalidPrices.Clear(); priceQuery = null; priceList = null; pricePage = 0;
         editingList = p.SelectedList;
         customDraftQuery = p.Query;
         if (listDrafts.FirstOrDefault(l => l.Id == editingList) is { } saved) saved.Query = p.Query;
@@ -389,7 +429,12 @@ internal sealed class LedgerPanel(Plugin plugin)
     {
         if (listDrafts == null) return false;
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        return listDrafts.All(l => l.Name.Trim().Length > 0 && names.Add(l.Name.Trim()));
+        listDraftError = "";
+        if (!listDrafts.All(l => l.Name.Trim().Length > 0 && names.Add(l.Name.Trim()))) listDraftError = "Each list needs a unique, non-empty name.";
+        try { foreach (var query in listDrafts.Select(l => l.Query).Append(customDraftQuery)) ItemSearchQuery.Parse(query); }
+        catch (ArgumentException ex) { listDraftError = ex.Message; }
+        if (invalidPrices.Count > 0) listDraftError = $"{invalidPrices.Count:N0} invalid item value(s). Use nonnegative whole gil or leave blank.";
+        return listDraftError.Length == 0;
     }
     private void SaveListDrafts()
     {
@@ -397,19 +442,23 @@ internal sealed class LedgerPanel(Plugin plugin)
         var p = plugin.Config.Ledger;
         foreach (var draft in listDrafts!) draft.Name = draft.Name.Trim();
         p.Lists = listDrafts!;
+        p.ListPrices = priceDrafts.Where(pair => listDrafts!.Any(l => l.Id == pair.Key)).ToDictionary(pair => pair.Key, pair => new Dictionary<uint, long>(pair.Value));
         p.SelectedList = editingList;
         p.Query = listDrafts!.FirstOrDefault(l => l.Id == editingList)?.Query ?? customDraftQuery;
-        page = 0; plugin.Save(); listDrafts = null;
+        page = 0; revision = -1; plugin.Save(); listDrafts = null;
     }
     private void DrawListEditor()
     {
         if (showListEditor) { ImGui.OpenPopup("Item lists###LedgerListEditor"); showListEditor = false; }
-        TraderStyle.DialogSize(600, 450);
+        TraderStyle.DialogSize(760, 640);
         if (!ImGui.BeginPopupModal("Item lists###LedgerListEditor", ImGuiWindowFlags.NoResize)) return;
         if (listDrafts == null) { ImGui.CloseCurrentPopup(); ImGui.EndPopup(); return; }
         var footerWidth = ImGui.CalcTextSize("Save & use").X + ImGui.CalcTextSize("Cancel").X + TraderStyle.Px(110);
-        ImGui.BeginChild("LedgerListFields", new(0, -TraderStyle.Px(ImGui.GetContentRegionAvail().X >= footerWidth ? 62 : 108)));
-        TraderStyle.Guide("Manage item lists", "Lists filter this view; all item history keeps recording. Edit several lists before saving. Cancel discards every change made in this window. Partial names work, separated by commas. Leave the item names blank to show all items.");
+        var footerHeight = TraderStyle.Px(ImGui.GetContentRegionAvail().X >= footerWidth ? 62 : 108);
+        if (!listDraftsValid) footerHeight += ImGui.GetTextLineHeight() * 2 + TraderStyle.Px(8);
+        if (invalidPrices.Count > 0) footerHeight += ImGui.GetFrameHeight() + TraderStyle.Px(8);
+        ImGui.BeginChild("LedgerListFields", new(0, -footerHeight));
+        TraderStyle.Guide("Manage item lists", "Lists filter this view; all item history keeps recording. Unit values estimate gains and losses for each list, independently of store prices. Edit several lists before saving. Cancel discards all changes. Partial names work, separated by commas. Leave item names blank to show all items.");
         var draft = listDrafts.FirstOrDefault(l => l.Id == editingList);
         var newWidth = Math.Max(TraderStyle.Px(112), ImGui.CalcTextSize("New list").X + TraderStyle.Px(48));
         ImGui.SetNextItemWidth(Math.Max(TraderStyle.Px(100), ImGui.GetContentRegionAvail().X - newWidth - ImGui.GetStyle().ItemSpacing.X));
@@ -436,24 +485,74 @@ internal sealed class LedgerPanel(Plugin plugin)
         var query = draft?.Query ?? customDraftQuery;
         TraderStyle.FieldLabel("Item names · comma-separated, partial matches");
         if (ImGui.InputTextWithHint("##LedgerDraftQuery", "ceruleum, coke, hardened sap", ref query, ItemSearchQuery.MaximumQueryLength))
-        { if (draft != null) draft.Query = query; else customDraftQuery = query; }
-        if (TraderStyle.SmallAction("Show all items")) { if (draft != null) draft.Query = ""; else customDraftQuery = ""; }
+        { if (draft != null) draft.Query = query; else customDraftQuery = query; listDraftsValid = ValidListDrafts(); }
+        if (TraderStyle.SmallAction("Show all items")) { if (draft != null) draft.Query = ""; else customDraftQuery = ""; listDraftsValid = ValidListDrafts(); }
+        if (draft != null) DrawPriceEditor(draft);
+        else UiTone.Wrapped(TraderStyle.Muted, "Create a saved list to set item values.");
         if (draft != null)
         {
             ImGui.Spacing(); ImGui.Separator(); ImGui.Spacing();
             if (TraderStyle.ConfirmButton("LedgerDeleteDraft", "Delete list…", "Delete this item list?",
                     $"Remove “{draft.Name}”? Recorded history is kept. The deletion is applied only when you save this window.", "Delete list"))
-            { listDrafts.Remove(draft); editingList = null; customDraftQuery = draft.Query; listDraftsValid = ValidListDrafts(); }
+            { listDrafts.Remove(draft); priceDrafts.Remove(draft.Id); invalidPrices.RemoveWhere(k => k.List == draft.Id); editingList = null; customDraftQuery = draft.Query; listDraftsValid = ValidListDrafts(); }
         }
-        var valid = listDraftsValid;
-        if (!valid) UiTone.Wrapped(TraderStyle.Gold, "Each list needs a unique, non-empty name before saving.");
         ImGui.EndChild();
         ImGui.Separator();
-        ImGui.BeginDisabled(!valid);
+        if (!listDraftsValid) UiTone.Wrapped(TraderStyle.Gold, listDraftError);
+        if (invalidPrices.Count > 0 && TraderStyle.SmallAction("Discard invalid values"))
+        { foreach (var key in invalidPrices) priceInputs.Remove(key); invalidPrices.Clear(); listDraftsValid = ValidListDrafts(); }
+        ImGui.BeginDisabled(!listDraftsValid);
         if (TraderStyle.PrimaryButton("Save & use")) { SaveListDrafts(); ImGui.CloseCurrentPopup(); }
         ImGui.EndDisabled(); TraderStyle.NextAction("Cancel");
         if (TraderStyle.SecondaryButton("Cancel")) { listDrafts = null; ImGui.CloseCurrentPopup(); }
         TraderStyle.Tooltip("Discard all edits made in this window.");
         ImGui.EndPopup();
+    }
+    private void DrawPriceEditor(SavedItemSearch draft)
+    {
+        if (priceQuery != draft.Query || priceList != draft.Id)
+        {
+            priceQueryError = "";
+            try { priceItems = plugin.Ledger.PriceItems(draft.Query); }
+            catch (ArgumentException ex) { priceItems = []; priceQueryError = ex.Message; }
+            priceQuery = draft.Query; priceList = draft.Id; pricePage = 0;
+        }
+        if (!priceDrafts.TryGetValue(draft.Id, out var prices)) priceDrafts[draft.Id] = prices = [];
+        ImGui.Spacing(); ImGui.Separator();
+        TraderStyle.Guide("Item values", "Set an optional gil-per-unit value for each exact item. The same value applies to NQ and HQ. Blank means unpriced; zero is a deliberate zero value. Prices belong only to this saved list and do not change store prices. The summary values net observed gains and losses, excluding baseline stock. These estimates are separate from gil and treasures, not realized profit.");
+        if (priceQueryError.Length > 0) { UiTone.Wrapped(TraderStyle.Gold, priceQueryError); return; }
+        ImGui.TextColored(TraderStyle.Muted, $"{priceItems.Length:N0} matching items · blank = unpriced");
+        if (priceItems.Length == 0) { UiTone.Wrapped(TraderStyle.Muted, "No game items match these names."); return; }
+        TraderStyle.Pagination("LedgerPricePages", priceItems.Length, 20, ref pricePage);
+        var height = Math.Min(TraderStyle.Px(220), (Math.Min(4, priceItems.Length - pricePage * 20) + 1) * (ImGui.GetFrameHeight() + TraderStyle.Px(16)));
+        if (ImGui.BeginTable("LedgerPriceItems", 2, TraderStyle.DataTable | ImGuiTableFlags.ScrollY, new(0, height)))
+        {
+            ImGui.TableSetupScrollFreeze(0, 1);
+            ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch);
+            ImGui.TableSetupColumn("Gil / unit", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(180));
+            ImGui.TableHeadersRow();
+            foreach (var item in priceItems.Skip(pricePage * 20).Take(20))
+            {
+                var key = (draft.Id, item.ItemId);
+                if (!priceInputs.TryGetValue(key, out var input)) priceInputs[key] = input = prices.TryGetValue(item.ItemId, out var price) ? price.ToString(System.Globalization.CultureInfo.InvariantCulture) : "";
+                ImGui.PushID(item.ItemId.ToString()); ImGui.TableNextRow(); ImGui.TableNextColumn();
+                ItemIcons.Draw(item.ItemId); ImGui.TextWrapped(item.Name); TraderStyle.Tooltip($"{item.Name} · item #{item.ItemId}\nNQ and HQ share this unit value.");
+                ImGui.TableNextColumn(); ImGui.SetNextItemWidth(-1);
+                if (ImGui.InputTextWithHint("##UnitValue", "Not priced", ref input, 24))
+                {
+                    priceInputs[key] = input;
+                    if (LedgerValuation.TryReadUnitPrice(input, out var value))
+                    {
+                        invalidPrices.Remove(key);
+                        if (value.HasValue) prices[item.ItemId] = value.Value; else prices.Remove(item.ItemId);
+                    }
+                    else invalidPrices.Add(key);
+                    listDraftsValid = ValidListDrafts();
+                }
+                if (invalidPrices.Contains(key)) ImGui.TextColored(TraderStyle.Danger, "Whole gil only");
+                ImGui.PopID();
+            }
+            ImGui.EndTable();
+        }
     }
 }

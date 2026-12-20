@@ -222,7 +222,7 @@ public sealed partial class WorkflowService : IDisposable
 
     public PeerRoster LocalRoster() => new()
     {
-        ProtocolVersion = 8,
+        ProtocolVersion = 9,
         PeerId = Settings.PeerId, Name = Settings.PeerName, ControlEnabled = host || RemoteControlAllowed,
         Characters = plugin.Config.Characters.Where(x => FriendCharacterAllowed(x.ContentId)).Select(x => new CharacterProfile
         {
@@ -300,9 +300,9 @@ public sealed partial class WorkflowService : IDisposable
             UpdateWorkerTrade();
             UpdateEndedJobs();
             var wasRunning = RunningJob;
-            if (RunningJob) AdvanceCoordinator();
+            if (RunningJob && (friendOrder == null || plugin.Friends.CloudCanAdvance(friendOrder, Run!.RunId))) AdvanceCoordinator();
             if (wasRunning && Run is { Step: CoordinatorStep.Finished, CompletedNormally: true }) BeginCompletionHandoff();
-            UpdateCompletionHandoff(now);
+            UpdateCompletionHandoff(now, friendOrder == null || Run is { } completing && plugin.Friends.CloudCanAdvance(friendOrder, completing.RunId));
             if (friendOrder == null) UpdateSchedules();
         }
         catch (Exception ex)
@@ -394,6 +394,12 @@ public sealed partial class WorkflowService : IDisposable
 
     private void HandleWorker(WorkerCommand command, Guid caller)
     {
+        if (friendOrder != null && caller != Settings.PeerId && RemoteRoster is { ProtocolVersion: < 9 })
+        {
+            plugin.Friends.HoldRecovery("Update both clients to use saved store-delivery progress and cancellation.");
+            Reply(caller, new() { CommandId = command.Id, Error = "Update both clients before continuing this store delivery." });
+            return;
+        }
         if (friendOrder != null && caller != Settings.PeerId && !plugin.Friends.AcceptingCommands)
         { Reply(caller,new(){CommandId=command.Id,Error="The recipient stopped this friend delivery. Reconnect the saved request on that PC before resuming."});return; }
         if (!Enum.IsDefined(command.Kind) || command.Id == Guid.Empty || command.JobId == Guid.Empty
@@ -406,7 +412,7 @@ public sealed partial class WorkflowService : IDisposable
         if (command.Kind is not (WorkerCommandKind.Game or WorkerCommandKind.EnableAutoRetainer or WorkerCommandKind.PauseAutoRetainer)) _ = MultiItemTradeEvidence.Lines(command);
         if (friendOrder != null && caller != Settings.PeerId) FriendTransferPolicy.ValidateRecipientCommand(friendOrder, command, workerRecords.Values);
         var fingerprint = JsonConvert.SerializeObject(command);
-        if (cancelledCommands.Contains(command.Id))
+        if (cancelledCommands.Contains(command.Id) || endedCloudJobs.Contains(command.JobId))
         { Reply(caller, new() { CommandId = command.Id, Error = "This operation belongs to an ended job and will not run again." }); return; }
         if (workerRecords.TryGetValue(command.Id, out var previous))
         {
@@ -756,6 +762,7 @@ public sealed partial class WorkflowService : IDisposable
         if (Run is { Step: CoordinatorStep.Finished }) Run.EndedAt ??= DateTimeOffset.UtcNow;
         if (!runFile.TrySave(JsonConvert.SerializeObject(Run), out var failure))
         { journalHealthy = false; throw new IOException(failure); }
+        DeliveryJournalRevision++;
         if (Run is { Step: CoordinatorStep.Finished, DiscoveryOnly: false })
         {
             try { TradeHistory.Record(TradeHistoryProjection.Create(Run)); }

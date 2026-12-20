@@ -20,6 +20,7 @@ public sealed record LedgerBatch(Guid Source, string Name, long Sequence, DateTi
     public LedgerTransfer[] Transfers { get; init; } = [];
 }
 public sealed record LedgerItemInfo(string Name, uint Icon, uint VendorPrice, string TreasureGroup);
+public sealed record LedgerPriceItem(uint ItemId, string Name);
 public sealed record LedgerRow(LedgerKey Key, long Opening, long AddedBaseline, long Gained, long Lost, long Closing)
 {
     public long Net => Gained - Lost;
@@ -49,10 +50,15 @@ public sealed class LedgerPreferences
     public Guid? SelectedList { get; set; }
     public string Query { get; set; } = "";
     public List<SavedItemSearch> Lists { get; set; } = [];
+    // A view-only estimate, scoped to each saved list. NQ and HQ share the item ID's unit value.
+    public Dictionary<Guid, Dictionary<uint, long>> ListPrices { get; set; } = [];
     public void Normalize()
     {
         var searches = new ItemSearchPreferences { LastQuery = Query, Saved = Lists };
         searches.Normalize(); Query = searches.LastQuery; Lists = searches.Saved;
+        var listIds = Lists.Select(l => l.Id).ToHashSet();
+        ListPrices = (ListPrices ?? []).Where(p => listIds.Contains(p.Key) && p.Value != null)
+            .ToDictionary(p => p.Key, p => p.Value.Where(i => i.Key > 1 && i.Value >= 0).ToDictionary(i => i.Key, i => i.Value));
         Tab = Math.Clamp(Tab, 0, 2);
         if (!Lists.Any(l => l.Id == SelectedList)) SelectedList = null;
     }

@@ -1,3 +1,4 @@
+import {attachControls} from './delivery-control.mjs';
 // Integer gil only. Delivery, invoice inclusion, listing creation and payment are independent facts.
 export const maximumGil=999999999;
 const key=x=>`${x.itemId}:${x.highQuality}`;
@@ -75,7 +76,7 @@ export async function billing(request,env,path,credential,h) {
  if(path==='/v1/billing/activity'&&request.method==='GET') {
   admin();const cursor=new URL(request.url).searchParams.get('before')||'~';
   const rows=(await db.prepare(`SELECT * FROM transfer_orders WHERE id<? AND (?='owner' OR source_id IN (SELECT value FROM json_each(?))) ORDER BY id DESC LIMIT 100`).bind(cursor,credential.role,scope).all()).results;
-  return reply({items:rows.map(r=>({id:r.id,sourceId:r.source_id,readerId:r.reader_id,hostPeer:r.host_peer,guestPeer:r.guest_peer,recipient:JSON.parse(r.recipient),items:JSON.parse(r.items),state:r.state,createdAt:r.created_at,receipt:r.receipt,guestSeen:r.guest_seen})),next:rows.length===100?rows.at(-1).id:null});
+  return reply({items:await attachControls(db,rows,r=>({id:r.id,sourceId:r.source_id,readerId:r.reader_id,hostPeer:r.host_peer,guestPeer:r.guest_peer,recipient:JSON.parse(r.recipient),items:JSON.parse(r.items),state:r.state,createdAt:r.created_at,receipt:r.receipt,guestSeen:r.guest_seen})),next:rows.length===100?rows.at(-1).id:null});
  }
  if(path==='/v1/billing/prices') {
   if(request.method==='GET'){admin();return reply(await priceBook(db));}

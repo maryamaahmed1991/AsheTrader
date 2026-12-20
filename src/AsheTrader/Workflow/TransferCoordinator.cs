@@ -233,7 +233,9 @@ public sealed partial class WorkflowService
     public void EndPausedJob()
     {
         if (Run is null or { Step: CoordinatorStep.Finished }) return;
-        OnExplicitEndRequested();
+        Exception? endIntentFailure = null;
+        try { OnExplicitEndRequested(); }
+        catch (Exception ex) { endIntentFailure = ex; }
         Run.EndedByUser = true;
         Run.EndedAt = DateTimeOffset.UtcNow;
         Run.Paused = true;
@@ -244,6 +246,7 @@ public sealed partial class WorkflowService
         error = "";
         try { StopAndArchiveEndedJob(Run); }
         finally { SaveRun(); }
+        if (endIntentFailure != null) throw new IOException("The job stopped locally, but its store stop intent could not be saved. Preserve diagnostics before reloading.", endIntentFailure);
     }
 
     private static string StorageReviewMessage(PendingCommand pending)

@@ -11,6 +11,7 @@ internal sealed class EndedJobRecord
     public Guid Caller { get; set; }
     public bool Outgoing { get; set; }
     public bool Acknowledged { get; set; }
+    public bool CloudDelivery { get; set; }
     public CoordinatorRun? Audit { get; set; }
 }
 
@@ -18,6 +19,7 @@ public sealed partial class WorkflowService
 {
     private readonly Dictionary<Guid, (SettingsFileStore File, EndedJobRecord Record)> endedJobs = [];
     private readonly HashSet<Guid> cancelledCommands = [];
+    private readonly HashSet<Guid> endedCloudJobs = [];
     private long nextEndSignal;
     public bool WaitingForEndStop => endedJobs.Values.Any(e => e.Record.Outgoing && !e.Record.Acknowledged);
 
@@ -35,6 +37,7 @@ public sealed partial class WorkflowService
                 if (Path.GetFileNameWithoutExtension(path) != record.Request.RunId.ToString("N")) throw new InvalidDataException("Ended job identity mismatch.");
                 endedJobs.Add(record.Request.RunId, (file, record));
                 cancelledCommands.UnionWith(record.Request.Commands);
+                if (record.CloudDelivery) RememberCloudJobEnd(record);
                 // The end intent is durable before the main run checkpoint. Recover that
                 // terminal state if the process stopped between those two writes.
                 if (record.Outgoing && record.Audit is { EndedByUser: true, Step: CoordinatorStep.Finished } audit
@@ -63,6 +66,13 @@ public sealed partial class WorkflowService
         { journalHealthy = false; throw new IOException(failure); }
         endedJobs[record.Request.RunId] = (entry.File, record);
         cancelledCommands.UnionWith(record.Request.Commands);
+        if (record.CloudDelivery) RememberCloudJobEnd(record);
+    }
+
+    private void RememberCloudJobEnd(EndedJobRecord record)
+    {
+        endedCloudJobs.Add(record.Request.JobId);
+        cancelledCommands.UnionWith(workerRecords.Values.Where(w => w.Command.JobId == record.Request.JobId).Select(w => w.Command.Id));
     }
 
     partial void StopAndArchiveEndedJob(CoordinatorRun run)
@@ -78,6 +88,7 @@ public sealed partial class WorkflowService
         {
             Request = new(run.RunId, run.Job.Definition.Id, other == Guid.Empty ? Settings.PeerId : other, ids),
             Caller = Settings.PeerId, Outgoing = true, Acknowledged = other == Guid.Empty || ids.Length == 0, Audit = Clone(run),
+            CloudDelivery = delivery?.Id == run.FriendRequestId && delivery?.HostPeer == Settings.PeerId,
         };
         try { SaveEndedJob(record); } // Preserve uncertainty, never manufacture a "no transfer" outcome.
         finally { StopEndedCommands(record.Request); }
@@ -128,7 +139,7 @@ public sealed partial class WorkflowService
         var repaired = new EndedJobRecord
         {
             Request = record.Request with { PeerId = order.GuestPeer }, Caller = record.Caller,
-            Outgoing = record.Outgoing, Acknowledged = false, Audit = record.Audit,
+            Outgoing = record.Outgoing, Acknowledged = false, Audit = record.Audit, CloudDelivery = record.CloudDelivery,
         };
         SaveEndedJob(repaired);
         nextEndSignal = 0;
@@ -144,7 +155,7 @@ public sealed partial class WorkflowService
             CompleteWorker(new() { CommandId = activeWorker.Command.Id, Error = "Job ended by user." });
     }
 
-    private void ReceiveEndJob(EndJobRequest request, Guid caller)
+    private void ReceiveEndJob(EndJobRequest request, Guid caller, bool viaCloud = false)
     {
         ValidateEndRequest(request);
         if (request.PeerId != Settings.PeerId || friendOrder != null && request.JobId != friendOrder.Id)
@@ -154,12 +165,14 @@ public sealed partial class WorkflowService
                 throw new InvalidDataException("End request includes another job's operation.");
         if (endedJobs.TryGetValue(request.RunId, out var old))
         {
-            if (old.Record.Outgoing || old.Record.Caller != caller || JsonConvert.SerializeObject(old.Record.Request) != JsonConvert.SerializeObject(request)) throw new InvalidDataException("Conflicting end request.");
-            if (old.Record.Acknowledged) { Send("job-ended", request.RunId); return; }
+            if (old.Record.Outgoing || old.Record.Caller != caller || old.Record.Request.JobId != request.JobId
+                || old.Record.Request.PeerId != request.PeerId || !old.Record.Request.Commands.ToHashSet().SetEquals(request.Commands)) throw new InvalidDataException("Conflicting end request.");
+            if (viaCloud && !old.Record.CloudDelivery) { old.Record.CloudDelivery = true; SaveEndedJob(old.Record); }
+            if (old.Record.Acknowledged) { if (HasAcceptedConnection && acceptedPeerId == caller) Send("job-ended", request.RunId); return; }
         }
-        else SaveEndedJob(new() { Request = request, Caller = caller });
+        else SaveEndedJob(new() { Request = request, Caller = caller, CloudDelivery = viaCloud });
         StopEndedCommands(request);
-        plugin.CompletionHandoff.Cancel();
+        if (!viaCloud || friendOrder?.Id == request.JobId) plugin.CompletionHandoff.Cancel();
         nextEndSignal = 0;
     }
 

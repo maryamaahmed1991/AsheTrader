@@ -4,6 +4,14 @@ Dalamud API 15 / .NET 10 plugin for two-account item transfers between game inst
 
 This is a development build with automated coverage for planning, journals, LAN transport and coordinator behavior. The new fuel queue still needs in-game validation of supplier travel, purchases and repeated deposits. The development agent has not performed live game actions.
 
+## Version 0.13.0.0 — Watched-item values and saved delivery progress
+
+Ledger list editing now includes a gil/unit value for each matching item. A fourth **Watched items** summary values the selected list's net item gains or losses in the selected day/month and account scope. Prices are local to each list, separate from store prices, actual gil and treasure holdings. NQ and HQ share the item's value; blank means unpriced. This is an estimate using current saved prices, not realized profit.
+
+Store deliveries now save cancellation intent, each client's stopped acknowledgment, confirmed partial quantities and a compact history to the hosted store. Either delivery client can end the active order from its details. A paused or disconnected client checks that saved state when it next connects; the clients do not need to be online simultaneously to acknowledge stopping. An offline client is never assumed stopped. Reservations remain until the required acknowledgments and final receipt are saved. Ended transfers cannot restart; uncertain movements are excluded from confirmed invoice amounts.
+
+**Stores → Activity → order details** separates item quantities from delivery history, shows which client still needs to acknowledge a stop, and retains terminal partial receipts for invoicing exactly once. Checkpoints publish in the background without adding an HTTP round trip between trades. A new delivery saves its run identity before dispatching work. Update both delivery clients to this version. This change requires catalogue migration **0010** and the matching Worker; ordinary own-account/LAN jobs retain their existing behavior.
+
 ## Version 0.12.2.2 — Finish closing ended friend deliveries
 
 An ended friend delivery can reconnect to its recipient solely to confirm stopping and publish its final receipt, including after a plugin reload or reconnection to the owner's ordinary paired PC. It does not resume the ended transfer or change AutoRetainer mode. Stop requests use the request's recipient identity; an older incorrect target is corrected only when the saved order and stop history agree, and still requires the recipient's acknowledgment.

@@ -82,7 +82,7 @@ public sealed partial class WorkflowService
         friendNeedsRecoveryPreparation=true;friendIdleSince=null;
         friendResumeAt=Math.Max(friendResumeAt,Environment.TickCount64+FriendRecoveryState.RetryDelay(friendResumeAttempts+1));
     }
-    partial void OnExplicitEndRequested() {if(friendOrder!=null)plugin.Friends.Pause();}
+    partial void OnExplicitEndRequested() {if(friendOrder!=null || Run?.FriendRequestId==plugin.Friends.Active?.Id && Run?.FriendRequestId!=null)plugin.Friends.RecordDeliveryEnd();}
     partial void BlockAutomaticFriendRecovery(string reason) {if(friendOrder!=null)plugin.Friends.HoldRecovery(reason);}
     public void ConnectFriendDelivery(StoreAccess access,FriendOrder order,SavedTransferJob? template)
     {
@@ -108,9 +108,12 @@ public sealed partial class WorkflowService
         // Ending reconnects the transport solely to stop the peer and publish the
         // existing receipt. It never relogs, changes AR mode, or resumes the run.
         if(EndingFriendDelivery)return;
+        if (friendOrder != null && host && HasAcceptedConnection && RemoteRoster is { ProtocolVersion: < 9 })
+        { plugin.Friends.HoldRecovery("Update both clients to use saved store-delivery progress and cancellation."); return; }
         if(friendOrder==null||!host||!HasAcceptedConnection||RemoteRoster is not {ProtocolVersion:>=6}||!RemoteReadyForJob)return;
         if(Run?.ScheduleOccurrenceId==friendOrder.Id)
         {
+            if (Run.Step != CoordinatorStep.Finished && !plugin.Friends.CloudCanAdvance(friendOrder, Run.RunId)) return;
             if(FriendRecoveryState.CanResumeJournal(plugin.Friends.AutomaticRecoveryEnabled,remoteFriendRecoveryReady,
                 Run.FriendRequestId==friendOrder.Id,Run.Paused,Run.Step==CoordinatorStep.Finished,journalHealthy,
                 FriendRecoveryReady,RemoteReadyForJob) && Environment.TickCount64>=friendResumeAt)
@@ -167,6 +170,8 @@ public sealed partial class WorkflowService
     {
         if(Run?.FriendRequestId is {} request&&friendOrder?.Id!=request)
             throw new InvalidOperationException("Reconnect this request in Stores → Friend deliveries before resuming it.");
+        if (friendOrder is { } order && Run is { } run && !plugin.Friends.CloudCanAdvance(order, run.RunId))
+            throw new InvalidOperationException("Waiting for the saved delivery status. An ended delivery cannot resume.");
     }
     private void ValidateFriendMessage(PeerMessage message)
     {

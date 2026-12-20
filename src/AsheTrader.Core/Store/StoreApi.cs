@@ -44,6 +44,17 @@ public sealed class StoreApi : IDisposable
                 var changed = new InvalidOperationException("Item prices changed. Check submission, refresh the shop and review a new request.");
                 changed.Data["StoreHttpStatus"] = 412; throw changed;
             }
+            if (path.StartsWith("v1/transfers/orders/", StringComparison.Ordinal)
+                && new[] { "/control", "/progress", "/stop", "/stopped" }.Any(path.EndsWith)
+                && (int)response.StatusCode is 400 or 403 or 409 or 429)
+            {
+                var detail = await response.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
+                var message = detail.TryGetProperty("error", out var error) ? error.GetString() : null;
+                var controlFailure = new InvalidOperationException(message is { Length: > 0 and < 300 }
+                    ? message : "The saved delivery update was rejected. Progress is retained locally.");
+                controlFailure.Data["StoreHttpStatus"] = (int)response.StatusCode;
+                throw controlFailure;
+            }
             if ((path.StartsWith("v1/billing/", StringComparison.Ordinal) || path.StartsWith("v1/hosting", StringComparison.Ordinal)
                 || path == "v1/keys" || path == "v1/transfers/grants") && (int)response.StatusCode is 400 or 403 or 409 or 429)
             {

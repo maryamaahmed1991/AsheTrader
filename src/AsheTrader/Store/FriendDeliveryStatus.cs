@@ -14,8 +14,8 @@ internal static class FriendDeliveryStatus
         return FriendDeliveryPresentation.Create(new()
         {
             Finalizing = finalizing,
-            EndedByUser = run?.EndedByUser == true,
-            WaitingForStop = finalizing && workflow.WaitingForEndStop,
+            EndedByUser = service.FinalizingDelivery || run?.EndedByUser == true,
+            WaitingForStop = finalizing && (workflow.WaitingForEndStop || active?.Control?.HostStoppedAt == null || active?.Control?.GuestStoppedAt == null),
             HostedSessionConnected = workflow.FriendDeliveryTransportReady,
             MatchingRunPaused = run is { Step: not CoordinatorStep.Finished, Paused: true },
             UserPaused = service.PausedByUser,

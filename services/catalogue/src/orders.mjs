@@ -1,4 +1,5 @@
 import {priceBook} from './billing.mjs';
+import {attachControls,deliveryControl,finishControlledDelivery} from './delivery-control.mjs';
 // Explicit reader grants authorize bounded requests, never arbitrary control of the publisher.
 export async function orders(request,env,path,credential,h) {
  const {reply,fail,body,label}=h, db=env.DB, now=new Date().toISOString();
@@ -114,7 +115,7 @@ export async function orders(request,env,path,credential,h) {
   if(request.method==='GET') {
    const rows=credential.role==='publisher'?await db.prepare('SELECT * FROM transfer_orders WHERE source_id=? ORDER BY created_at DESC LIMIT 100').bind(credential.source_id).all()
     :await db.prepare('SELECT * FROM transfer_orders WHERE reader_id=? ORDER BY created_at DESC LIMIT 100').bind(credential.id).all();
-   return reply(rows.results.map(view));
+   return reply(await attachControls(db,rows.results,view));
   }
   if(request.method==='POST') {
    if(credential.role!=='reader')fail(403,'Use a reader invitation with transfer permission.');
@@ -146,35 +147,39 @@ export async function orders(request,env,path,credential,h) {
    return reply(view(await db.prepare('SELECT * FROM transfer_orders WHERE id=?').bind(id).first()),201);
   }
  }
- const match=path.match(/^\/v1\/transfers\/orders\/([a-f0-9-]{36})(?:\/(claim|exchange|finish|cancel|presence))?$/);
+ const match=path.match(/^\/v1\/transfers\/orders\/([a-f0-9-]{36})(?:\/(claim|exchange|finish|cancel|presence|control|progress|stop|stopped))?$/);
  if(match) {
   const row=await db.prepare('SELECT * FROM transfer_orders WHERE id=?').bind(match[1]).first();if(!row)fail(404,'Request not found.');
   const host=credential.role==='publisher'&&row.source_id===credential.source_id,guest=credential.role==='reader'&&row.reader_id===credential.id;
   if(!host&&!guest)fail(403,'Request access denied.');
   const granted=await db.prepare('SELECT 1 FROM transfer_grants g LEFT JOIN grant_modes m ON m.reader_id=g.reader_id AND m.source_id=g.source_id WHERE g.reader_id=? AND g.source_id=? AND COALESCE(m.can_request,1)=1').bind(row.reader_id,row.source_id).first();
   const action=match[2];
-  if(!action&&request.method==='GET')return reply(view(row));
+  if(!action&&request.method==='GET')return reply((await attachControls(db,[row],view))[0]);
+  // Original participants can settle/stop after their offer grant was removed.
+  // Authentication still rejects a credential that itself was revoked.
+  if(['control','progress','stop','stopped'].includes(action))return deliveryControl(request,db,row,action,host,h);
   if(request.method!=='POST')fail(405,'Method not allowed.');
   if(action==='presence') {if(!guest||!granted)fail(403,'Request permission revoked.');await db.prepare('UPDATE transfer_orders SET guest_seen=? WHERE id=?').bind(now,row.id).run();return reply(view(row));}
   if(action==='cancel') {
    if(row.state!=='queued')fail(409,'An active delivery must be ended and reconciled on the supplying PC.');
-   await db.prepare("UPDATE transfer_orders SET state='cancelled',ended_at=? WHERE id=? AND state='queued'").bind(now,row.id).run();return reply({ok:true});
+   const cancelled=await db.prepare("UPDATE transfer_orders SET state='cancelled',ended_at=? WHERE id=? AND state='queued'").bind(now,row.id).run();
+   if(!cancelled.meta.changes)fail(409,'The delivery started while cancellation was requested. Use its saved stop control.');return reply({ok:true});
   }
   if(action==='claim') {
    if(!host||!granted)fail(403,'Request permission revoked.');
    const result=await db.prepare(`UPDATE transfer_orders SET state='active' WHERE id=? AND state='queued' AND guest_seen>?
-    AND NOT EXISTS(SELECT 1 FROM transfer_orders WHERE source_id=? AND state='active')`).bind(row.id,new Date(Date.now()-45000).toISOString(),row.source_id).run();
-   if(!result.meta.changes&&row.state!=='active')fail(409,'Recipient offline or another delivery is active.');return reply(view({...row,state:'active'}));
+    AND NOT EXISTS(SELECT 1 FROM transfer_orders WHERE source_id=? AND state='active')
+    AND NOT EXISTS(SELECT 1 FROM transfer_control WHERE order_id=transfer_orders.id AND stop_requested_at IS NOT NULL)`).bind(row.id,new Date(Date.now()-45000).toISOString(),row.source_id).run();
+   const claimed=await db.prepare('SELECT * FROM transfer_orders WHERE id=?').bind(row.id).first();
+   const stopped=await db.prepare('SELECT 1 FROM transfer_control WHERE order_id=? AND stop_requested_at IS NOT NULL').bind(row.id).first();
+   if(claimed.state!=='active'||stopped)fail(409,'Recipient offline, delivery stopped, or another delivery is active.');return reply((await attachControls(db,[claimed],view))[0]);
   }
   if(action==='finish') {
    if(!host)fail(403,'Only the supplier can settle a delivery.');
    if(row.state==='completed')return reply({ok:true});
    if(row.state!=='active')fail(409,'Request is not active.');
    const x=await body(request);if(typeof x.receipt!=='string'||!x.receipt||x.receipt.length>100000)fail(400,'Invalid receipt.');
-   // Conservatively consume the entire reservation, even for partial delivery. A new cache publication restores leftovers.
-   await db.batch([db.prepare(`UPDATE transfer_offers SET revision=revision+1,items=(SELECT json_group_array(json_set(stock.value,'$.quantity',MAX(0,json_extract(stock.value,'$.quantity')-COALESCE((SELECT json_extract(w.value,'$.quantity') FROM json_each(?) w WHERE json_extract(w.value,'$.itemId')=json_extract(stock.value,'$.itemId') AND json_extract(w.value,'$.highQuality')=json_extract(stock.value,'$.highQuality')),0)))) FROM json_each(transfer_offers.items) stock) WHERE source_id=? AND EXISTS(SELECT 1 FROM transfer_orders WHERE id=? AND state='active')`).bind(row.items,row.source_id,row.id),
-    db.prepare("UPDATE transfer_orders SET state='completed',receipt=?,ended_at=? WHERE id=? AND state='active'").bind(x.receipt,now,row.id),
-    db.prepare('DELETE FROM transfer_messages WHERE order_id=?').bind(row.id)]);
+   await finishControlledDelivery(db,row,x.receipt,now,fail);
    return reply({ok:true});
   }
   if(action==='exchange') {
@@ -185,10 +190,12 @@ export async function orders(request,env,path,credential,h) {
    const statements=[db.prepare('DELETE FROM transfer_messages WHERE order_id=? AND sender=? AND sequence<=?').bind(row.id,other,x.after)];
    for(const m of x.messages){uuid(m.id);if(!allowed.includes(m.kind)||typeof m.payload!=='string'||m.payload.length>100000)fail(400,'Message not allowed.');
     const message={id:m.id,kind:m.kind,correlationId:m.correlationId==null?null:uuid(m.correlationId),payload:m.payload};
-    statements.push(db.prepare('INSERT OR IGNORE INTO transfer_messages(order_id,sender,message_id,payload) SELECT ?,?,?,? WHERE (SELECT count(*) FROM transfer_messages WHERE order_id=?)<128').bind(row.id,side,m.id,JSON.stringify(message),row.id));}
+    statements.push(db.prepare("INSERT OR IGNORE INTO transfer_messages(order_id,sender,message_id,payload) SELECT ?,?,?,? WHERE (SELECT count(*) FROM transfer_messages WHERE order_id=?)<128 AND EXISTS(SELECT 1 FROM transfer_orders WHERE id=? AND state='active') AND (? IN ('end-job','job-ended','pause','heartbeat') OR NOT EXISTS(SELECT 1 FROM transfer_control WHERE order_id=? AND stop_requested_at IS NOT NULL))").bind(row.id,side,m.id,JSON.stringify(message),row.id,row.id,m.kind,row.id));}
    await db.batch(statements);
+   const stopping=!!await db.prepare('SELECT 1 FROM transfer_control WHERE order_id=? AND stop_requested_at IS NOT NULL').bind(row.id).first();
+   if(stopping&&x.messages.some(m=>!['end-job','job-ended','pause','heartbeat'].includes(m.kind)))fail(409,'Delivery stop requested. Read its saved control state before continuing.');
    for(const m of x.messages)if(!await db.prepare('SELECT 1 FROM transfer_messages WHERE order_id=? AND sender=? AND message_id=?').bind(row.id,side,m.id).first())fail(429,'Delivery mailbox full; retry after the peer catches up.');
-   const rows=await db.prepare('SELECT sequence,payload FROM transfer_messages WHERE order_id=? AND sender=? AND sequence>? ORDER BY sequence LIMIT 32').bind(row.id,other,x.after).all();
+   const rows=await db.prepare("SELECT sequence,payload FROM transfer_messages WHERE order_id=? AND sender=? AND sequence>? AND (json_extract(payload,'$.kind') IN ('end-job','job-ended','pause','heartbeat') OR NOT EXISTS(SELECT 1 FROM transfer_control WHERE order_id=? AND stop_requested_at IS NOT NULL)) ORDER BY sequence LIMIT 32").bind(row.id,other,x.after,row.id).all();
    return reply({messages:rows.results.map(m=>({sequence:m.sequence,message:JSON.parse(m.payload)}))});
   }
  }

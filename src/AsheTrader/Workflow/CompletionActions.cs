@@ -29,7 +29,7 @@ public sealed partial class WorkflowService
 
     private void CancelCompletionHandoff() => completionDeadline = null;
 
-    private void UpdateCompletionHandoff(long now)
+    private void UpdateCompletionHandoff(long now, bool dispatchAllowed = true)
     {
         if (completionDeadline is not { } deadline) return;
         if (Run is not { CompletedNormally: true, Step: CoordinatorStep.Finished })
@@ -43,6 +43,11 @@ public sealed partial class WorkflowService
                 : "Transfer completed, but an AutoRetainer handoff failed: " + string.Join("; ", failures.Select(p => p.Response!.Error)));
             return;
         }
+        // A hosted delivery must read its durable stop state before issuing AR
+        // handoff commands after reconnect/reload. Cloud latency is not a failed
+        // handoff: start its acknowledgment allowance when dispatch can resume.
+        if (!dispatchAllowed)
+        { completionDeadline = now + 60_000; return; }
         if (now >= deadline)
         {
             CancelCompletionHandoff();

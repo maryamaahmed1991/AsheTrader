@@ -108,7 +108,13 @@ export async function routeStore(request,env,h) {
    env.DB.prepare('UPDATE hosted_stores SET schema_version=9 WHERE id=? AND schema_version=8').bind(row.id)]);
   row.schema_version=9;
  }
- if(row.schema_version!==9)fail(503,'This store needs a service update. Contact the host.');
+ if(row.schema_version===9) {
+  await env.DB.batch([
+   env.DB.prepare(scopedSql("CREATE TABLE IF NOT EXISTS transfer_control (order_id TEXT PRIMARY KEY REFERENCES transfer_orders(id) ON DELETE CASCADE,revision INTEGER NOT NULL DEFAULT 0,mutation_id TEXT,run_id TEXT,job_id TEXT,stop_requested_at TEXT,stop_requested_by TEXT,stop_payload TEXT,host_stopped_at TEXT,guest_stopped_at TEXT,progress_sequence INTEGER NOT NULL DEFAULT 0,progress_at TEXT,progress_receipt TEXT,progress_uncertain INTEGER NOT NULL DEFAULT 0,last_uncertain_progress TEXT,events TEXT NOT NULL DEFAULT '[]')",row.id)),
+   env.DB.prepare('UPDATE hosted_stores SET schema_version=10 WHERE id=? AND schema_version=9').bind(row.id)]);
+  row.schema_version=10;
+ }
+ if(row.schema_version!==10)fail(503,'This store needs a service update. Contact the host.');
  if(match[2].startsWith('/v1/hosting'))fail(403,'Hosting administrator access required.');
  const metrics={read:0,written:0};
  return {env:{...env,DB:scopedDatabase(env.DB,row.id,metrics),HOSTED_STORE:row},path:match[2],metrics};
@@ -123,7 +129,9 @@ export async function accountUsage(root,scoped,path,method,fail) {
  const day=new Date().toISOString().slice(0,10);
  // A fixed-size row per UTC day measures accepted calls. Existing delivery
  // settlement remains available at the quota, rather than losing its journal.
- const recovery=/\/orders\/[^/]+\/(finish|cancel)$/.test(path)||/\/billing\/listings\/[^/]+(?:\/cancel)?$/.test(path)&&method!=='GET';
+ const recovery=/\/orders\/[^/]+\/(finish|cancel|control|progress|stop|stopped)$/.test(path)
+  ||method==='GET'&&/\/orders\/[a-f0-9-]{36}$/.test(path)
+  ||/\/billing\/listings\/[^/]+(?:\/cancel)?$/.test(path)&&method!=='GET';
  const result=await root.prepare(`INSERT INTO hosting_usage(store_id,day,requests) VALUES(?,?,1)
   ON CONFLICT(store_id,day) DO UPDATE SET requests=requests+1 WHERE requests<?`).bind(row.id,day,row.daily_requests).run();
  if(!result.meta.changes&&!recovery)fail(429,'This store reached its daily request allowance. Contact the host or wait until the next UTC day.');

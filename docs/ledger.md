@@ -1,4 +1,4 @@
-# Ledger (0.11.0.0)
+# Ledger
 
 ## Getting started
 
@@ -7,6 +7,23 @@
 3. Choose Daily or Monthly, a date, and all tracked accounts or a single account. Dates use this computer's local timezone. The period includes its starting midnight and excludes the next day/month's midnight.
 4. Overview shows gil holdings, observed gil change, treasure value and selectable observations. Items shows current quantity, net change, gains, losses, opening stock and baseline adjustments. NQ/HQ remain separate.
 5. In Items, use the dropdown to switch saved lists or show All items. **Edit** opens the list editor: choose an existing list or **New list**, set its name and comma-separated partial item names, then **Save & use**. You can edit several lists before saving; **Cancel** discards all changes. **Delete list** asks for confirmation and takes effect only after saving. Lists are local shortcuts over the complete recorded history; none of these operations resets or limits recording.
+6. Inside **Edit → Item values**, set an optional **Gil / unit** for each matching item. Partial search terms resolve to exact items, each with its own price. Save the list to update the fourth **Watched items** summary.
+
+## Watched-item valuation (0.13.0.0)
+
+The **Watched items** summary estimates the selected saved list's net item changes for the selected day/month and account scope:
+
+`estimated gil = sum((observed gains − observed losses) × saved gil per unit)`
+
+Opening stock, coverage adjustments and current holdings are not earnings and are excluded. The estimate uses the same observed item changes and internal-transfer rules as the Items table. Positive values are green; negative values are red. It is separate from actual gil, treasure holdings, store prices and invoices, and is not realized profit.
+
+Prices belong to a specific saved list and exact item ID; NQ and HQ share that item's price. Two lists may price the same item differently. Blank means unpriced, while `0` explicitly values the item at zero. The summary identifies unpriced observed items rather than silently treating them as a complete valuation. Selecting All items or an unsaved custom filter does not apply a saved list's prices. Hover the summary for the full amount, pricing coverage and calculation rules; select an item to see its unit value and estimated net value.
+
+**Save & use** applies all staged list and price edits; **Cancel** discards them. Invalid values keep Save disabled with an explanation in the fixed footer, including when the invalid field is on another page or draft list. **Discard invalid values** reverts those inputs to their last valid draft values. Deleting a list removes its prices only after confirmation and Save. Editing a list's query retains prices for temporarily hidden items so restoring the filter restores its valuation. Changing prices revalues past periods with the current saved prices; prices are not a dated market-price history. Lists and prices remain local configuration and are not sent to friends, stores or the paired client's Ledger.
+
+The valuation uses exact integer arithmetic, including totals beyond 64-bit range. Very large summary amounts use compact scientific notation; the full exact amount remains in the tooltip. Item matching and valuation are cached between relevant changes, and the editor renders at most 20 item rows per page.
+
+Validation for this addition: 15 focused Core tests cover day/month and account scope, internal-transfer netting, baseline exclusion, exact-item matching, HQ pricing, explicit zero versus unpriced, persistence, independent lists and overflow. Twenty native modal checks cover pricing Save/Cancel, validation across draft lists, list switching and deletion. Native sample-data renders were inspected in light/dark, small windows, Large text, 150% UI scale and a 1,905-item price catalogue. Live game font/texture rendering remains an in-game check.
 
 ## Accounting rules
 

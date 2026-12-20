@@ -101,4 +101,40 @@ public sealed class CompletionCoordinatorTests
         service.EndPausedJob(); service.Tick();
         Assert.False(service.Run!.CompletedNormally); Assert.Empty(service.AutoRetainerRequests);
     }
+
+    [Fact]
+    public void PendingCloudStatusDefersArHandoffWithoutExpiringIt()
+    {
+        var (service, job) = Setup(true);
+        service.CompletionDispatchAllowed = false;
+        service.StartJob(job); service.RunToTerminal();
+        Assert.True(service.Run!.CompletedNormally);
+        Assert.Equal(2, service.Run.CompletionCommands.Count);
+        Assert.Empty(service.AutoRetainerRequests);
+
+        var later = Environment.TickCount64 + 180_000;
+        service.PumpCompletionForTest(later);
+        Assert.Empty(service.AutoRetainerRequests);
+        service.CompletionDispatchAllowed = true;
+        service.PumpCompletionForTest(later + 1);
+        Assert.Equal(2, service.AutoRetainerRequests.Count);
+        Assert.All(service.Run.CompletionCommands, command => Assert.True(command.Response?.Success));
+    }
+
+    [Fact]
+    public void CloudStopCancelsDeferredHandoffRatherThanReplayingIt()
+    {
+        var (service, job) = Setup(true);
+        service.CompletionDispatchAllowed = false;
+        service.StartJob(job); service.RunToTerminal();
+        // The durable-stop workflow changes the run terminal flags before its
+        // next handoff pump; these pending commands must never be dispatched.
+        service.Run!.EndedByUser = true;
+        service.Run.CompletedNormally = false;
+        service.PumpCompletionForTest();
+        service.CompletionDispatchAllowed = true;
+        service.PumpCompletionForTest(Environment.TickCount64 + 180_000);
+        Assert.Empty(service.AutoRetainerRequests);
+        Assert.All(service.Run.CompletionCommands, command => Assert.Null(command.Response));
+    }
 }

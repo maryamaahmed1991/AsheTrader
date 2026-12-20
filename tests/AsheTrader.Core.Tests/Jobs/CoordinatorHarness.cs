@@ -62,6 +62,7 @@ public sealed partial class WorkflowService
     public bool DeferTradeCompletion { get; set; }
     public HashSet<Guid> StoppedTradeCommands { get; } = [];
     public bool StorageMenusClosed { get; set; } = true;
+    public bool CompletionDispatchAllowed { get; set; } = true;
     // The worker still persists the result. A subsequent query can recover a lost response.
     public Predicate<WorkerCommand>? SuppressInitialResponse { get; set; }
     public Predicate<WorkerCommand>? SuppressAutomaticResolutionReply { get; set; }
@@ -108,12 +109,12 @@ public sealed partial class WorkflowService
 
     public void Tick()
     {
-        if (Run is not { Paused: false, Step: not CoordinatorStep.Finished }) { UpdateCompletionHandoff(Environment.TickCount64); return; }
+        if (Run is not { Paused: false, Step: not CoordinatorStep.Finished }) { UpdateCompletionHandoff(Environment.TickCount64, CompletionDispatchAllowed); return; }
         try
         {
             AdvanceCoordinator();
             if (Run is { Step: CoordinatorStep.Finished, CompletedNormally: true }) BeginCompletionHandoff();
-            UpdateCompletionHandoff(Environment.TickCount64);
+            UpdateCompletionHandoff(Environment.TickCount64, CompletionDispatchAllowed);
         }
         catch (Exception exception) { Pause(exception.Message); }
     }
@@ -167,7 +168,7 @@ public sealed partial class WorkflowService
     }
 
     public void PauseForTest(string reason = "Test pause") => Pause(reason);
-    public void PumpCompletionForTest() => UpdateCompletionHandoff(Environment.TickCount64 + 2000);
+    public void PumpCompletionForTest(long? now = null) => UpdateCompletionHandoff(now ?? Environment.TickCount64 + 2000, CompletionDispatchAllowed);
     public void ElapsePreparationRecoveryForTest(int milliseconds) => preparationRecoveryDeadline -= milliseconds;
 
     public void FailTradeForTest(WorkerCommandKind kind, string failure)
