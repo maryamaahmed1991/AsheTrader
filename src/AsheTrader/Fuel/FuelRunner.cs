@@ -1,4 +1,5 @@
 using AsheTrader.Core;
+using AsheTrader.Workflow.Native;
 using Dalamud.Game.ClientState.Conditions;
 
 namespace AsheTrader.Fuel;
@@ -29,7 +30,7 @@ public sealed class FuelRunner
     private uint pendingQuantity;
     private uint beforeQuantity;
     private uint beforeCredits;
-    private bool confirmed;
+    private long? confirmedAt;
     private long nextActionAt;
     private long transactionExpiresAt;
     private long runExpiresAt;
@@ -43,7 +44,7 @@ public sealed class FuelRunner
         if (!Plugin.Framework.IsInFrameworkUpdateThread || Plugin.Framework.IsFrameworkUnloading) return;
         try
         {
-            Trace($"snapshot reason={reason}; active={Active}; character={characterId}; FC={companyId}; pending={pendingQuantity}; beforeBags={beforeQuantity}; beforeCredits={beforeCredits}; confirmed={confirmed}; attempts={retryGate?.Attempts ?? 0}; confirmationSeen={retryGate?.ConfirmationObserved ?? false}; evidenceChanged={retryGate?.EvidenceChanged ?? false}; {NativeFuelShop.Describe()}");
+            Trace($"snapshot reason={reason}; active={Active}; character={characterId}; FC={companyId}; pending={pendingQuantity}; beforeBags={beforeQuantity}; beforeCredits={beforeCredits}; confirmed={confirmedAt.HasValue}; attempts={retryGate?.Attempts ?? 0}; confirmationSeen={retryGate?.ConfirmationObserved ?? false}; evidenceChanged={retryGate?.EvidenceChanged ?? false}; {NativeFuelShop.Describe()}");
         }
         catch (Exception exception) { Trace($"snapshot unavailable: {exception.GetType().Name}"); }
     }
@@ -115,7 +116,7 @@ public sealed class FuelRunner
         creditReserve = character.Fuel.CreditReserve;
         remaining = plan.Quantity;
         pendingQuantity = 0;
-        confirmed = false;
+        confirmedAt = null;
         nextActionAt = Environment.TickCount64;
         runExpiresAt = nextActionAt + (15 * 60 * 1000);
         Active = true;
@@ -144,7 +145,7 @@ public sealed class FuelRunner
         companyId = entry.FreeCompanyId;
         creditReserve = entry.CreditReserve;
         shopAddress = shop.Address; shopAddonId = shop.AddonId; unitPrice = shop.UnitPrice;
-        Purchased = pendingQuantity = 0; confirmed = false;
+        Purchased = pendingQuantity = 0; confirmedAt = null;
         if (remaining == 0) { Complete("No further fuel fits the configured budget or inventory."); return true; }
         nextActionAt = Environment.TickCount64;
         runExpiresAt = nextActionAt + (15 * 60 * 1000);
@@ -160,7 +161,8 @@ public sealed class FuelRunner
         if (Plugin.PlayerState.ContentId != characterId) { Halt("The active character changed."); return; }
         if (NativeFuelShop.CurrentCompanyId != companyId) { Halt("The active FC changed or became unavailable."); return; }
         var now = Environment.TickCount64;
-        if (pendingQuantity != 0 && NativeFuelShop.HasConfirmation) retryGate?.ObserveConfirmation();
+        var confirmationVisible = NativeFuelShop.HasConfirmation;
+        if (pendingQuantity != 0 && confirmationVisible) retryGate?.ObserveConfirmation();
         if (now >= nextSnapshot)
         {
             nextSnapshot = now + 5_000;
@@ -188,17 +190,18 @@ public sealed class FuelRunner
             var expectedCost = (long)pendingQuantity * unitPrice;
             if (pendingCheckpoint == null) { Halt("The pending fuel purchase checkpoint is unavailable."); return; }
             if (FuelPurchaseRecovery.CanAcknowledge(pendingCheckpoint, characterId, companyId,
-                shop.InventoryQuantity, shop.DisplayedInventoryQuantity, shop.Credits, shop.UnitPrice, NativeFuelShop.HasConfirmation))
+                shop.InventoryQuantity, shop.DisplayedInventoryQuantity, shop.Credits, shop.UnitPrice, confirmationVisible))
             {
                 if (queueEntry != null) PersistPurchase?.Invoke(null, pendingQuantity);
-                Trace($"reconciled quantity={pendingQuantity}; attempts={retryGate?.Attempts ?? 1}; bags={shop.InventoryQuantity}; credits={shop.Credits}; expectedCreditSpend={expectedCost}; observedCreditSpend={creditDelta}; sharedCreditDrift={expectedCost - creditDelta}; receipt=exact inventory gain");
+                nextActionAt = FuelPurchaseRecovery.NextPurchaseAt(now, confirmedAt,
+                    NativeFuelShop.RetryUiReady && !NativeRetainers.HasPendingInventoryOperations, creditDelta, expectedCost);
+                Trace($"reconciled quantity={pendingQuantity}; attempts={retryGate?.Attempts ?? 1}; bags={shop.InventoryQuantity}; credits={shop.Credits}; expectedCreditSpend={expectedCost}; observedCreditSpend={creditDelta}; sharedCreditDrift={expectedCost - creditDelta}; receipt=exact inventory gain; nextDelayMs={nextActionAt - now}");
                 Purchased = checked(Purchased + pendingQuantity);
                 remaining -= pendingQuantity;
                 pendingQuantity = 0;
                 pendingCheckpoint = null;
                 retryGate = null;
                 runExpiresAt = now + (15 * 60 * 1000);
-                nextActionAt = now + 250;
                 Status = $"Purchased {Purchased:N0} Ceruleum Tanks; {remaining:N0} remaining.";
                 if (remaining == 0) Complete("Configured purchase quantity reached.");
                 return;
@@ -217,14 +220,14 @@ public sealed class FuelRunner
             if (rejection != 0)
             {
                 var accepted = retryGate?.ReportInventoryRejection(rejection) == true;
-                Trace($"inventory rejection logMessage=4167; associated={accepted}; attempts={retryGate?.Attempts ?? 0}; confirmed={confirmed}");
+                Trace($"inventory rejection logMessage=4167; associated={accepted}; attempts={retryGate?.Attempts ?? 0}; confirmed={confirmedAt.HasValue}");
                 CaptureDiagnosticSnapshot("inventory rejection");
                 if (accepted)
                     Status = "The shop rejected this request. Waiting for unchanged inventory and credits before retrying…";
             }
-            if (retryGate?.ShouldRetry(now, NativeFuelShop.HasConfirmation,
+            if (retryGate?.ShouldRetry(now, confirmationVisible,
                 inventoryDelta == 0 && creditDelta == 0,
-                !confirmed && shop == pendingShop && NativeFuelShop.RetryUiReady) == true)
+                !confirmedAt.HasValue && shop == pendingShop && NativeFuelShop.RetryUiReady) == true)
             {
                 // The original durable intent and baseline remain in place. This is only a
                 // retry of an explicitly rejected request that never reached confirmation.
@@ -237,14 +240,14 @@ public sealed class FuelRunner
             // A manually confirmed purchase may arrive in multiple inventory updates. Never
             // confirm after any fuel arrives, or repeat a confirmed purchase. FC income alone
             // is allowed; the native confirmation rechecks the live budget and reserve.
-            if (!confirmed && inventoryDelta == 0 && NativeFuelShop.HasConfirmation)
+            if (!confirmedAt.HasValue && inventoryDelta == 0 && confirmationVisible)
             {
                 if (!NativeFuelShop.TryConfirmFuel(pendingShop, pendingQuantity, out error, creditReserve))
                 {
                     if (!string.IsNullOrEmpty(error)) Halt(error);
                     return;
                 }
-                confirmed = true;
+                confirmedAt = Environment.TickCount64;
                 Trace($"confirmation dispatched; quantity={pendingQuantity}; attempt={retryGate?.Attempts ?? 1}");
                 Status = $"Waiting for {pendingQuantity:N0} purchased tanks to arrive.";
             }
@@ -254,6 +257,8 @@ public sealed class FuelRunner
         if (NativeFuelShop.HasConfirmation) { Halt("An unexpected confirmation is open; it was left untouched."); return; }
         if (shop.DisplayedInventoryQuantity != shop.InventoryQuantity)
         { Status = "Waiting for the fuel shop inventory to update…"; return; }
+        if (NativeRetainers.HasPendingInventoryOperations)
+        { Status = "Waiting for pending inventory operations to settle…"; return; }
         if (shop.Capacity == 0) { Complete("Inventory is full."); return; }
         var spendable = shop.Credits > creditReserve ? shop.Credits - creditReserve : 0;
         if (spendable < unitPrice) { Complete("The FC credit budget is exhausted."); return; }
@@ -265,7 +270,7 @@ public sealed class FuelRunner
         pendingQuantity = amount;
         pendingCheckpoint = new FuelPurchaseCheckpoint { CharacterId = characterId, FreeCompanyId = companyId,
             Quantity = amount, BagBefore = beforeQuantity, CreditsBefore = beforeCredits, UnitPrice = unitPrice };
-        confirmed = false;
+        confirmedAt = null;
         retryGate = new(now);
         Interlocked.Exchange(ref inventoryRejectionAt, 0);
         transactionExpiresAt = now + 30_000;

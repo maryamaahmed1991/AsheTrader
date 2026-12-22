@@ -81,15 +81,14 @@ internal sealed partial class FriendTransferService
                 var saved = JsonConvert.DeserializeObject<TradeReceipt>(progress.Receipt,
                     new JsonSerializerSettings { TypeNameHandling = TypeNameHandling.None, MaxDepth = 32 })
                     ?? throw new InvalidDataException("The delivery checkpoint is invalid.");
-                var current = TradeHistoryProjection.Create(local);
+                var current = TradeHistoryProjection.CreateSummary(local);
                 if (saved.Id != local.RunId || saved.Items == null || saved.Items.Any(i =>
                     (current.Items.SingleOrDefault(v => v.ItemId == i.ItemId && v.HighQuality == i.HighQuality)?.Delivered ?? 0) < i.Delivered))
                     throw new InvalidDataException("The cloud has confirmed deliveries missing from the local journal. Preserve diagnostics; replay is blocked.");
             }
         }
         var priorPending = settings.Cloud!.PendingProgress;
-        var changed = settings.Active.State != control.State
-            || JsonConvert.SerializeObject(settings.Active.Control) != JsonConvert.SerializeObject(control);
+        var changed = settings.Active.State != control.State || !control.SameSnapshot(settings.Active.Control);
         settings.Cloud.Observe(expected, control, plugin.Config.Workflow.PeerId, LocalDeliveryRun(expected));
         cloudControl = control; cloudCheckedAt = Environment.TickCount64;
         settings.Active = settings.Active with { State = control.State, Control = control };
@@ -212,11 +211,11 @@ internal sealed partial class FriendTransferService
         if (settings.Supplying && control.Stop != null && control.HostStoppedAt.HasValue && control.GuestStoppedAt.HasValue
             && plugin.Workflow.CloudDeliveryLocallyStopped(order, control) && settings.Cloud.PendingProgress == null)
         {
-            var receipt = CloudReceipt(plugin.Workflow.Run!);
+            var receipt = JsonConvert.SerializeObject(CloudReceipt(plugin.Workflow.Run!));
             BeginCloud(async () =>
             {
-                await api.Finish(access, order.Id, JsonConvert.SerializeObject(receipt), lifetime.Token);
-                return () => CompleteCloudOrder(order with { State = "completed", Receipt = JsonConvert.SerializeObject(receipt), Control = control });
+                await api.Finish(access, order.Id, receipt, lifetime.Token);
+                return () => CompleteCloudOrder(order with { State = "completed", Receipt = receipt, Control = control });
             });
             return;
         }
@@ -249,8 +248,8 @@ internal sealed partial class FriendTransferService
 
     private static TradeReceipt CloudReceipt(CoordinatorRun run)
     {
-        var receipt = TradeHistoryProjection.Create(run);
-        receipt.Movements = []; receipt.Characters = []; receipt.Notes = receipt.Notes.TakeLast(10).ToList();
+        var receipt = TradeHistoryProjection.CreateSummary(run);
+        receipt.Notes = receipt.Notes.TakeLast(10).ToList();
         if (run.Step != CoordinatorStep.Finished) receipt.Outcome = run.Paused ? "Paused" : "In progress";
         return receipt;
     }

@@ -56,26 +56,44 @@ internal sealed class FuelAccessService
         return FuelAccessPlanner.Assess(entry, world, snapshot);
     }
 
+    internal uint? ResolveWorld(string name) => !string.IsNullOrWhiteSpace(name)
+        && worlds.TryGetValue(name, out var world) ? world : null;
+
     public void RefreshCurrent()
     {
         if (TryReadCurrent(out var snapshot)) Store(snapshot, force: false);
     }
 
-    public FuelAccessPlan AssessCurrent(FuelQueueEntry entry)
+    // One synchronous choice, one consistent observation. Never retain this
+    // delegate across updates: every new travel attempt must read live access.
+    internal Func<FuelQueueEntry, FuelAccessPlan> CreateCurrentAssessment()
     {
-        if (!Ready(out var character, out var world) || character != entry.CharacterId)
-            return new() { Reason = "Waiting for this character's home-world access information." };
-        if (FuelDestinationRunner.CanApproachLocally(entry))
-            return new()
+        FuelAccessSnapshot? snapshot = null;
+        var attempted = false;
+        return entry =>
+        {
+            if (!Ready(out var character, out var world) || character != entry.CharacterId)
+                return new() { Reason = "Waiting for this character's home-world access information." };
+            if (FuelDestinationRunner.CanApproachLocally(entry))
+                return new()
+                {
+                    Status = FuelAccessStatus.Eligible, Kind = FuelAccessRouteKind.AlreadyThere,
+                    RouteLabel = entry.UseCaretaker ? "Already in the selected district" : "Already at the selected estate",
+                    Reason = "Continue from the current verified location; no city or estate teleport is needed.",
+                };
+            if (!attempted)
             {
-                Status = FuelAccessStatus.Eligible, Kind = FuelAccessRouteKind.AlreadyThere,
-                RouteLabel = entry.UseCaretaker ? "Already in the selected district" : "Already at the selected estate",
-                Reason = "Continue from the current verified location; no city or estate teleport is needed.",
-            };
-        if (!TryReadCurrent(out var snapshot))
-            return new() { Reason = "Current-character teleport or quest state is not ready; access remains unverified." };
-        Store(snapshot, force: false);
-        return FuelAccessPlanner.Assess(entry, world, snapshot);
+                attempted = true;
+                if (TryReadCurrent(out var live))
+                {
+                    Store(live, force: false);
+                    snapshot = live;
+                }
+            }
+            return snapshot == null
+                ? new() { Reason = "Current-character teleport or quest state is not ready; access remains unverified." }
+                : FuelAccessPlanner.Assess(entry, world, snapshot);
+        };
     }
 
     private void Store(FuelAccessSnapshot snapshot, bool force)

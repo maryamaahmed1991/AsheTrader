@@ -11,6 +11,7 @@ public sealed partial class WorkflowService
 
     private void BeginAutomaticTradeRecovery(string status)
     {
+        localSettlement = null; // Same-process recovery can still have both original success replies.
         if (Run?.TradeOperationId == null || Run.Pending.Count == 0
             || Run.Pending.Any(pending => pending.Command.Kind is not (WorkerCommandKind.SendBatch or WorkerCommandKind.ReceiveBatch)))
             throw new InvalidOperationException("The saved trade command checkpoint is incomplete. Preserve diagnostics before changing inventory.");

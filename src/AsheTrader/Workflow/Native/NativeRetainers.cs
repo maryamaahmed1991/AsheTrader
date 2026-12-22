@@ -39,6 +39,16 @@ internal static unsafe class NativeRetainers
 
     public static bool HasUnrelatedModal => Ready("SelectYesno") != null || Ready("Trade") != null;
     public static bool HasNumeric => Ready("InputNumeric") != null;
+    public static bool HasPendingInventoryOperations
+    {
+        get
+        {
+            var manager = InventoryManager.Instance();
+            if (manager == null) return true;
+            foreach (ref var entry in manager->PendingOperations) if (!entry.IsEmpty) return true;
+            return false;
+        }
+    }
     public static bool HasRetainerList => Ready("RetainerList") != null;
     public static bool HasRetainerMenu => Ready("SelectString") != null;
     public static bool HasRetainerInventory => AgentRetainer.Instance() != null && AgentRetainer.Instance()->IsAgentActive();
@@ -192,17 +202,22 @@ internal static unsafe class NativeRetainers
         try { trace?.Invoke(message); } catch { /* Diagnostics must not change gameplay outcomes. */ }
     }
 
-    public static ItemInventory ReadBags(uint itemId, bool hq) => Read(Bags, itemId, hq);
-    public static ItemInventory ReadRetainer(ulong expectedRetainer, uint itemId, bool hq)
+    // A slot list is only needed when choosing a source for an actual move.
+    // Pollers may lend their own scratch tally. All slots are read every time,
+    // and RetainerTransferConfirmation copies its baseline before dispatch.
+    public static ItemInventory ReadBags(uint itemId, bool hq, bool includeSlots = false, Dictionary<ItemKey, ulong>? scratch = null)
+        => Read(Bags, itemId, hq, includeSlots, scratch);
+    public static ItemInventory ReadRetainer(ulong expectedRetainer, uint itemId, bool hq, bool includeSlots = false, Dictionary<ItemKey, ulong>? scratch = null)
     {
         VerifyRetainer(expectedRetainer);
         if (!HasRetainerInventory) throw new InvalidOperationException("Retainer inventory is not open.");
-        return Read(RetainerBags, itemId, hq);
+        return Read(RetainerBags, itemId, hq, includeSlots, scratch);
     }
 
-    internal static ItemInventory ReadContainers(InventoryType[] containers, uint itemId, bool hq) => Read(containers, itemId, hq);
+    internal static ItemInventory ReadContainers(InventoryType[] containers, uint itemId, bool hq, bool includeSlots = true, Dictionary<ItemKey, ulong>? scratch = null)
+        => Read(containers, itemId, hq, includeSlots, scratch);
 
-    private static ItemInventory Read(InventoryType[] containers, uint itemId, bool hq)
+    private static ItemInventory Read(InventoryType[] containers, uint itemId, bool hq, bool includeSlots, Dictionary<ItemKey, ulong>? scratch)
     {
         var manager = InventoryManager.Instance();
         if (manager == null) throw new InvalidOperationException("Inventory manager is unavailable.");
@@ -210,8 +225,9 @@ internal static unsafe class NativeRetainers
         var wanted = items.GetRowOrDefault(itemId);
         if (!wanted.HasValue || wanted.Value.StackSize == 0) throw new InvalidOperationException("The selected item is invalid.");
         var stackSize = wanted.Value.StackSize;
-        var counts = new Dictionary<ItemKey, ulong>();
-        var slots = new List<NativeBagSlot>();
+        var counts = scratch ?? new Dictionary<ItemKey, ulong>();
+        counts.Clear();
+        var slots = includeSlots ? new List<NativeBagSlot>() : null;
         ulong capacity = 0, quantity = 0;
         uint freeSlots = 0;
         foreach (var type in containers)
@@ -227,34 +243,54 @@ internal static unsafe class NativeRetainers
                 if (slot->Quantity < 0) throw new InvalidDataException("Inventory quantity is invalid.");
                 var key = new ItemKey(slot->ItemId, slot->IsHighQuality());
                 counts[key] = checked(counts.GetValueOrDefault(key) + (uint)slot->Quantity);
-                var row = items.GetRowOrDefault(slot->ItemId);
+                var match = key.ItemId == itemId && key.HighQuality == hq;
+                if (slots == null && !match) continue;
+                var row = match ? wanted : items.GetRowOrDefault(slot->ItemId);
                 var movable = row.HasValue && !row.Value.IsUntradable && slot->SpiritbondOrCollectability == 0 && slot->GlamourId == 0 && (slot->Flags & ~InventoryItem.ItemFlags.HighQuality) == 0;
-                slots.Add(new(type, index, slot->ItemId, key.HighQuality, (uint)slot->Quantity, row?.StackSize ?? 1, movable));
-                if (slot->ItemId != itemId || key.HighQuality != hq) continue;
+                slots?.Add(new(type, index, slot->ItemId, key.HighQuality, (uint)slot->Quantity, row?.StackSize ?? 1, movable));
+                if (!match) continue;
                 quantity += (uint)slot->Quantity;
                 if (movable && slot->Quantity <= stackSize) capacity += stackSize - (uint)slot->Quantity;
             }
         }
-        return new(checked((uint)quantity), (uint)Math.Min(uint.MaxValue, capacity), stackSize, counts, slots) { FreeSlots = freeSlots };
+        return new(checked((uint)quantity), (uint)Math.Min(uint.MaxValue, capacity), stackSize, counts,
+            slots ?? (IReadOnlyList<NativeBagSlot>)Array.Empty<NativeBagSlot>()) { FreeSlots = freeSlots };
     }
 
-    public static IReadOnlyList<RetainerIdentity> ReadRoster()
+    public static bool TryReadRoster(out IReadOnlyList<RetainerIdentity> roster, bool allowEmpty)
     {
-        if (!HasRetainerList) throw new InvalidOperationException("Open the summoning bell's retainer list before reading the roster.");
+        roster = [];
+        var addon = Ready("RetainerList");
+        if (addon == null) return false;
         var manager = RetainerManager.Instance();
-        if (manager == null || !manager->IsReady) throw new InvalidOperationException("Retainer roster is not loaded.");
+        if (manager == null || !manager->IsReady) return false;
         var count = manager->GetRetainerCount();
+        if (count == 0 && !allowEmpty) return false;
         if (count > 10) throw new InvalidDataException("Unsupported retainer roster size.");
+        // Only use the early path once the visible list is populated too.
+        // Selection still resolves the exact name and checks its enabled flag.
+        if (!allowEmpty)
+        {
+            if (!Plugin.Condition[ConditionFlag.OccupiedSummoningBell] || addon->AtkValues == null || addon->AtkValuesCount < 103)
+                return false;
+            for (var i = 0; i < count; i++)
+            {
+                var name = addon->AtkValues[3 + 10 * i];
+                if (name.Type is not (AtkValueType.String or AtkValueType.ManagedString)
+                    || name.String.Value == null || *name.String.Value == 0) return false;
+            }
+        }
         var result = new List<RetainerIdentity>();
         for (uint index = 0; index < count; index++)
         {
             var retainer = manager->GetRetainerBySortedIndex(index);
             if (retainer == null || retainer->RetainerId == 0 || string.IsNullOrWhiteSpace(retainer->NameString))
-                throw new InvalidOperationException("Retainer roster is incomplete.");
+                return false;
             result.Add(new(retainer->RetainerId, retainer->NameString, retainer->Available));
         }
         if (result.Select(x => x.Id).Distinct().Count() != result.Count) throw new InvalidDataException("Duplicate retainer identity.");
-        return result;
+        roster = result;
+        return true;
     }
 
     public static bool SelectRetainer(RetainerIdentity identity, Action<string>? trace = null)
@@ -477,9 +513,20 @@ internal static unsafe class NativeRetainers
         var player = Plugin.ObjectTable.LocalPlayer;
         if (player == null) return null;
         var name = Plugin.DataManager.GetExcelSheet<EObjName>().GetRow(2000401).Singular.ExtractText();
-        return Plugin.ObjectTable.Where(x => x.IsTargetable && x.ObjectKind is ObjectKind.EventObj or ObjectKind.HousingEventObject &&
-                (x.Name.TextValue.Equals(name, StringComparison.OrdinalIgnoreCase) || x.Name.TextValue == "リテイナーベル"))
-            .OrderBy(x => Vector3.Distance(x.Position, player.Position)).FirstOrDefault();
+        var position = player.Position;
+        IGameObject? nearest = null;
+        var best = float.PositiveInfinity;
+        foreach (var candidate in Plugin.ObjectTable)
+        {
+            if (candidate.ObjectKind is not (ObjectKind.EventObj or ObjectKind.HousingEventObject) || !candidate.IsTargetable) continue;
+            var distance = Vector3.DistanceSquared(position, candidate.Position);
+            if (distance >= best) continue;
+            var candidateName = candidate.Name.TextValue;
+            if (!candidateName.Equals(name, StringComparison.OrdinalIgnoreCase) && candidateName != "リテイナーベル") continue;
+            nearest = candidate;
+            best = distance;
+        }
+        return nearest;
     }
 
     public static void InteractBell(IGameObject bell, Action<string>? trace = null)

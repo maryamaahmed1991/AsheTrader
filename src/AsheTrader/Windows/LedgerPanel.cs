@@ -1,6 +1,7 @@
 using System.Numerics;
 using AsheTrader.Core.Ledger;
 using AsheTrader.Core.Search;
+using AsheTrader.Core.Ui;
 using Dalamud.Bindings.ImGui;
 
 namespace AsheTrader.Windows;
@@ -24,11 +25,17 @@ internal sealed class LedgerPanel(Plugin plugin)
     private string customDraftQuery = "";
     private bool showListEditor;
     private bool listDraftsValid;
-    private int revision = -1, page, historyPage, sort;
-    private string filterKey = "";
+    private int page, historyPage, sort;
+    private readonly record struct PeriodKey(DateOnly Date, bool Monthly, Guid? Source, Guid Local, Guid? Remote, long LocalSequence, long RemoteSequence);
+    private PeriodKey? periodKey;
+    private (Guid? List, string Query, int Sort)? filterKey;
     private LedgerRow[] rows = [], filtered = [], treasureRows = [];
     private LedgerBatch[] batches = [], periodBatches = [];
-    private LedgerKey? selected;
+    private LedgerHistoryView history = new([]);
+    private LedgerRow? gil, detailRow;
+    private LedgerRow[]? detailSource;
+    private long heldValue, netValue, baselineValue;
+    private LedgerKey? selected, detailSelection;
     private LedgerBatch? selectedBatch;
     private string overlap = "";
     private static readonly string[] Tabs = ["Overview", "Items", "Treasures"];
@@ -143,9 +150,41 @@ internal sealed class LedgerPanel(Plugin plugin)
     private void Rebuild()
     {
         var p = plugin.Config.Ledger;
-        var key = $"{date}|{p.Monthly}|{p.SelectedSource}|{p.SelectedList}|{p.Query}|{sort}|{plugin.Config.Workflow.ExpectedRemotePeerId}";
-        if (revision == plugin.Ledger.Revision && key == filterKey) return;
-        revision = plugin.Ledger.Revision; filterKey = key;
+        var local = plugin.Config.Workflow.PeerId;
+        var remote = plugin.Config.Workflow.ExpectedRemotePeerId;
+        // The ledger also updates status while settling a cache read. Only an
+        // appended observation can change a source's balances.
+        var period = new PeriodKey(date, p.Monthly, p.SelectedSource, local, remote,
+            p.SelectedSource == null || p.SelectedSource == local ? plugin.Ledger.Sequence(local) : 0,
+            remote is { } id && (p.SelectedSource == null || p.SelectedSource == id) ? plugin.Ledger.Sequence(id) : 0);
+        if (periodKey != period)
+        {
+            RebuildPeriod();
+            periodKey = period;
+            filterKey = null;
+        }
+        var filter = (p.SelectedList, p.Query, sort);
+        if (filterKey == filter) return;
+        var terms = ItemSearchQuery.Parse(p.Query);
+        var query = rows.Where(r => r.Key.ItemId != 1 && (terms.Count == 0 || Matches(r.Key)));
+        bool Matches(LedgerKey key)
+        {
+            var name = Name(key);
+            foreach (var term in terms)
+                if (name.Contains(term, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+        filtered = Sorted(query);
+        watchedValue = LedgerValuation.Evaluate(filtered, p.SelectedList is { } list ? p.ListPrices.GetValueOrDefault(list) ?? [] : []);
+        treasureRows = Sorted(treasureRows);
+        filterKey = filter;
+    }
+    private LedgerRow[] Sorted(IEnumerable<LedgerRow> query) =>
+        (sort == 1 ? query.OrderByDescending(r => r.Closing) : sort == 2 ? query.OrderBy(r => Name(r.Key), StringComparer.OrdinalIgnoreCase)
+            : query.OrderByDescending(r => Math.Abs(r.Net))).ThenBy(r => r.Key.ItemId).ThenBy(r => r.Key.HighQuality).ToArray();
+    private void RebuildPeriod()
+    {
+        var p = plugin.Config.Ledger;
         var previousObservation = selectedBatch;
         var sources = AllowedSources().Where(id => !p.SelectedSource.HasValue || id == p.SelectedSource).ToArray();
         var books = sources.Where(plugin.Ledger.Books.ContainsKey).Select(id => plugin.Ledger.Books[id]).ToList();
@@ -157,24 +196,19 @@ internal sealed class LedgerPanel(Plugin plugin)
         rows = LedgerProjection.Build(batches, period);
         periodBatches = batches.Where(b => b.At >= period.Start && b.At < period.End).OrderByDescending(b => b.At).ToArray();
         selectedBatch = previousObservation == null ? null : periodBatches.FirstOrDefault(b => b.Source == previousObservation.Source && b.Sequence == previousObservation.Sequence);
-        var terms = ItemSearchQuery.Parse(p.Query);
-        var query = rows.Where(r => r.Key.ItemId != 1 && (terms.Count == 0 || terms.Any(t => Name(r.Key).Contains(t, StringComparison.OrdinalIgnoreCase))));
-        filtered = (sort == 1 ? query.OrderByDescending(r => r.Closing) : sort == 2 ? query.OrderBy(r => Name(r.Key), StringComparer.OrdinalIgnoreCase)
-            : query.OrderByDescending(r => Math.Abs(r.Net))).ToArray();
-        watchedValue = LedgerValuation.Evaluate(filtered, p.SelectedList is { } list ? p.ListPrices.GetValueOrDefault(list) ?? [] : []);
-        var treasureQuery = rows.Where(r => plugin.Ledger.Item(r.Key.ItemId).TreasureGroup.Length > 0);
-        treasureRows = (sort == 1 ? treasureQuery.OrderByDescending(r => r.Closing) : sort == 2 ? treasureQuery.OrderBy(r => Name(r.Key), StringComparer.OrdinalIgnoreCase)
-            : treasureQuery.OrderByDescending(r => Math.Abs(r.Net))).ToArray();
+        history = new(periodBatches);
+        gil = rows.FirstOrDefault(r => r.Key.ItemId == 1);
+        treasureRows = rows.Where(r => plugin.Ledger.Item(r.Key.ItemId).TreasureGroup.Length > 0).ToArray();
+        heldValue = treasureRows.Sum(r => checked(r.Closing * plugin.Ledger.Item(r.Key.ItemId).VendorPrice));
+        netValue = treasureRows.Sum(r => checked(r.Net * plugin.Ledger.Item(r.Key.ItemId).VendorPrice));
+        baselineValue = treasureRows.Sum(r => checked(r.AddedBaseline * plugin.Ledger.Item(r.Key.ItemId).VendorPrice));
     }
     private string Name(LedgerKey key) => plugin.Ledger.Item(key.ItemId).Name + (key.HighQuality ? " · HQ" : "");
     private static string Signed(long n) => n > 0 ? $"+{n:N0}" : n < 0 ? $"-{-n:N0}" : "0";
     private static Vector4 Tone(long n) => n > 0 ? TraderStyle.Success : n < 0 ? TraderStyle.Danger : TraderStyle.Muted;
     private static string Signed(BigInteger n) => n.Sign > 0 ? $"+{n:N0}" : $"{n:N0}";
-    private long Value(Func<LedgerRow, long> quantity) => rows.Sum(r => plugin.Ledger.Item(r.Key.ItemId).TreasureGroup.Length > 0
-        ? checked(quantity(r) * plugin.Ledger.Item(r.Key.ItemId).VendorPrice) : 0);
     private void DrawOverview()
     {
-        var gil = rows.FirstOrDefault(r => r.Key.ItemId == 1);
         var available = ImGui.GetContentRegionAvail().X;
         var columns = available >= TraderStyle.Px(1040) ? 4 : available >= TraderStyle.Px(500) ? 2 : 1;
         void Balance() => TraderStyle.SummaryBubble("GilBalance", UiIcon.Store, "Gil on hand", gil == null ? "Not observed" : $"{gil.Closing:N0}", "Recorded gil balance", TraderStyle.Accent, hero: true);
@@ -184,7 +218,7 @@ internal sealed class LedgerPanel(Plugin plugin)
             ImGui.TableNextColumn();
             TraderStyle.SummaryBubble("GilNet", UiIcon.Transfer, "Net gil change", gil == null ? "—" : Signed(gil.Net), "Observed this period", gil == null ? TraderStyle.Muted : Tone(gil.Net));
             ImGui.TableNextColumn();
-            TraderStyle.SummaryBubble("TreasureBalance", UiIcon.Items, "Treasures held", $"{Value(r => r.Closing):N0}", "NPC value · separate from gil", TraderStyle.Gold);
+            TraderStyle.SummaryBubble("TreasureBalance", UiIcon.Items, "Treasures held", $"{heldValue:N0}", "NPC value · separate from gil", TraderStyle.Gold);
             ImGui.TableNextColumn(); DrawWatchedValue();
             ImGui.EndTable();
         }
@@ -256,17 +290,17 @@ internal sealed class LedgerPanel(Plugin plugin)
             if (wide) ImGui.TableSetupColumn("Detected", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(140));
             ImGui.TableSetupColumn("Gil change", ImGuiTableColumnFlags.WidthFixed, TraderStyle.Px(145));
             ImGui.TableSetupScrollFreeze(0, 1); ImGui.TableHeadersRow();
-            foreach (var b in periodBatches.Skip(historyPage * 25).Take(25))
+            for (var index = historyPage * 25; index < Math.Min((historyPage + 1) * 25, periodBatches.Length); index++)
             {
+                var b = periodBatches[index];
                 ImGui.PushID($"{b.Source}/{b.Sequence}"); ImGui.TableNextRow(); ImGui.TableNextColumn();
                 if (ImGui.Selectable(b.Name + "##Observation", selectedBatch == b, ImGuiSelectableFlags.SpanAllColumns)) selectedBatch = selectedBatch == b ? null : b;
                 TraderStyle.Tooltip(b.Name + " · " + b.At.ToLocalTime().ToString("g"));
-                var changes = b.Changes.Count(c => !c.Baseline);
+                var (changes, n) = history.SummaryAt(index);
                 ImGui.TextColored(TraderStyle.Muted, changes == 0 ? "Opening / coverage adjustment" : $"{changes:N0} observed change{(changes == 1 ? "" : "s")}");
                 if (wide) ImGui.TableNextColumn();
                 ImGui.TextColored(TraderStyle.Muted, b.At.ToLocalTime().ToString("MMM d · HH:mm:ss"));
                 ImGui.TableNextColumn();
-                var n = b.Changes.Where(c => c.ItemId == 1 && !c.Baseline).Sum(c => c.Delta);
                 RightAligned(Signed(n), Tone(n)); ImGui.PopID();
             }
             ImGui.EndTable();
@@ -304,17 +338,17 @@ internal sealed class LedgerPanel(Plugin plugin)
             TraderStyle.Guide("Salvaged treasures", "Salvaged and Extravagant Salvaged items at the game's NPC sale price. This value is separate from gil on hand. Removed treasures are not automatically labeled sales. Sale proceeds, when reflected by the cache, are already part of gil change. Coverage adjustments are opening stock, not earnings.");
             if (ImGui.CollapsingHeader("Valuation details"))
             {
-                ImGui.TextColored(Tone(Value(r => r.Net)), $"Net value change   {Signed(Value(r => r.Net))} gil");
-                ImGui.TextColored(TraderStyle.Muted, $"Coverage adjustment   {Signed(Value(r => r.AddedBaseline))} gil");
-                if (rows.FirstOrDefault(r => r.Key.ItemId == 1) is { } gil)
-                    ImGui.TextColored(TraderStyle.Text, $"Gil + held treasure value   {checked(gil.Closing + Value(r => r.Closing)):N0} gil");
+                ImGui.TextColored(Tone(netValue), $"Net value change   {Signed(netValue)} gil");
+                ImGui.TextColored(TraderStyle.Muted, $"Coverage adjustment   {Signed(baselineValue)} gil");
+                if (gil != null)
+                    ImGui.TextColored(TraderStyle.Text, $"Gil + held treasure value   {checked(gil.Closing + heldValue):N0} gil");
             }
         }
         Rebuild();
         var display = treasures ? treasureRows : filtered;
         ImGui.AlignTextToFramePadding(); ImGui.TextColored(TraderStyle.Muted, $"{display.Length:N0} item{(display.Length == 1 ? "" : "s")}");
         TraderStyle.NextAction(195); ImGui.SetNextItemWidth(TraderStyle.Px(195));
-        if (ImGui.Combo("##LedgerSort", ref sort, Sorts, Sorts.Length)) { revision = -1; page = 0; Rebuild(); display = treasures ? treasureRows : filtered; }
+        if (ImGui.Combo("##LedgerSort", ref sort, Sorts, Sorts.Length)) { page = 0; Rebuild(); display = treasures ? treasureRows : filtered; }
         TraderStyle.Tooltip("Sort items");
         TraderStyle.Pagination("LedgerItemPages", display.Length, 50, ref page);
         if (display.Length == 0) { TraderStyle.EmptyState("No matching items", "Choose another list or period. Newly tracked stock appears as a baseline, not as a gain."); return; }
@@ -341,7 +375,13 @@ internal sealed class LedgerPanel(Plugin plugin)
             }
             ImGui.EndTable();
         }
-        if (selected is { } key && display.FirstOrDefault(r => r.Key == key) is { } detail)
+        if (!ReferenceEquals(detailSource, display) || detailSelection != selected)
+        {
+            detailSource = display;
+            detailSelection = selected;
+            detailRow = selected == null ? null : display.FirstOrDefault(r => r.Key == selected);
+        }
+        if (selected is { } key && detailRow is { } detail)
         {
             ImGui.Spacing(); TraderStyle.Section(Name(key));
             TraderStyle.NextAction("Close details");
@@ -370,12 +410,12 @@ internal sealed class LedgerPanel(Plugin plugin)
                 ImGui.TableSetupColumn("Observation", ImGuiTableColumnFlags.WidthStretch);
                 ImGui.TableSetupColumn("Changes", ImGuiTableColumnFlags.WidthStretch);
                 ImGui.TableHeadersRow();
-                foreach (var b in periodBatches.Where(b => b.Changes.Any(c => c.Key == key)).Take(12))
+                foreach (var (b, changes) in history.ForItem(key))
                 {
                     ImGui.TableNextRow(); ImGui.TableNextColumn(); UiTone.Wrapped(TraderStyle.Text, b.Name);
                     ImGui.TextColored(TraderStyle.Muted, $"{b.At.ToLocalTime():MMM d · HH:mm}");
                     ImGui.TableNextColumn();
-                    foreach (var c in b.Changes.Where(c => c.Key == key))
+                    foreach (var c in changes)
                         UiTone.Wrapped(c.Baseline ? TraderStyle.Muted : Tone(c.Delta), Signed(c.Delta) + (c.Baseline ? " · coverage" : " · unclassified"));
                 }
                 ImGui.EndTable();
@@ -445,7 +485,7 @@ internal sealed class LedgerPanel(Plugin plugin)
         p.ListPrices = priceDrafts.Where(pair => listDrafts!.Any(l => l.Id == pair.Key)).ToDictionary(pair => pair.Key, pair => new Dictionary<uint, long>(pair.Value));
         p.SelectedList = editingList;
         p.Query = listDrafts!.FirstOrDefault(l => l.Id == editingList)?.Query ?? customDraftQuery;
-        page = 0; revision = -1; plugin.Save(); listDrafts = null;
+        page = 0; filterKey = null; plugin.Save(); listDrafts = null;
     }
     private void DrawListEditor()
     {

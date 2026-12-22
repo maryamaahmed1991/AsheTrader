@@ -405,12 +405,12 @@ public sealed partial class WorkflowService
         foreach (var item in items)
             item.BeforeQuantity = tradeBeforeItems[command.Id].Single(before => before.ItemId == item.ItemId && before.HighQuality == item.HighQuality).BeforeQuantity;
         var result = new WorkerResponse { CommandId = command.Id, Success = true, Quantity = Total(items), TradeItems = items };
-        if (Run?.FriendRequestId == command.JobId)
+        if (Run?.Job.Definition.Id == command.JobId)
         {
             if (command.Kind == WorkerCommandKind.ReceiveBatch && !OmitSettlementSlots)
                 result.SettledFreeBagSlots = character.FreeBagSlots;
-            if (command.Kind == WorkerCommandKind.SendBatch)
-                settledSupplier = (command.Id, Environment.TickCount64, Run.Job.ItemDefinitions.ToDictionary(
+            if (character.PeerId == Settings.PeerId)
+                localSettlement = (command.Id, Environment.TickCount64, command.Kind == WorkerCommandKind.ReceiveBatch ? null : Run.Job.ItemDefinitions.ToDictionary(
                     item => new ItemKey(item.ItemId, item.HighQuality),
                     item => (ulong)character.Inventory(item.ItemId, item.HighQuality).Bags));
         }

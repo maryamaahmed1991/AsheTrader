@@ -1,7 +1,6 @@
 using AsheTrader.Core.Store;
-using AsheTrader.Workflow;
+using AsheTrader.Core.Ui;
 using Dalamud.Bindings.ImGui;
-using Newtonsoft.Json;
 
 namespace AsheTrader.Windows;
 
@@ -15,6 +14,30 @@ internal sealed partial class StorePanel
     private ItemPrice[] reviewedPrices = [];
     private int invoicePage;
     private readonly Dictionary<(uint, bool), int> legacyPrices = [];
+    private readonly Dictionary<BillableRequest, InvoiceLine[]> deliveryLines = new(ReferenceEqualityComparer.Instance);
+    private BillableRequest[]? lineSource;
+    private PriceBook? linePrices;
+    private sealed record Preview(HashSet<Guid> Selection, BillableRequest[] Requests, InvoiceLine[] Lines, InvoiceLine[] Manual, decimal Total, bool MissingPrice);
+    private Preview? preview;
+    private readonly SnapshotView<(StoreInvoice[] Invoices, BillableRequest[] Requests), (int ToInvoice, int Unpaid, decimal Total)> billingTotals =
+        new(static key => (key.Requests.Count(r => r.InvoiceId == null), key.Invoices.Count(i => !i.Paid),
+            key.Invoices.Where(i => !i.Paid).Sum(i => (decimal)i.Total)));
+    private readonly SnapshotView<InvoiceListing[], Dictionary<Guid, InvoiceListing>> latestListings = new(static listings =>
+        listings.Where(l => l.State != "cancelled").GroupBy(l => l.InvoiceId).ToDictionary(g => g.Key, g => g.MaxBy(l => l.CreatedAt)!));
+    private readonly SnapshotView<(StoreInvoice[] Items, Dictionary<Guid, InvoiceListing> Listings, string Search, int State), StoreInvoice[]> issuedResults =
+        new(static key =>
+        {
+            var term = key.Search.Trim();
+            return key.Items.Where(i => (term.Length == 0 || i.FriendLabel.Contains(term, StringComparison.OrdinalIgnoreCase) || i.Id.ToString().Contains(term, StringComparison.OrdinalIgnoreCase))
+                && (key.State == 0 || key.State == 1 && !i.Paid || key.State == 2 && i.Paid || key.State == 3 && key.Listings.GetValueOrDefault(i.Id)?.State == "attention"))
+                .OrderByDescending(i => i.CreatedAt).ToArray();
+        });
+    private sealed record DeliveryGroup(string Key, string Label, int Uninvoiced, BillableRequest[] Requests);
+    private readonly SnapshotView<(BillableRequest[] Requests, bool IncludeInvoiced), DeliveryGroup[]> deliveryGroups = new(static key =>
+        key.Requests.GroupBy(r => r.ReaderId)
+            .Select(g => new DeliveryGroup(g.Key, g.First().FriendLabel, g.Count(r => r.InvoiceId == null),
+                g.Where(r => key.IncludeInvoiced || r.InvoiceId == null).OrderByDescending(r => r.EndedAt).ToArray()))
+            .Where(g => g.Requests.Length > 0).OrderBy(g => g.Label).ToArray());
 
     private void DrawPriceToolbar()
     {
@@ -76,8 +99,11 @@ internal sealed partial class StorePanel
         ImGui.EndDisabled();
         if (billing.Status.Length > 0) { TraderStyle.NextAction(260); ImGui.TextWrapped(billing.Status); }
         if (!billing.Current) { ImGui.TextDisabled("Loading this store's billing records…"); return; }
-        var outstanding = billing.Invoices.Where(i => !i.Paid).ToArray();
-        if (invoiceView == 0) TraderStyle.Metrics("InvoiceTotals",UiIcon.Items,$"{billing.Requests.Count(r => r.InvoiceId == null):N0}","Deliveries to invoice",UiIcon.Receipt,$"{outstanding.Length:N0}","Unpaid invoices",UiIcon.Store,$"{outstanding.Sum(i => (decimal)i.Total):N0}","Gil outstanding");
+        if (invoiceView == 0)
+        {
+            var totals = billingTotals.Get((billing.Invoices, billing.Requests));
+            TraderStyle.Metrics("InvoiceTotals",UiIcon.Items,$"{totals.ToInvoice:N0}","Deliveries to invoice",UiIcon.Receipt,$"{totals.Unpaid:N0}","Unpaid invoices",UiIcon.Store,$"{totals.Total:N0}","Gil outstanding");
+        }
         ImGui.Spacing();
         if (TraderStyle.Tabs("InvoiceWorkspace", InvoiceViews, ref invoiceView)) { plugin.Config.Ui.InvoiceView = invoiceView; plugin.Save(); }
         if (invoiceView == 0) DrawIssuedInvoices();
@@ -99,10 +125,8 @@ internal sealed partial class StorePanel
             if (ImGui.Combo("##InvoiceStatus", ref invoiceStateFilter, "All invoices\0Unpaid\0Paid\0Needs attention\0")) invoicePage = 0;
             TraderStyle.Tooltip("Filter invoice status"); ImGui.EndTable();
         }
-        var listings = billing.Listings.Where(l => l.State != "cancelled").GroupBy(l => l.InvoiceId).ToDictionary(g => g.Key, g => g.OrderByDescending(l => l.CreatedAt).First());
-        var invoices = billing.Invoices.Where(i => (string.IsNullOrWhiteSpace(invoiceFilter) || i.FriendLabel.Contains(invoiceFilter.Trim(), StringComparison.OrdinalIgnoreCase) || i.Id.ToString().Contains(invoiceFilter.Trim(), StringComparison.OrdinalIgnoreCase))
-            && (invoiceStateFilter == 0 || invoiceStateFilter == 1 && !i.Paid || invoiceStateFilter == 2 && i.Paid || invoiceStateFilter == 3 && listings.GetValueOrDefault(i.Id)?.State == "attention"))
-            .OrderByDescending(i => i.CreatedAt).ToArray();
+        var listings = latestListings.Get(billing.Listings);
+        var invoices = issuedResults.Get((billing.Invoices, listings, invoiceFilter, invoiceStateFilter));
         if (invoices.Length == 0) { TraderStyle.EmptyState("No matching invoices", "Use Create invoice to combine delivered requests for a friend, or change the filters."); return; }
         TraderStyle.Pagination("InvoicePages", invoices.Length, 12, ref invoicePage);
         var wide = ImGui.GetContentRegionAvail().X >= TraderStyle.Px(680);
@@ -160,27 +184,32 @@ internal sealed partial class StorePanel
     private void DrawDeliveredRequests()
     {
         var billing = plugin.Billing;
+        if (!ReferenceEquals(lineSource, billing.Requests) || !ReferenceEquals(linePrices, billing.Prices))
+        {
+            lineSource = billing.Requests;
+            linePrices = billing.Prices;
+            deliveryLines.Clear();
+            preview = null;
+        }
         TraderStyle.Section("Create an invoice", "Choose a friend and their completed deliveries.");
         TraderStyle.Toggle("Include already invoiced", ref showInvoiced);
         ImGui.BeginDisabled(billing.Busy);
-        var groups = billing.Requests.GroupBy(r => r.ReaderId)
-            .Where(g => g.Any(r => showInvoiced || r.InvoiceId == null))
-            .OrderBy(g => g.First().FriendLabel).ToArray();
+        var groups = deliveryGroups.Get((billing.Requests, showInvoiced));
         if (groups.Length == 0)
             TraderStyle.EmptyState("No matching deliveries", "Completed requests appear after their delivery receipt is published. Change the filter or include already invoiced requests.");
         else
         {
             if (!groups.Any(g => g.Key == deliveryFriend)) deliveryFriend = groups.Any(g => g.Key == invoiceFriend) ? invoiceFriend : groups[0].Key;
             TraderStyle.FieldLabel("Friend");
-            if (ImGui.BeginCombo("##DeliveryFriend", groups.First(g => g.Key == deliveryFriend).First().FriendLabel))
+            if (ImGui.BeginCombo("##DeliveryFriend", groups.First(g => g.Key == deliveryFriend).Label))
             {
                 TraderStyle.SearchField("##DeliveryFriendFilter", "Find a friend…", ref invoiceFilter);
-                foreach (var group in groups.Where(g => g.First().FriendLabel.Contains(invoiceFilter.Trim(), StringComparison.OrdinalIgnoreCase)))
-                    if (ImGui.Selectable($"{group.First().FriendLabel} · {group.Count(r => r.InvoiceId == null)} to invoice##{group.Key}", deliveryFriend == group.Key)) deliveryFriend = group.Key;
+                foreach (var group in groups.Where(g => g.Label.Contains(invoiceFilter.Trim(), StringComparison.OrdinalIgnoreCase)))
+                    if (ImGui.Selectable($"{group.Label} · {group.Uninvoiced} to invoice##{group.Key}", deliveryFriend == group.Key)) deliveryFriend = group.Key;
                 ImGui.EndCombo();
             }
             var friend = groups.First(g => g.Key == deliveryFriend);
-            var requests = friend.Where(r => showInvoiced || r.InvoiceId == null).OrderByDescending(r => r.EndedAt).ToArray();
+            var requests = friend.Requests;
             ImGui.PushID(friend.Key);
             if (TraderStyle.SmallAction("Select uninvoiced"))
             { invoiceFriend = friend.Key; invoiceSelection.Clear(); foreach (var r in requests.Where(r => r.InvoiceId == null).Take(100)) invoiceSelection.Add(r.Id); reviewedRequests = null; }
@@ -213,7 +242,7 @@ internal sealed partial class StorePanel
                     ImGui.TextWrapped($"{request.Recipient.World} · {request.EndedAt?.ToLocalTime():g}");
                     if (!wide) ImGui.TextWrapped(request.InvoiceId is { } narrowId ? "Invoice " + narrowId.ToString()[..8] : "Not invoiced");
                     ImGui.TableNextColumn();
-                    var delivered = DeliveredLines(request).ToArray();
+                    var delivered = DeliveredLines(request);
                     ImGui.TextWrapped(string.Join(", ", delivered.Take(3).Select(l => $"{l.Name} × {l.Quantity:N0}")));
                     if (delivered.Length > 3) ImGui.TextDisabled($"+{delivered.Length - 3} more items");
                     if (TraderStyle.SmallAction("View items")) ImGui.OpenPopup("DeliveryItems");
@@ -229,16 +258,17 @@ internal sealed partial class StorePanel
         if (invoiceSelection.Count > 0)
         {
             ImGui.Separator();
-            var selectedFriend = billing.Requests.FirstOrDefault(r => invoiceSelection.Contains(r.Id))?.FriendLabel;
-            TraderStyle.Section("Selected for " + selectedFriend);
             DrawInvoiceReview();
         }
         ImGui.EndDisabled();
     }
 
-    private static void DrawInvoiceLines(IEnumerable<InvoiceLine> source, string id)
+    private readonly record struct LineSummary((uint ItemId, bool HighQuality, long UnitPrice, string Name) Key, long Quantity, decimal Amount);
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<InvoiceLine[], LineSummary[]> summaries = new();
+    private void DrawInvoiceLines(InvoiceLine[] source, string id)
     {
-        var lines = source.GroupBy(l => (l.ItemId, l.HighQuality, l.UnitPrice, l.Name)).ToArray();
+        var lines = summaries.GetValue(source, static values => values.GroupBy(l => (l.ItemId, l.HighQuality, l.UnitPrice, l.Name))
+            .Select(group => new LineSummary(group.Key, group.Sum(l => l.Quantity), group.Sum(l => (decimal)l.Amount))).ToArray());
         var wide = ImGui.GetContentRegionAvail().X >= TraderStyle.Px(550);
         if (!ImGui.BeginTable(id, wide ? 4 : 2, TraderStyle.DataTable | ImGuiTableFlags.ScrollY, new(0, Math.Min(TraderStyle.Px(220), ImGui.GetTextLineHeightWithSpacing() * (wide ? lines.Length + 2 : lines.Length * 4 + 2))))) return;
         ImGui.TableSetupScrollFreeze(0, 1);
@@ -248,18 +278,22 @@ internal sealed partial class StorePanel
             ImGui.TableNextRow(); ImGui.TableNextColumn(); ItemIcons.Draw(line.Key.ItemId, line.Key.HighQuality);
             ImGui.TextWrapped(line.Key.Name + (line.Key.HighQuality ? " · HQ" : ""));
             if (wide) ImGui.TableNextColumn();
-            ImGui.TextUnformatted($"× {line.Sum(l => l.Quantity):N0}");
+            ImGui.TextUnformatted($"× {line.Quantity:N0}");
             if (wide) ImGui.TableNextColumn();
             ImGui.TextUnformatted(line.Key.UnitPrice < 0 ? "Price needed" : $"{line.Key.UnitPrice:N0} / unit");
             ImGui.TableNextColumn();
-            ImGui.TextColored(line.Key.UnitPrice < 0 ? TraderStyle.Gold : TraderStyle.Text, line.Key.UnitPrice < 0 ? "—" : $"{line.Sum(l => (decimal)l.Amount):N0}");
+            ImGui.TextColored(line.Key.UnitPrice < 0 ? TraderStyle.Gold : TraderStyle.Text, line.Key.UnitPrice < 0 ? "—" : $"{line.Amount:N0}");
         }
         ImGui.EndTable();
     }
-    private IEnumerable<InvoiceLine> DeliveredLines(BillableRequest request)
+    private InvoiceLine[] DeliveredLines(BillableRequest request)
     {
-        TradeReceipt? receipt;
-        try { if (!receiptCache.TryGetValue(request.Receipt, out receipt)) receiptCache[request.Receipt] = receipt = JsonConvert.DeserializeObject<TradeReceipt>(request.Receipt); } catch { yield break; }
+        if (deliveryLines.TryGetValue(request, out var lines)) return lines;
+        return deliveryLines[request] = ReadDeliveryLines(request).ToArray();
+    }
+    private IEnumerable<InvoiceLine> ReadDeliveryLines(BillableRequest request)
+    {
+        var receipt = ReadReceipt(request.Receipt);
         foreach (var item in receipt?.Items ?? [])
         {
             if (item.Delivered == 0) continue;
@@ -272,26 +306,40 @@ internal sealed partial class StorePanel
     private void DrawInvoiceReview()
     {
         var billing = plugin.Billing;
-        var requests = billing.Requests.Where(r => invoiceSelection.Contains(r.Id) && r.InvoiceId == null).ToArray();
-        var lines = requests.SelectMany(DeliveredLines).ToArray();
+        if (preview == null || !preview.Selection.SetEquals(invoiceSelection))
+        {
+            var chosen = billing.Requests.Where(r => invoiceSelection.Contains(r.Id) && r.InvoiceId == null).ToArray();
+            var items = chosen.SelectMany(DeliveredLines).ToArray();
+            preview = new([.. invoiceSelection], chosen, items, items.Where(l => l.ManualPrice).DistinctBy(l => (l.ItemId, l.HighQuality)).ToArray(),
+                items.Sum(l => (decimal)l.Amount), items.Any(l => l.UnitPrice < 0));
+        }
+        var current = preview;
+        var requests = current.Requests;
+        var lines = current.Lines;
+        TraderStyle.Section("Selected for " + requests.FirstOrDefault()?.FriendLabel);
         TraderStyle.Section($"Invoice preview · {requests.Length} requests");
         DrawInvoiceLines(lines, "InvoicePreviewLines");
-        foreach (var item in lines.Where(l => l.ManualPrice).DistinctBy(l => (l.ItemId, l.HighQuality)))
+        foreach (var item in current.Manual)
         {
             ImGui.PushID($"legacy{item.ItemId}{item.HighQuality}");
             ImGui.TextWrapped($"Price for older/unpriced deliveries: {item.Name}{(item.HighQuality ? " HQ" : "")}");
             var price = Math.Max(0, checked((int)item.UnitPrice));
             ImGui.SetNextItemWidth(TraderStyle.Px(160));
-            if (ImGui.InputInt("gil per unit", ref price, 0, 0)) { legacyPrices[(item.ItemId, item.HighQuality)] = Math.Clamp(price, 0, InvoicePricing.MaximumUnitPrice); reviewedRequests = null; }
-            if (item.UnitPrice < 0 && TraderStyle.SmallAction("Use 0 gil (free)")) { legacyPrices[(item.ItemId, item.HighQuality)] = 0; reviewedRequests = null; }
+            if (ImGui.InputInt("gil per unit", ref price, 0, 0) || item.UnitPrice < 0 && TraderStyle.SmallAction("Use 0 gil (free)"))
+            {
+                legacyPrices[(item.ItemId, item.HighQuality)] = Math.Clamp(price, 0, InvoicePricing.MaximumUnitPrice);
+                reviewedRequests = null;
+                deliveryLines.Clear();
+                preview = null;
+            }
             ImGui.PopID();
         }
-        ImGui.TextColored(TraderStyle.Accent, $"Total: {lines.Sum(l => (decimal)l.Amount):N0} gil");
+        ImGui.TextColored(TraderStyle.Accent, $"Total: {current.Total:N0} gil");
         TraderStyle.HelpText("How totals are calculated", "Only confirmed delivered quantities are charged. Prices captured with requests take priority. Explicit prices above apply only to older, unpriced deliveries.");
-        ImGui.BeginDisabled(requests.Length == 0 || lines.Length == 0 || lines.Any(l => l.UnitPrice < 0) || lines.Sum(l => (decimal)l.Amount) > 9_007_199_254_740_991m);
+        ImGui.BeginDisabled(preview == null || requests.Length == 0 || lines.Length == 0 || current.MissingPrice || current.Total > 9_007_199_254_740_991m);
         if (TraderStyle.PrimaryButton("Create invoice"))
         {
-            var ids = requests.Select(r => r.Id).Order().ToArray(); var prices = lines.Where(l => l.ManualPrice).DistinctBy(l => (l.ItemId, l.HighQuality)).Select(l => new ItemPrice(l.ItemId, l.HighQuality, l.UnitPrice)).OrderBy(p => p.ItemId).ThenBy(p => p.HighQuality).ToArray();
+            var ids = requests.Select(r => r.Id).Order().ToArray(); var prices = current.Manual.Select(l => new ItemPrice(l.ItemId, l.HighQuality, l.UnitPrice)).OrderBy(p => p.ItemId).ThenBy(p => p.HighQuality).ToArray();
             if (reviewedRequests == null || !ids.SequenceEqual(reviewedRequests) || !prices.SequenceEqual(reviewedPrices)) draftInvoiceId = Guid.NewGuid();
             reviewedRequests = ids; reviewedPrices = prices;
             billing.CreateInvoice(draftInvoiceId, ids, prices);

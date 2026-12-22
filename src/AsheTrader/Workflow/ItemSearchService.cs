@@ -16,9 +16,9 @@ internal sealed record ItemSearchPacket(Guid RequestId, int Sequence, bool Compl
 /// <summary>Read-only searches have their own lifetime, errors and progress; they never own a worker or pause a job.</summary>
 public sealed partial class WorkflowService
 {
-    private const int SearchPageSize = 64;
+    private const int SearchPageSize = ItemSearchPageBuffer.MaximumPageSize;
     private const int MaxSearchItems = 50_000;
-    private const int MaxSearchLocations = 250_000;
+    private const int MaxSearchLocations = ItemSearchPageBuffer.MaximumLocations;
     private IReadOnlyList<ItemSearchCatalogItem>? searchCatalog;
     private IReadOnlyList<ItemSearchCatalogItem> searchMatches = [];
     private AllaganItemSearch? localSearch;
@@ -30,8 +30,9 @@ public sealed partial class WorkflowService
     private int peerSearchOffset;
     private int peerSearchSequence;
     private long lastSearchProgress;
-    private long nextPeerSearchProgress;
+    private long nextPeerSearchProgress, peerSearchKeepalive;
     private long nextLocalSearchProgress;
+    private long nextRemoteSearchProgress;
     private ItemSearchPageBuffer? remoteSearchPages;
     private bool waitingForSearchPeer;
     private string itemSearchQuery = "";
@@ -58,15 +59,17 @@ public sealed partial class WorkflowService
                 throw new ArgumentException("That search matches too many item names. Add a longer item-name fragment.");
             searchId = Guid.NewGuid();
             var ids = searchMatches.Select(x => x.ItemId).ToList();
-            remoteSearchSource = OfflineInventory(ids);
+            var connected = Connected && HasAcceptedConnection;
+            if (!connected) remoteSearchSource = OfflineInventory(ids);
             localSearch = new AllaganItemSearch(ids, plugin.Config.Characters);
             localSearchSource = Source(localSearch, Settings.PeerId, Settings.PeerName);
             nextLocalSearchProgress = 0;
-            if (Connected && HasAcceptedConnection)
+            if (connected)
             {
                 searchConnection = connectionId;
                 waitingForSearchPeer = true;
                 lastSearchProgress = Environment.TickCount64;
+                nextRemoteSearchProgress = 0;
                 remoteSearchPages = new(searchId, connectionId!.Value, ids);
                 remoteSearchSource = new(acceptedPeerId!.Value, RemoteRoster?.Name ?? "Paired PC", false, "", [], null, [], 0, ids.Count);
                 Send("item-search", new ItemSearchRequest(searchId, ids));
@@ -87,7 +90,7 @@ public sealed partial class WorkflowService
         if (localSearch != null) localSearchSource = Source(localSearch, Settings.PeerId, Settings.PeerName)
             with { Complete = true, Warnings = [.. localSearch.Warnings, "Search cancelled; results may be incomplete."] };
         if (waitingForSearchPeer && remoteSearchSource != null)
-            remoteSearchSource = remoteSearchSource with { Complete = true, Warnings = [.. remoteSearchSource.Warnings, "Search cancelled; results may be incomplete."] };
+            remoteSearchSource = WithAcceptedLocations(remoteSearchSource) with { Complete = true, Warnings = [.. remoteSearchSource.Warnings, "Search cancelled; results may be incomplete."] };
         localSearch = null;
         waitingForSearchPeer = false;
         searchConnection = null;
@@ -97,6 +100,10 @@ public sealed partial class WorkflowService
     private static ItemSearchSource Source(AllaganItemSearch reader, Guid id, string name) =>
         new(id, name, reader.Complete, reader.Error, reader.Warnings.ToArray(), reader.RetrievedAt,
             reader.Results.ToArray(), reader.CheckedItems, reader.TotalItems);
+
+    private ItemSearchSource WithAcceptedLocations(ItemSearchSource source) =>
+        remoteSearchPages == null || remoteSearchPages.Locations.Count == source.Locations.Count ? source
+            : source with { Locations = remoteSearchPages.Locations.ToArray() };
 
     private void PublishItemSearch(string error = "")
     {
@@ -142,6 +149,7 @@ public sealed partial class WorkflowService
                     peerSearchId = request.RequestId;
                     peerSearchOffset = peerSearchSequence = 0;
                     nextPeerSearchProgress = 0;
+                    peerSearchKeepalive = Environment.TickCount64 + 500;
                     break;
                 case "item-search-cancel":
                     if (Decode<Guid>(message.Payload) == peerSearchId) peerSearch = null;
@@ -157,7 +165,11 @@ public sealed partial class WorkflowService
                         throw new InvalidDataException(pageError);
                     lastSearchProgress = Environment.TickCount64;
                     remoteSearchSource = new(acceptedPeerId!.Value, RemoteRoster?.Name ?? "Paired PC", packet.Complete,
-                        packet.Error, packet.Warnings, packet.RetrievedAt, remoteSearchPages.Locations.ToArray(), packet.CheckedItems, packet.TotalItems);
+                        packet.Error, packet.Warnings, packet.RetrievedAt, remoteSearchSource?.Locations ?? [], packet.CheckedItems, packet.TotalItems);
+                    // Validate immediately, publish immutable partial views at UI speed.
+                    if (!packet.Complete && lastSearchProgress < nextRemoteSearchProgress) break;
+                    nextRemoteSearchProgress = lastSearchProgress + 250;
+                    remoteSearchSource = WithAcceptedLocations(remoteSearchSource);
                     if (packet.Complete) waitingForSearchPeer = false;
                     PublishItemSearch();
                     break;
@@ -169,7 +181,7 @@ public sealed partial class WorkflowService
             if (message.Kind == "item-search-result")
             {
                 waitingForSearchPeer = false;
-                if (remoteSearchSource != null) remoteSearchSource = remoteSearchSource with { Complete = true, Error = ex.Message };
+                if (remoteSearchSource != null) remoteSearchSource = WithAcceptedLocations(remoteSearchSource) with { Complete = true, Error = ex.Message };
                 PublishItemSearch();
             }
             else { peerSearch = null; Plugin.Log.Debug(ex, "Paired item search failed"); }
@@ -198,17 +210,17 @@ public sealed partial class WorkflowService
 
     private void UpdateItemSearch()
     {
-        if (friendOrder != null) return;
+        if (friendOrder != null || localSearch == null && peerSearch == null && !waitingForSearchPeer) return;
         try
         {
             var current = Connected && HasAcceptedConnection ? connectionId : null;
             var now = Environment.TickCount64;
             // Limit IPC work per frame. Reads are always on Dalamud's framework thread.
-            var timer = Stopwatch.StartNew();
-            for (var i = 0; i < 4 && timer.ElapsedMilliseconds < 2; i++)
+            var started = Stopwatch.GetTimestamp();
+            for (var i = 0; i < 4 && Stopwatch.GetElapsedTime(started).TotalMilliseconds < 2; i++)
             {
                 if (localSearch is { Complete: false }) localSearch.Step();
-                if (timer.ElapsedMilliseconds < 2 && peerSearch is { Complete: false }) peerSearch.Step();
+                if (Stopwatch.GetElapsedTime(started).TotalMilliseconds < 2 && peerSearch is { Complete: false }) peerSearch.Step();
                 if (localSearch is not { Complete: false } && peerSearch is not { Complete: false }) break;
             }
             if (localSearch != null && (localSearch.Complete || now >= nextLocalSearchProgress))
@@ -218,7 +230,9 @@ public sealed partial class WorkflowService
                 if (localSearch.Complete) localSearch = null;
                 PublishItemSearch();
             }
-            if (peerSearch != null && current.HasValue && now >= nextPeerSearchProgress)
+            if (peerSearch != null && current.HasValue && now >= nextPeerSearchProgress
+                && (peerSearch.Complete || peerSearch.Results.Count - peerSearchOffset >= SearchPageSize || now >= peerSearchKeepalive)
+                && CanSendCachePage("item-search-result", now))
             {
                 var reader = peerSearch;
                 var page = reader.Results.Skip(peerSearchOffset).Take(Math.Min(SearchPageSize, MaxSearchLocations - peerSearchOffset)).ToList();
@@ -232,13 +246,14 @@ public sealed partial class WorkflowService
                     reader.Error, warnings.Take(64).ToList(), reader.RetrievedAt, reader.CheckedItems, reader.TotalItems, page));
                 peerSearchSequence++;
                 peerSearchOffset = end;
-                nextPeerSearchProgress = now + (page.Count > 0 ? 50 : 500);
+                nextPeerSearchProgress = now + CachePageInterval(50);
+                peerSearchKeepalive = now + 500;
                 if (done) peerSearch = null;
             }
             if (waitingForSearchPeer && now - lastSearchProgress > 30_000)
             {
                 waitingForSearchPeer = false;
-                if (remoteSearchSource != null) remoteSearchSource = remoteSearchSource with { Complete = true,
+                if (remoteSearchSource != null) remoteSearchSource = WithAcceptedLocations(remoteSearchSource) with { Complete = true,
                     Error = "The paired PC stopped responding to this search. Refresh to try again; local results remain available." };
                 PublishItemSearch();
             }

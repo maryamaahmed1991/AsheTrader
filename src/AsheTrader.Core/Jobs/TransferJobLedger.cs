@@ -289,17 +289,27 @@ public sealed class TransferJobLedger
         if (journal.Plan.SourceBudgets is null || journal.Plan.ProtectedStock is null || journal.Plan.UnmetTargets is null
             || journal.Plan.Definition.Sources.Any(source => !journal.Plan.SourceBudgets.ContainsKey(source)))
             throw new InvalidDataException("Job source budgets or protected-stock records are missing.");
+        // Rebuild validation totals from this exact journal. No mutable counters
+        // survive a commit, a recovery, or a replacement of the saved plan.
+        var byId = allocations.ToDictionary(a => a.Id);
+        var sources = new Dictionary<ulong, ulong>();
+        var recipients = new Dictionary<ulong, ulong>();
+        foreach (var allocation in allocations)
+        {
+            var source = allocation.SourceCharacterId;
+            var recipient = allocation.RecipientCharacterId;
+            sources[source] = checked(sources.GetValueOrDefault(source) + allocation.Quantity);
+            recipients[recipient] = checked(recipients.GetValueOrDefault(recipient) + allocation.Quantity);
+        }
         foreach (var source in journal.Plan.Definition.Sources)
         {
-            var allocated = allocations.Where(allocation => allocation.SourceCharacterId == source)
-                .Aggregate(0UL, (total, allocation) => checked(total + allocation.Quantity));
+            var allocated = sources.GetValueOrDefault(source);
             if (allocated > journal.Plan.SourceBudgets[source])
                 throw new InvalidDataException("Allocations exceed the original source budget.");
         }
         foreach (var recipient in journal.Plan.Definition.Recipients)
         {
-            var allocated = allocations.Where(allocation => allocation.RecipientCharacterId == recipient.CharacterId)
-                .Aggregate(0UL, (total, allocation) => checked(total + allocation.Quantity));
+            var allocated = recipients.GetValueOrDefault(recipient.CharacterId);
             if (!recipient.Quantity.HasValue) continue;
             var cap = recipient.Quantity.Value;
             if (journal.Plan.Definition.QuantityMode == JobQuantityMode.RestockToTotal)
@@ -350,10 +360,12 @@ public sealed class TransferJobLedger
             throw new InvalidDataException("Invalid or duplicate journal operations.");
         if (journal.Operations.Count(operation => IsPending(operation.State)) > 1)
             throw new InvalidDataException("More than one unresolved operation is present.");
+        var committed = new Dictionary<(Guid Allocation, int Leg), ulong>();
+        TransferOperation? unresolved = null;
         foreach (var operation in journal.Operations)
         {
-            var allocation = allocations.FirstOrDefault(candidate => candidate.Id == operation.AllocationId)
-                ?? throw new InvalidDataException("Operation references an unknown allocation.");
+            if (!byId.TryGetValue(operation.AllocationId, out var allocation))
+                throw new InvalidDataException("Operation references an unknown allocation.");
             if (operation.LegIndex < 0 || operation.LegIndex >= allocation.Legs.Count)
                 throw new InvalidDataException("Operation references an unknown leg.");
             if (operation.State == TransferOperationState.Committed)
@@ -365,29 +377,26 @@ public sealed class TransferJobLedger
                     || sender.PeerId != leg.SenderPeerId || sender.CharacterId != leg.SenderId
                     || receiver.PeerId != leg.ReceiverPeerId || receiver.CharacterId != leg.ReceiverId)
                     throw new InvalidDataException("Committed operation lacks matching peer observations.");
+                var key = (allocation.Id, operation.LegIndex);
+                committed[key] = checked(committed.GetValueOrDefault(key) + operation.Quantity);
             }
+            else if (IsPending(operation.State)) unresolved = operation;
         }
         foreach (var allocation in allocations)
         {
             var previous = allocation.Quantity;
             for (var index = 0; index < allocation.Legs.Count; index++)
             {
-                var total = journal.Operations.Where(operation => operation.AllocationId == allocation.Id
-                    && operation.LegIndex == index && operation.State == TransferOperationState.Committed)
-                    .Aggregate(0UL, (sum, operation) => checked(sum + operation.Quantity));
+                var total = committed.GetValueOrDefault((allocation.Id, index));
                 if (total > previous) throw new InvalidDataException("Committed quantity exceeds allocation or received relay cargo.");
-                var pending = journal.Operations.Where(operation => operation.AllocationId == allocation.Id
-                    && operation.LegIndex == index && IsPending(operation.State))
-                    .Aggregate(0UL, (sum, operation) => checked(sum + operation.Quantity));
+                var pending = unresolved?.AllocationId == allocation.Id && unresolved.LegIndex == index ? unresolved.Quantity : 0;
                 if (pending > previous - total)
                     throw new InvalidDataException("Pending quantity exceeds allocation or received relay cargo.");
                 previous = total;
             }
         }
         if (journal.State == TransferJobState.Completed && (journal.Plan.HasShortage || allocations.Any(allocation =>
-            journal.Operations.Where(operation => operation.AllocationId == allocation.Id
-                && operation.LegIndex == allocation.Legs.Count - 1 && operation.State == TransferOperationState.Committed)
-                .Aggregate(0UL, (sum, operation) => checked(sum + operation.Quantity)) != allocation.Quantity)))
+            committed.GetValueOrDefault((allocation.Id, allocation.Legs.Count - 1)) != allocation.Quantity)))
             throw new InvalidDataException("Journal claims completion despite unresolved requested quantities.");
     }
 }

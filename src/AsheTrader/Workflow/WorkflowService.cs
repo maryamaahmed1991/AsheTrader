@@ -17,6 +17,7 @@ public sealed partial class WorkflowService : IDisposable
     private readonly WorkerJournalStore workerFile;
     private readonly SettingsFileStore runFile;
     private Dictionary<Guid, WorkerRecord> workerRecords = [];
+    private readonly WorkerRecordIndex workerIndex = new();
     private WorkerRecord? activeWorker;
     private Guid activeReplyPeer;
     private bool receiverReadySent;
@@ -74,6 +75,7 @@ public sealed partial class WorkflowService : IDisposable
         try
         {
             workerRecords = workerFile.Load();
+            foreach (var record in workerRecords.Values) workerIndex.Add(record);
             Run = JsonConvert.DeserializeObject<CoordinatorRun>(runFile.Load() ?? "null");
             if (Run is { Step: not CoordinatorStep.Finished })
             {
@@ -222,7 +224,7 @@ public sealed partial class WorkflowService : IDisposable
 
     public PeerRoster LocalRoster() => new()
     {
-        ProtocolVersion = 9,
+        ProtocolVersion = 10,
         PeerId = Settings.PeerId, Name = Settings.PeerName, ControlEnabled = host || RemoteControlAllowed,
         Characters = plugin.Config.Characters.Where(x => FriendCharacterAllowed(x.ContentId)).Select(x => new CharacterProfile
         {
@@ -243,6 +245,7 @@ public sealed partial class WorkflowService : IDisposable
         {
             var now = Environment.TickCount64;
             UpdateLocalDirectory(now);
+            if (inventoryWrite != null) UpdateInventoryWrite();
             UpdateProviderReadiness(now);
             if(friendOrder!=null&&(plugin.Friends.AutomaticRecoveryEnabled||plugin.Friends.AutomaticFinalizationEnabled)&&peer.TransportRecoveryFailure is {Length:>0} failure)
             {plugin.Friends.HoldRecovery(failure);Pause(failure);}
@@ -259,6 +262,8 @@ public sealed partial class WorkflowService : IDisposable
                 if (friendOrder == null) Settings.RememberedHost = host;
                 plugin.Save();
                 connectionId = session.ConnectionId;
+                cachePageWindow.Reset();
+                planningPass.Clear();
                 acceptedPeerId = session.RemotePeerId;
                 peerSeenAt = now;
                 RefreshRosters();
@@ -274,7 +279,15 @@ public sealed partial class WorkflowService : IDisposable
                 Send("heartbeat", new { });
                 if (RemoteRoster?.ProtocolVersion >= 2) Send("device-ready", new DeviceReadiness(LocalReadyForJob, Run is { Step: not CoordinatorStep.Finished }, FriendRecoveryReady));
             }
-            if (friendOrder == null) SyncItemSearchConnection();
+            if (friendOrder == null)
+            {
+                SyncItemSearchConnection();
+                while (cachePageWindow.HasReceipts && HasAcceptedConnection && peer.HasBackgroundCapacity)
+                {
+                    try { Send("cache-ack", true, cachePageWindow.TakeReceipt()); }
+                    catch (InvalidOperationException ex) { Plugin.Log.Debug(ex, "Cache page receipt deferred to timeout"); break; }
+                }
+            }
             if (friendOrder == null) UpdateInventorySync(now);
             UpdateLedgerSync(now);
             for (var i = 0; i < 64 && connectionId.HasValue && peer.TryReceive(out var message, connectionId); i++)
@@ -313,17 +326,33 @@ public sealed partial class WorkflowService : IDisposable
         }
     }
 
+    private readonly CachePageWindow cachePageWindow = new();
+    private bool CanSendCachePage(string kind, long now) => peer.HasBackgroundCapacity && cachePageWindow.CanSend(kind, now);
+    private int CachePageInterval(int legacyMs) => RemoteRoster is { ProtocolVersion: >= 10 } && !Busy ? 16 : legacyMs;
+
     private void Send<T>(string kind, T payload, Guid? correlation = null)
     {
         if (friendOrder != null && (kind.StartsWith("item-search",StringComparison.Ordinal) || kind.StartsWith("inventory-",StringComparison.Ordinal) || kind.StartsWith("cache-",StringComparison.Ordinal) || kind.StartsWith("ledger-",StringComparison.Ordinal)))
             throw new InvalidOperationException("Private inventory sharing is unavailable during a friend delivery.");
         if (!HasAcceptedConnection) throw new InvalidOperationException("The connected PC's identity has not yet been accepted.");
-        peer.Send(new PeerMessage(kind, Guid.NewGuid(), correlation, JsonConvert.SerializeObject(payload)), connectionId);
+        var id = Guid.NewGuid();
+        var tracked = RemoteRoster is { ProtocolVersion: >= 10 } && kind is "inventory-sync-result" or "item-search-result" or "ledger-page";
+        peer.Send(new PeerMessage(kind, id, tracked ? id : correlation, JsonConvert.SerializeObject(payload)), connectionId);
+        if (tracked) cachePageWindow.Sent(kind, id, Environment.TickCount64);
     }
 
     private void Receive(PeerMessage message)
     {
         ValidateFriendMessage(message);
+        if (message.Kind == "cache-ack")
+        {
+            if (message.CorrelationId is { } page) cachePageWindow.Acknowledge(page);
+            return;
+        }
+        // Acknowledge removal from the framework queue, never acceptance of its contents.
+        // Every page still passes through the usual owner, sequence and content validation.
+        if (message.CorrelationId == message.Id && message.Kind is "inventory-sync-result" or "item-search-result" or "ledger-page")
+            cachePageWindow.QueueReceipt(message.Id);
         if (ReceiveTrustedDevice(message)) return;
         if (ReceiveItemSearch(message)) return;
         if (ReceiveLedger(message)) return;
@@ -410,7 +439,7 @@ public sealed partial class WorkflowService : IDisposable
         if (command.Kind is WorkerCommandKind.Game or WorkerCommandKind.EnableAutoRetainer or WorkerCommandKind.PauseAutoRetainer && MultiItemTradeEvidence.IsVector(command))
             throw new InvalidDataException("Native storage/travel commands cannot contain a trade item batch.");
         if (command.Kind is not (WorkerCommandKind.Game or WorkerCommandKind.EnableAutoRetainer or WorkerCommandKind.PauseAutoRetainer)) _ = MultiItemTradeEvidence.Lines(command);
-        if (friendOrder != null && caller != Settings.PeerId) FriendTransferPolicy.ValidateRecipientCommand(friendOrder, command, workerRecords.Values);
+        if (friendOrder != null && caller != Settings.PeerId) FriendTransferPolicy.ValidateRecipientCommand(friendOrder, command, workerIndex.ForJob(friendOrder.Id));
         var fingerprint = JsonConvert.SerializeObject(command);
         if (cancelledCommands.Contains(command.Id) || endedCloudJobs.Contains(command.JobId))
         { Reply(caller, new() { CommandId = command.Id, Error = "This operation belongs to an ended job and will not run again." }); return; }
@@ -422,8 +451,7 @@ public sealed partial class WorkflowService : IDisposable
             return;
         }
         if (!journalHealthy) throw new InvalidOperationException("Worker journal is unavailable.");
-        if (workerRecords.Values.Any(x => !cancelledCommands.Contains(x.Command.Id) && x.Command.Kind is WorkerCommandKind.ReceiveBatch or WorkerCommandKind.SendBatch
-            && (x.Response == null || x.Response.Ambiguous))
+        if (workerIndex.HasUnresolvedTrade(cancelledCommands)
             && !(command.Kind == WorkerCommandKind.Game && command.Operation.Kind is GameOperationKind.Login or GameOperationKind.Inspect or GameOperationKind.ReadCachedInventory))
         { Reply(caller, new() { CommandId = command.Id, Error = "This worker has an unresolved trade. Reconcile it before issuing more work." }); return; }
         if (caller != Settings.PeerId && !RemoteControlAllowed)
@@ -436,14 +464,16 @@ public sealed partial class WorkflowService : IDisposable
         command.Operation.CharacterName = character.Name;
         command.Operation.World = character.World;
         if (!MultiItemTradeEvidence.IsVector(command) && command.Operation.ItemId <= 1) throw new InvalidOperationException("Select a tradable inventory item.");
-        var ar = plugin.AutoRetainer.GetStatus();
-        if (command.Kind != WorkerCommandKind.PauseAutoRetainer && command.Operation.Kind != GameOperationKind.ReadCachedInventory && ar.Ready && (ar.Busy != false || ar.MultiModeEnabled != false))
+        if (command.Kind != WorkerCommandKind.PauseAutoRetainer && command.Operation.Kind != GameOperationKind.ReadCachedInventory
+            && plugin.AutoRetainer.GetStatus() is { Ready: true } ar && (ar.Busy != false || ar.MultiModeEnabled != false))
         { Reply(caller, new() { CommandId = command.Id, Error = "AutoRetainer must be idle with multi-mode paused." }); return; }
         activeReplyPeer = caller;
         receiverReadySent = false;
+        if (command.Operation.Kind != GameOperationKind.ReadCachedInventory) planningPass.Clear();
         activeWorker = new WorkerRecord { Command = command, Fingerprint = fingerprint };
         RecordDiagnostic($"Worker accepted command={command.Id}; job={command.JobId}; kind={command.Kind}/{command.Operation.Kind}; character={character.ContentId}; item={command.Operation.ItemId}; HQ={command.Operation.HighQuality}; quantity={command.Operation.Quantity}");
         workerRecords[command.Id] = activeWorker;
+        workerIndex.Add(activeWorker);
         SaveWorkers(activeWorker!); // Persist intent before any native action.
         error = "";
         try
@@ -459,7 +489,7 @@ public sealed partial class WorkflowService : IDisposable
             {
                 if (command.Operation.Kind == GameOperationKind.ReadCachedInventory)
                 {
-                    var cached = ReadCachedInventory(command.Operation);
+                    var cached = ReadCachedInventory(command);
                     CompleteWorker(new() { CommandId = command.Id, Success = true, Observation = cached });
                     return;
                 }
@@ -502,7 +532,7 @@ public sealed partial class WorkflowService : IDisposable
             }
             if (lines.Count > TradePlanner.MaxItemSlots) throw new InvalidOperationException("An agreed trade can contain at most five distinct item/quality lines.");
             var target = FindPartner(command.Partner ?? throw new InvalidDataException("Trade partner missing."));
-            var startingCounts = friendOrder != null && command.Kind == WorkerCommandKind.ReceiveBatch
+            var startingCounts = command.Kind == WorkerCommandKind.ReceiveBatch && (friendOrder != null || MultiItemTradeEvidence.IsVector(command))
                 ? BatchItemCounts(command, plugin.Trader.SnapshotReceivingBags(lines))
                 : ReadBatchItemCounts(command);
             if (command.Kind == WorkerCommandKind.SendBatch) CheckShopSend(command, startingCounts);
@@ -620,6 +650,8 @@ public sealed partial class WorkflowService : IDisposable
 
     public void Pause(string reason, bool notify = true, bool attention = true)
     {
+        localSettlement = null;
+        planningPass.Clear();
         if (friendOrder != null && reason is "Paused by user." or "Ending friend delivery.") plugin.Friends.Pause();
         ScheduleFriendRecovery();
         try { SuspendSchedules(reason); }
@@ -755,7 +787,7 @@ public sealed partial class WorkflowService : IDisposable
     private void SaveWorkers(WorkerRecord record)
     {
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
-        try { workerFile.Save(record); }
+        try { workerFile.Save(record); workerIndex.UpdateTrade(record); }
         catch { journalHealthy = false; throw; }
         var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         if (elapsed >= 50) RecordDiagnostic($"Worker record save took {elapsed:F0}ms; command={record.Command.Id}; retained={workerRecords.Count}");
@@ -784,6 +816,7 @@ public sealed partial class WorkflowService : IDisposable
     {
         disposed = true; Pause("Plugin unloaded.", false); executor.Shutdown();
         scanner.Dispose(); advertiser.Dispose(); peer.Dispose();
+        UpdateInventoryWrite(true);
         localDirectory.Dispose();
         deviceLifetime.Cancel(); deviceApi.Dispose(); deviceLifetime.Dispose();
     }

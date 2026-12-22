@@ -21,7 +21,7 @@ public sealed partial class WorkflowService
     private bool RemoteControlAllowed => friendOrder!=null || Settings.AllowRemoteControl;
     public bool CanStartFriendDelivery => LocalReadyForJob && Run is not {Step:not CoordinatorStep.Finished}
         && !WaitingForPeer && !HasQueuedTransfer && !completionDeadline.HasValue && !plugin.CompletionHandoff.Pending
-        && !workerRecords.Values.Any(r=>!cancelledCommands.Contains(r.Command.Id)&&r.Command.Kind is WorkerCommandKind.SendBatch or WorkerCommandKind.ReceiveBatch && (r.Response==null||r.Response.Ambiguous))
+        && !workerIndex.HasUnresolvedTrade(cancelledCommands)
         && (!Connected || RemoteReadyForJob && !remoteHasUnfinishedJob);
     public bool FriendDeliveryFinished => friendOrder!=null && host && Run is {Step:CoordinatorStep.Finished}
         && Run.ScheduleOccurrenceId==friendOrder.Id && (!Run.CompletedNormally||friendCompletionChecked)
@@ -30,7 +30,7 @@ public sealed partial class WorkflowService
     public bool CanRestoreFriendDelivery(FriendOrder order) => LocalReadyForJob && !WaitingForPeer && !HasQueuedTransfer
         && !completionDeadline.HasValue && !plugin.CompletionHandoff.Pending
         && (Run is not {Step:not CoordinatorStep.Finished} || Run.FriendRequestId==order.Id && Run.Paused)
-        && !workerRecords.Values.Any(r=>!cancelledCommands.Contains(r.Command.Id)&&r.Command.JobId!=order.Id && r.Command.Kind is WorkerCommandKind.SendBatch or WorkerCommandKind.ReceiveBatch && (r.Response==null||r.Response.Ambiguous));
+        && !workerIndex.HasUnresolvedTrade(cancelledCommands, order.Id);
 
     private static EndedFriendRunIdentity EndedFriendIdentity(CoordinatorRun run) => new(run.RunId,
         run.Job.Definition.Id, run.FriendRequestId, run.ScheduleOccurrenceId,
@@ -51,9 +51,7 @@ public sealed partial class WorkflowService
             && plugin.Listings?.Busy != true && journalHealthy && !WaitingForPeer && !HasQueuedTransfer
             && !completionDeadline.HasValue && !plugin.CompletionHandoff.Pending
             && (friendOrder == null || friendOrder.Id == order.Id)
-            && !workerRecords.Values.Any(r => !cancelledCommands.Contains(r.Command.Id)
-                && r.Command.JobId != order.Id && r.Command.Kind is WorkerCommandKind.SendBatch or WorkerCommandKind.ReceiveBatch
-                && (r.Response == null || r.Response.Ambiguous));
+            && !workerIndex.HasUnresolvedTrade(cancelledCommands, order.Id);
         var matchingArchive = TryGetEndedFriendStop(order, out _);
         var unrelatedStop = endedJobs.Values.Any(e => e.Record.Outgoing && !e.Record.Acknowledged
             && e.Record.Request.RunId != run.RunId);

@@ -28,7 +28,9 @@ public sealed partial class WorkflowService
             {
                 var batch = ledgerDecoding.GetAwaiter().GetResult();
                 if (batch.Source != acceptedPeerId) throw new InvalidDataException("Wrong ledger owner.");
-                if (plugin.Ledger.Receive(batch)) { ledgerDecoding = null; ledgerPoll = now + 1000; }
+                // Saving remains true until the append completes and the sequence advances.
+                // Request the next observation at that boundary, even for a long offline backlog.
+                if (plugin.Ledger.Receive(batch)) { ledgerDecoding = null; ledgerPoll = now; }
             }
             if (ledgerEncoding is { IsCompleted: true })
             {
@@ -38,15 +40,15 @@ public sealed partial class WorkflowService
                 for (var part = 0; part < count; part++) ledgerPages.Enqueue(new(Settings.PeerId, ledgerEncodingSequence, part, count,
                     json.Substring(part * 24_000, Math.Min(24_000, json.Length - part * 24_000))));
             }
-            if (now >= ledgerPoll && ledgerDecoding == null && !plugin.Ledger.Saving)
+            if (now >= ledgerPoll && ledgerDecoding == null && !plugin.Ledger.Saving && peer.HasBackgroundCapacity)
             {
                 var after = plugin.Ledger.Sequence(acceptedPeerId!.Value);
                 ledgerBuffer = new(acceptedPeerId.Value, after + 1);
                 Send("ledger-request", new LedgerRequest(after)); ledgerPoll = now + 120_000;
                 LedgerSyncStatus = "Syncing private ledger history…";
             }
-            if (now >= ledgerSend && ledgerPages.TryDequeue(out var page))
-            { Send("ledger-page", page); ledgerSend = now + 100; }
+            if (ledgerPages.Count > 0 && now >= ledgerSend && CanSendCachePage("ledger-page", now) && ledgerPages.TryDequeue(out var page))
+            { Send("ledger-page", page); ledgerSend = now + CachePageInterval(100); }
         }
         catch (Exception ex) { ledgerPoll = now + 30_000; ledgerBuffer = null; ledgerPages.Clear(); ledgerEncoding = null; ledgerDecoding = null; LedgerSyncStatus = "Ledger sync will retry: " + ex.Message; }
     }

@@ -20,7 +20,6 @@ internal sealed partial class StorePanel
     private int orderPage;
     private FriendOrder[]? orderSource;
     private FriendOrder[] orderRows = [];
-    private readonly Dictionary<string, TradeReceipt?> receiptCache = [];
     private void DrawRequestItems()
     {
         var service = plugin.Friends;

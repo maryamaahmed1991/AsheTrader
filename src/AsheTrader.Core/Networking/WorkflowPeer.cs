@@ -11,6 +11,7 @@ public sealed class WorkflowPeer : IDisposable
     public string? TransportDiagnostics => hosted?.Diagnostics;
     public string? TransportRecoveryFailure => hosted?.RecoveryFailure;
     public bool Hosted => hosted != null;
+    public bool HasBackgroundCapacity => !Hosted && lan.HasBackgroundCapacity;
     public bool IsEnabled => Hosted || lan.IsEnabled;
     public bool IsConnected => hosted?.Connected ?? lan.IsConnected;
     public string Status => hosted?.Status ?? lan.Status;

@@ -32,6 +32,22 @@ public sealed class FuelAutomaticDestinationTests
     }
 
     [Fact]
+    public void AlreadyThereAvoidsProbingOtherDestinationsAndTiesKeepTheirOrder()
+    {
+        var choices = FuelAutomaticDestination.Candidates(Buyer(), 408, [House]);
+        var probes = 0;
+        var local = FuelAutomaticDestination.Choose(choices, _ =>
+        {
+            probes++;
+            return Eligible(FuelAccessRouteKind.AlreadyThere);
+        });
+        Assert.Equal(1, probes);
+        Assert.Same(choices[0], local!.Destination);
+        var caretakers = choices.Where(x => x.UseCaretaker).ToArray();
+        Assert.Same(caretakers[0], FuelAutomaticDestination.Choose(caretakers, _ => Eligible())!.Destination);
+    }
+
+    [Fact]
     public void ExistingLocationWinsEvenOverPreviousSuccess()
     {
         var choice = FuelAutomaticDestination.Choose(FuelAutomaticDestination.Candidates(Buyer(), 408, [House]),

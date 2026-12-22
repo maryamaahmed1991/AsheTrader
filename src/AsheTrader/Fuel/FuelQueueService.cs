@@ -189,11 +189,11 @@ public sealed class FuelQueueService
 
     private IReadOnlyList<FuelQueueEntry> PrepareEntries(IReadOnlyList<CharacterProfile> characters, bool includeUnselected)
     {
-        var entries = FuelQueuePlanner.Build(characters, plugin.Config.Houses, plugin.Config.FuelSettings, ResolveWorld, includeUnselected);
+        var entries = FuelQueuePlanner.Build(characters, plugin.Config.Houses, plugin.Config.FuelSettings, plugin.FuelAccess.ResolveWorld, includeUnselected);
         foreach (var entry in entries.Where(e => e.AutomaticDestination && e.Status != FuelQueueEntryStatus.Skipped))
         {
             var character = characters.First(c => c.ContentId == entry.CharacterId);
-            var choice = FuelAutomaticDestination.Choose(FuelAutomaticDestination.Candidates(entry, ResolveWorld(entry.World) ?? 0, plugin.Config.Houses),
+            var choice = FuelAutomaticDestination.Choose(FuelAutomaticDestination.Candidates(entry, plugin.FuelAccess.ResolveWorld(entry.World) ?? 0, plugin.Config.Houses),
                 candidate => plugin.FuelAccess.Assess(character, candidate), PreviousDestination(entry));
             if (choice != null) FuelAutomaticDestination.Apply(entry, choice);
         }
@@ -204,12 +204,6 @@ public sealed class FuelQueueService
         .SelectMany(r => r.Buyers)
         .FirstOrDefault(b => b.CharacterId == entry.CharacterId && b.FreeCompanyId == entry.FreeCompanyId
             && b.World == entry.World && b.SupplierReached && b.Purchased > 0)?.DestinationKey;
-
-    internal static uint? ResolveWorld(string name)
-    {
-        var world = Plugin.DataManager.GetExcelSheet<World>().FirstOrDefault(x => x.IsPublic && string.Equals(x.Name.ToString(), name, StringComparison.OrdinalIgnoreCase));
-        return world.RowId == 0 ? null : world.RowId;
-    }
 
     public void Start()
     {
@@ -433,11 +427,13 @@ public sealed class FuelQueueService
         if (!VerifyCharacterCompany()) return;
         if (FuelDestinationRunner.IsExpectedLocation(Entry) && NativeFuelShop.TryRead(out _, out _))
         { Entry.SupplierReached = true; Transition(FuelQueueStage.Buying, "Checking live fuel stock and FC credits…"); return; }
+        var assess = plugin.FuelAccess.CreateCurrentAssessment();
+        FuelAccessPlan access;
         if (Entry.AutomaticDestination && Run.PendingPurchase == null)
         {
             var choice = FuelAutomaticDestination.Choose(
-                FuelAutomaticDestination.Candidates(Entry, ResolveWorld(Entry.World) ?? 0, plugin.Config.Houses),
-                plugin.FuelAccess.AssessCurrent, Entry.SupplierReached ? FuelAutomaticDestination.Key(Entry) : PreviousDestination(Entry));
+                FuelAutomaticDestination.Candidates(Entry, plugin.FuelAccess.ResolveWorld(Entry.World) ?? 0, plugin.Config.Houses),
+                assess, Entry.SupplierReached ? FuelAutomaticDestination.Key(Entry) : PreviousDestination(Entry));
             if (choice == null)
             {
                 if (Environment.TickCount64 - stageStarted < 8000)
@@ -446,10 +442,11 @@ public sealed class FuelQueueService
                 return;
             }
             FuelAutomaticDestination.Apply(Entry, choice);
+            access = choice.Access;
             Save();
             plugin.Workflow.RecordDiagnostic($"fuel automatic destination character={Entry.CharacterId}; destination={FuelAutomaticDestination.Key(Entry)}; reason={choice.Explanation}");
         }
-        var access = plugin.FuelAccess.AssessCurrent(Entry);
+        else access = assess(Entry);
         if (access.Status == FuelAccessStatus.Unknown && access.Kind != FuelAccessRouteKind.Unavailable && Environment.TickCount64 - stageStarted < 8000)
         { SetStatus("Waiting for this character's travel access to load…"); return; }
         plugin.Workflow.RecordDiagnostic($"fuel route assessment character={Entry.CharacterId}; status={access.Status}; route={access.Kind}; observed={access.SnapshotObservedAtUtc:O}; reason={access.Reason}");
@@ -770,7 +767,7 @@ public sealed class FuelQueueService
     private void Save()
     {
         if (Run is { Finished: true }) Run.FinishedAtUtc ??= DateTimeOffset.UtcNow;
-        if (!file.TrySave(JsonConvert.SerializeObject(Run, Formatting.Indented), out var error))
+        if (!file.TrySave(JsonConvert.SerializeObject(Run, Formatting.None), out var error))
         { journalHealthy = false; setupStatus = error; throw new IOException(error); }
         if (Run is { Finished: true }) ArchiveFinished();
     }

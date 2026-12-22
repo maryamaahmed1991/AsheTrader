@@ -35,6 +35,30 @@ public sealed class LedgerTests
     }
 
     [Fact]
+    public void SparseReplayReconcilesChangesWithoutLosingUntouchedStorage()
+    {
+        var source = new LedgerBook(Guid.NewGuid());
+        var destination = new LedgerBook(source.Source);
+        var bags = Enumerable.Range(0, 1_200).Select(i => Bag(100, $"1:{i}")).ToArray();
+        destination.Apply(Capture(source, 0, bags));
+        bags[45] = Bag(80, "1:45");
+        var change = Capture(source, 1, bags);
+        Assert.Single(change.Buckets);
+        Assert.Equal(-20, Assert.Single(change.Changes).Delta);
+        Assert.Throws<InvalidDataException>(() => destination.ValidateNext(change with { At = Start }));
+        Assert.Throws<InvalidDataException>(() => destination.ValidateNext(change with { Changes = [] }));
+        Assert.Throws<InvalidDataException>(() => destination.ValidateNext(change with { Buckets = [bags[45], bags[45]] }));
+        destination.Apply(change);
+        bags[46] = Bag(120, "1:46", coverage: "expanded");
+        var rebase = Capture(source, 2, bags);
+        Assert.True(Assert.Single(rebase.Changes).Baseline);
+        destination.Apply(rebase);
+        Assert.Equal(1_200, destination.Buckets.Count);
+        Assert.Null(destination.Prepare("Account", Start.AddMinutes(3), bags));
+        Assert.Throws<InvalidDataException>(() => destination.Prepare("Account", Start.AddMinutes(3), bags[1..]));
+    }
+
+    [Fact]
     public void FirstObservationInsidePeriodIsBaseline()
     {
         var book = new LedgerBook(Guid.NewGuid()); Capture(book, 1, Bag(200));

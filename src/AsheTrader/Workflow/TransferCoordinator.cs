@@ -278,6 +278,7 @@ public sealed partial class WorkflowService
         var command = new WorkerCommand
         {
             Id = Guid.NewGuid(),
+            DiscoveryPass = kind == GameOperationKind.ReadCachedInventory && Run!.TotalItemCount > 1 ? Run.RunId : null,
             JobId = Run!.Job.Definition.Id, Kind = workerKind,
             Operation = new GameOperation
             {

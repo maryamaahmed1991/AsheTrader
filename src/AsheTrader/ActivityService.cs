@@ -15,6 +15,9 @@ internal sealed class ActivityService : IDisposable
     private readonly Dictionary<Guid, (ActivityState State, DateTimeOffset At)> requestMilestones = [];
     private long nextUpdate;
     private long nextFlush;
+    // Both history stores replace their read-only list after a successful archive.
+    private IReadOnlyList<TradeReceipt>? observedTrades;
+    private IReadOnlyList<FuelRunReceipt>? observedFuel;
     public ActivityTimeline Timeline { get; }
     public List<ActivityEntry> Current { get; } = [];
     public string Overall => Current.Any(e => e.State == ActivityState.Attention) ? "Needs attention"
@@ -66,10 +69,14 @@ internal sealed class ActivityService : IDisposable
             Current.Add(new("waiting", "Transfers", "Scheduled transfer", workflow.Status, ActivityState.Waiting, now, 3));
         else if (workflow.Busy || plugin.Trader.IsRunning)
             Current.Add(new("worker", "Transfers", "Paired transfer", workflow.Status, ActivityState.Working, now, 3));
-        foreach (var receipt in workflow.TradeHistory.Records.OrderBy(r => r.EndedAt))
-            Observe(new("transfer:" + receipt.Id, "Transfers", receipt.Name, receipt.Detail,
-                receipt.Outcome == "Ended" ? ActivityState.Cancelled : receipt.Items.Any(i => i.Shortage > 0) || receipt.Outcome.Contains("skips") ? ActivityState.Shortfall : ActivityState.Completed,
-                receipt.EndedAt, 10, receipt.Id.ToString()));
+        if (!ReferenceEquals(observedTrades, workflow.TradeHistory.Records))
+        {
+            foreach (var receipt in workflow.TradeHistory.Records.OrderBy(r => r.EndedAt))
+                Observe(new("transfer:" + receipt.Id, "Transfers", receipt.Name, receipt.Detail,
+                    receipt.Outcome == "Ended" ? ActivityState.Cancelled : receipt.Items.Any(i => i.Shortage > 0) || receipt.Outcome.Contains("skips") ? ActivityState.Shortfall : ActivityState.Completed,
+                    receipt.EndedAt, 10, receipt.Id.ToString()));
+            observedTrades = workflow.TradeHistory.Records;
+        }
         initializedSources.Add("Transfers");
 
         if (plugin.FuelQueue.Run is { Finished: false } fuel)
@@ -78,11 +85,15 @@ internal sealed class ActivityService : IDisposable
                 ? ActivityState.Recovering : ActivityState.Working;
             Observe(new("fuel:" + fuel.Id, "Fuel", "Fuel run", fuel.Status, state, now, 4, fuel.Id.ToString()), true);
         }
-        foreach (var receipt in plugin.FuelQueue.History.OrderBy(r => r.FinishedAtUtc))
-            Observe(new("fuel:" + receipt.Id, "Fuel", "Fuel run",
-                $"{receipt.Purchased:N0} tanks purchased · {receipt.Deposited:N0} deposited",
-                receipt.EndedByUser ? ActivityState.Cancelled : receipt.Buyers.Any(b => b.Status is FuelQueueEntryStatus.Skipped or FuelQueueEntryStatus.StorageFull)
-                    ? ActivityState.Shortfall : ActivityState.Completed, receipt.FinishedAtUtc, 4, receipt.Id.ToString()));
+        if (!ReferenceEquals(observedFuel, plugin.FuelQueue.History))
+        {
+            foreach (var receipt in plugin.FuelQueue.History.OrderBy(r => r.FinishedAtUtc))
+                Observe(new("fuel:" + receipt.Id, "Fuel", "Fuel run",
+                    $"{receipt.Purchased:N0} tanks purchased · {receipt.Deposited:N0} deposited",
+                    receipt.EndedByUser ? ActivityState.Cancelled : receipt.Buyers.Any(b => b.Status is FuelQueueEntryStatus.Skipped or FuelQueueEntryStatus.StorageFull)
+                        ? ActivityState.Shortfall : ActivityState.Completed, receipt.FinishedAtUtc, 4, receipt.Id.ToString()));
+            observedFuel = plugin.FuelQueue.History;
+        }
         initializedSources.Add("Fuel");
 
         if (plugin.Utilities.Run is { } utility)

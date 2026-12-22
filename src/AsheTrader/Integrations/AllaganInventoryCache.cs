@@ -1,6 +1,10 @@
 namespace AsheTrader.Integrations;
 
-public sealed record CachedInventorySlot(ulong OwnerId, uint Container, uint Slot, uint ItemId, uint Quantity, bool HighQuality);
+public sealed record CachedInventorySlot(ulong OwnerId, uint Container, uint Slot, uint ItemId, uint Quantity, bool HighQuality)
+{
+    internal bool Ordinary { get; init; } = true;
+    internal bool Mergeable { get; init; } = true;
+}
 public sealed record AllaganInventorySnapshot(ulong OwnerId, DateTimeOffset RetrievedAt, IReadOnlyList<CachedInventorySlot> Items)
 {
     // The IPC supplies retrieval time, not a trustworthy last-observed timestamp.
@@ -13,6 +17,31 @@ public sealed record AllaganCharacterInventorySnapshot(
     IReadOnlyList<AllaganRetainerInventorySnapshot> Retainers);
 
 internal sealed record CachedContainerInventory(uint Quantity, uint Capacity, IReadOnlyList<CachedInventorySlot> Items);
+
+internal sealed record PlanningFamily(DateTimeOffset RetrievedAt, CachedInventorySlot[] Bags,
+    (ulong Id, string Name, CachedInventorySlot[] Slots)[] Retainers);
+
+/// <summary>One short-lived, detached inventory per character during a multi-item planning pass.</summary>
+internal sealed class InventoryPlanningPass
+{
+    private Guid? pass;
+    private long started;
+    private readonly Dictionary<ulong, PlanningFamily> families = [];
+
+    public void Clear() { pass = null; families.Clear(); }
+    public PlanningFamily Read(Guid? id, ulong character, long now, Func<ulong, PlanningFamily> load)
+    {
+        if (id == null || id == Guid.Empty) { Clear(); return load(character); }
+        if (id != pass || now - started is < 0 or >= 30_000)
+        {
+            Clear(); pass = id; started = now;
+        }
+        if (families.TryGetValue(character, out var cached)) return cached;
+        var observed = load(character); // A failed or incomplete read is never cached as zero.
+        if (families.Count < 128) families.Add(character, observed);
+        return observed;
+    }
+}
 
 /// <summary>
 /// Uses complete owner-scoped Allagan IPC groups as cached planning estimates, including
@@ -27,11 +56,17 @@ internal static class AllaganInventoryCache
         uint itemId, bool highQuality, uint stackSize)
     {
         if (ownerId == 0 || itemId == 0 || stackSize == 0) throw new ArgumentException("Inventory identity and stack size are required.");
+        return Measure(ReadSlots(ownerId, records, retainer), itemId, highQuality, stackSize);
+    }
+
+    internal static CachedInventorySlot[] ReadSlots(ulong ownerId, IEnumerable<ulong[]> records, bool retainer)
+    {
+        if (ownerId == 0) throw new ArgumentException("Inventory owner is required.");
         ArgumentNullException.ThrowIfNull(records);
         var firstContainer = retainer ? 10000U : 0U;
         var pages = retainer ? 5U : 4U;
-        var slots = new Dictionary<(uint Container, uint Slot), CachedInventorySlot>();
-        ulong quantity = 0, capacity = 0;
+        var slots = new CachedInventorySlot[pages * 35];
+        var count = 0;
         foreach (var record in records)
         {
             if (record == null || record.Length < 25) throw new InvalidDataException("Allagan Tools returned an incompatible inventory record.");
@@ -46,21 +81,36 @@ internal static class AllaganInventoryCache
                 throw new InvalidDataException("Allagan Tools returned inventory belonging to a different owner.");
             if ((record[2] == 0) != (record[3] == 0)) throw new InvalidDataException("Allagan Tools returned an inconsistent cached item quantity.");
             var container = (uint)record[20]; var slot = (uint)record[22];
-            var cached = new CachedInventorySlot(ownerId, container, slot, (uint)record[2], (uint)record[3], record[6] == 1);
-            if (!slots.TryAdd((container, slot), cached)) throw new InvalidDataException("Allagan Tools returned duplicate cached inventory slots.");
-            if (empty) { capacity += stackSize; continue; }
-            if (record[2] != itemId || record[6] != (highQuality ? 1UL : 0UL)) continue;
-            if (record[3] > stackSize) throw new InvalidDataException("The cached item exceeds its stack size.");
-            quantity += record[3];
-            if (record[4] == 0 && record[19] == 0) capacity += stackSize - record[3];
+            var offset = (container - firstContainer) * 35 + slot;
+            if (slots[offset] != null) throw new InvalidDataException("Allagan Tools returned duplicate cached inventory slots.");
+            slots[offset] = new(ownerId, container, slot, (uint)record[2], (uint)record[3], record[6] == 1)
+            {
+                Ordinary = record[6] <= 1, Mergeable = record[4] == 0 && record[19] == 0,
+            };
+            count++;
         }
         // Allagan does not expose category-observation history through this IPC. A complete
         // returned group is its planning baseline, even when all entries are empty placeholders.
         // Do not manufacture slots for an absent owner, page or incomplete response.
-        if (slots.Count != pages * 35)
+        if (count != slots.Length)
             throw new InvalidDataException(retainer
                 ? "Allagan Tools has no complete cached inventory for this retainer."
                 : "Allagan Tools has no complete cached carried inventory for this character.");
-        return new(checked((uint)quantity), (uint)Math.Min(uint.MaxValue, capacity), slots.Values.ToArray());
+        return slots;
+    }
+
+    internal static CachedContainerInventory Measure(CachedInventorySlot[] slots, uint itemId, bool highQuality, uint stackSize)
+    {
+        if (itemId == 0 || stackSize == 0) throw new ArgumentException("Inventory identity and stack size are required.");
+        ulong quantity = 0, capacity = 0;
+        foreach (var slot in slots)
+        {
+            if (slot.ItemId == 0) { capacity += stackSize; continue; }
+            if (!slot.Ordinary || slot.ItemId != itemId || slot.HighQuality != highQuality) continue;
+            if (slot.Quantity > stackSize) throw new InvalidDataException("The cached item exceeds its stack size.");
+            quantity += slot.Quantity;
+            if (slot.Mergeable) capacity += stackSize - slot.Quantity;
+        }
+        return new(checked((uint)quantity), (uint)Math.Min(uint.MaxValue, capacity), slots);
     }
 }

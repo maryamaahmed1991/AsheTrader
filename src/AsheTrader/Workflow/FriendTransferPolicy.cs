@@ -43,13 +43,23 @@ public static class FriendTransferPolicy
         if(command.Kind!=WorkerCommandKind.ReceiveBatch && line==null)throw new InvalidDataException("Item is outside the friend request.");
         if(command.Kind==WorkerCommandKind.ReceiveBatch)
         {
+            // Count each previous window once, retaining pending/ambiguous reservations.
+            var reserved = new Dictionary<(uint, bool), ulong>();
+            foreach (var record in records)
+            {
+                var prior = record.Command;
+                if (prior.JobId != order.Id || prior.Id == command.Id || prior.Kind != WorkerCommandKind.ReceiveBatch
+                    || record.Response is { NeverStarted: true } or { Unchanged: true }) continue;
+                foreach (var entry in MultiItemTradeEvidence.Lines(prior))
+                {
+                    var key = (entry.ItemId, entry.HighQuality);
+                    reserved[key] = checked(reserved.GetValueOrDefault(key) + entry.Quantity);
+                }
+            }
             foreach(var item in MultiItemTradeEvidence.Lines(command))
             {
                 var limit=order.Items.SingleOrDefault(x=>x.ItemId==item.ItemId&&x.HighQuality==item.HighQuality)?.Quantity??0;
-                var used=records.Where(r=>r.Command.JobId==order.Id&&r.Command.Id!=command.Id&&r.Command.Kind==WorkerCommandKind.ReceiveBatch
-                    && r.Response?.NeverStarted!=true && r.Response?.Unchanged!=true)
-                    .SelectMany(r=>MultiItemTradeEvidence.Lines(r.Command)).Where(x=>x.ItemId==item.ItemId&&x.HighQuality==item.HighQuality)
-                    .Aggregate(0UL,(sum,x)=>checked(sum+x.Quantity));
+                var used = reserved.GetValueOrDefault((item.ItemId, item.HighQuality));
                 if(item.Quantity>limit || used>limit-item.Quantity)throw new InvalidDataException("Receive batch exceeds the requested quantity.");
             }
         }

@@ -29,7 +29,8 @@ internal sealed class AllaganItemSearch
     public int TotalItems => itemIds.Length;
     public string Error { get; private set; } = string.Empty;
     public IReadOnlyList<string> Warnings => warnings;
-    public IReadOnlyList<ItemSearchLocation> Results { get; private set; } = [];
+    // Working storage stays on the framework thread. Copy only at a page or UI snapshot boundary.
+    public IReadOnlyList<ItemSearchLocation> Results => results;
     // This is cache retrieval time, never a claim about the game's last observation time.
     public DateTimeOffset RetrievedAt { get; } = DateTimeOffset.UtcNow;
 
@@ -163,10 +164,10 @@ internal sealed class AllaganItemSearch
             var label = labels.GetValueOrDefault(ownerId) ?? new ItemSearchOwnerLabel($"Owner {ownerId}", string.Empty, string.Empty);
             var rows = AllaganItemSearchParser.Read(ownerId, records, requestedItems, label, out var incomplete);
             results.AddRange(rows);
-            Results = results.ToArray();
+            if (incomplete) Warn($"Some cached slots for {label.OwnerName} were invalid or conflicted and were omitted.");
+            if (expectedOwners[ownerId].Count == 0) return;
             var currentCounts = rows.GroupBy(row => row.ItemId).ToDictionary(group => group.Key,
                 group => group.Aggregate(0UL, (sum, row) => checked(sum + row.Quantity)));
-            if (incomplete) Warn($"Some cached slots for {label.OwnerName} were invalid or conflicted and were omitted.");
             if (expectedOwners[ownerId].Any(item => currentCounts.GetValueOrDefault(item.Key) != item.Value))
                 Warn($"The cache for {label.OwnerName} changed or was incomplete during this search. Showing the readable inventory; refresh for a new tally.");
         }

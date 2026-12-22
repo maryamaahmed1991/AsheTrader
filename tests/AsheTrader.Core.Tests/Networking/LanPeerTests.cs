@@ -34,6 +34,8 @@ public sealed class LanPeerTests
         await worker.ConnectAsync(IPAddress.Loopback, host.BoundPort, secret, workerId);
         await Until(() => host.IsConnected);
         Assert.True(worker.IsEnabled);
+        Assert.True(worker.HasBackgroundCapacity);
+        Assert.True(host.HasBackgroundCapacity);
         Assert.Equal(workerId, host.RemotePeerId);
         Assert.Equal(hostId, worker.RemotePeerId);
         var command = Message("begin", "{\"item\":10155,\"amount\":999}");

@@ -5,6 +5,11 @@ namespace AsheTrader.Integrations;
 /// <summary>Read-only planning cache. Returned counts remain estimates; missing data is not a verified zero.</summary>
 public sealed class AllaganToolsClient
 {
+    private readonly InventoryPlanningPass? planning;
+    private readonly Guid? pass;
+    public AllaganToolsClient() { }
+    internal AllaganToolsClient(InventoryPlanningPass planning, Guid? pass) => (this.planning, this.pass) = (planning, pass);
+
     public bool IsAvailable
     {
         get
@@ -43,29 +48,16 @@ public sealed class AllaganToolsClient
             var item = Plugin.DataManager.GetExcelSheet<Item>().GetRowOrDefault(itemId);
             if (!item.HasValue || item.Value.StackSize == 0 || item.Value.IsUntradable)
                 throw new InvalidDataException("The selected item cannot be traded.");
-            var bags = ReadInventory(characterId, false, itemId, highQuality, item.Value.StackSize);
-            if (!includeRetainers)
+            var family = !includeRetainers ? new PlanningFamily(DateTimeOffset.UtcNow, ReadSlots(characterId, false), [])
+                : planning?.Read(pass, characterId, Environment.TickCount64, ReadFamily) ?? ReadFamily(characterId);
+            var bags = AllaganInventoryCache.Measure(family.Bags, itemId, highQuality, item.Value.StackSize);
+            var retainers = new List<AllaganRetainerInventorySnapshot>(family.Retainers.Length);
+            foreach (var retainer in family.Retainers)
             {
-                snapshot = new(characterId, bags.Quantity, bags.Capacity, item.Value.StackSize, DateTimeOffset.UtcNow, []);
-                error = string.Empty;
-                return true;
+                var inventory = AllaganInventoryCache.Measure(retainer.Slots, itemId, highQuality, item.Value.StackSize);
+                retainers.Add(new(retainer.Id, retainer.Name, inventory.Quantity, inventory.Capacity));
             }
-            // AT only maps retainers for the active character. AR's detached offline roster supplies
-            // the owner IDs for any registered character without changing its login or configuration.
-            var roster = Plugin.PluginInterface.GetIpcSubscriber<ulong, CharacterRetainerWireData?>(
-                "AutoRetainer.GetOfflineCharacterData").InvokeFunc(characterId);
-            if (roster == null || roster.CID != characterId || roster.RetainerData == null || roster.RetainerData.Count == 0)
-                throw new InvalidDataException("AutoRetainer has no known retainer roster for this character.");
-            if (roster.RetainerData.Count > 10 || roster.RetainerData.Any(x => x.RetainerID == 0 || x.RetainerID == characterId || string.IsNullOrWhiteSpace(x.Name))
-                || roster.RetainerData.Select(x => x.RetainerID).Distinct().Count() != roster.RetainerData.Count)
-                throw new InvalidDataException("AutoRetainer's cached retainer roster is incomplete or incompatible.");
-            var retainers = new List<AllaganRetainerInventorySnapshot>();
-            foreach (var retainer in roster.RetainerData)
-            {
-                var inventory = ReadInventory(retainer.RetainerID, true, itemId, highQuality, item.Value.StackSize);
-                retainers.Add(new(retainer.RetainerID, retainer.Name!, inventory.Quantity, inventory.Capacity));
-            }
-            snapshot = new(characterId, bags.Quantity, bags.Capacity, item.Value.StackSize, DateTimeOffset.UtcNow, retainers.AsReadOnly());
+            snapshot = new(characterId, bags.Quantity, bags.Capacity, item.Value.StackSize, family.RetrievedAt, retainers.AsReadOnly());
             error = string.Empty;
             return true;
         }
@@ -77,9 +69,25 @@ public sealed class AllaganToolsClient
         }
     }
 
-    private static CachedContainerInventory ReadInventory(ulong ownerId, bool retainer, uint itemId, bool highQuality, uint stackSize) =>
-        AllaganInventoryCache.Read(ownerId, Plugin.PluginInterface.GetIpcSubscriber<ulong, HashSet<ulong[]>>(
-            "AllaganTools.GetCharacterItems").InvokeFunc(ownerId), retainer, itemId, highQuality, stackSize);
+    private static PlanningFamily ReadFamily(ulong characterId)
+    {
+        var bags = ReadSlots(characterId, false);
+        // AT only maps retainers for the active character. AR's detached offline roster supplies
+        // the owner IDs for any registered character without changing its login or configuration.
+        var roster = Plugin.PluginInterface.GetIpcSubscriber<ulong, CharacterRetainerWireData?>(
+            "AutoRetainer.GetOfflineCharacterData").InvokeFunc(characterId);
+        if (roster == null || roster.CID != characterId || roster.RetainerData == null || roster.RetainerData.Count == 0)
+            throw new InvalidDataException("AutoRetainer has no known retainer roster for this character.");
+        if (roster.RetainerData.Count > 10 || roster.RetainerData.Any(x => x.RetainerID == 0 || x.RetainerID == characterId || string.IsNullOrWhiteSpace(x.Name))
+            || roster.RetainerData.Select(x => x.RetainerID).Distinct().Count() != roster.RetainerData.Count)
+            throw new InvalidDataException("AutoRetainer's cached retainer roster is incomplete or incompatible.");
+        var retainers = roster.RetainerData.Select(r => (r.RetainerID, r.Name!, ReadSlots(r.RetainerID, true))).ToArray();
+        return new(DateTimeOffset.UtcNow, bags, retainers);
+    }
+
+    private static CachedInventorySlot[] ReadSlots(ulong ownerId, bool retainer) =>
+        AllaganInventoryCache.ReadSlots(ownerId, Plugin.PluginInterface.GetIpcSubscriber<ulong, HashSet<ulong[]>>(
+            "AllaganTools.GetCharacterItems").InvokeFunc(ownerId), retainer);
 
     public bool TryReadOwner(ulong ownerId, out AllaganInventorySnapshot? snapshot, out string error)
     {

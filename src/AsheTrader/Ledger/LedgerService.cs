@@ -64,7 +64,12 @@ internal sealed class LedgerService : IDisposable
                 reader = new(book.Buckets); Status = "Reading cached character and retainer balances…";
             }
             if (reader == null || now < stepAt) return;
-            stepAt = now + 20; reader.Step();
+            // Each step issues at most one IPC on the framework thread. Keep the
+            // slower cadence during gameplay jobs. Preserve both full stability reads.
+            var active = plugin.Workflow.Busy || plugin.FuelQueue.HasUnfinishedRun || plugin.Fuel.Active
+                || plugin.Utilities.HasUnfinishedRun || plugin.Listings?.Busy == true;
+            stepAt = now + (active ? 20 : 8);
+            reader.Step();
             if (!reader.Complete) return;
             var completed = reader; reader = null; nextRead = now + 60_000;
             Warnings = completed.Warnings.ToArray(); Revision++;
@@ -82,7 +87,8 @@ internal sealed class LedgerService : IDisposable
             LastRead = DateTimeOffset.UtcNow;
             var local = books[plugin.Config.Workflow.PeerId];
             var evidence = plugin.Workflow.TradeHistory.Records.SelectMany(r => r.Movements);
-            if (plugin.Workflow.Run is { } run) evidence = evidence.Concat(Workflow.TradeHistoryProjection.Create(run).Movements);
+            if (plugin.Workflow.Run is { } run && !plugin.Workflow.TradeHistory.Records.Any(r => r.Id == run.RunId))
+                evidence = evidence.Concat(Workflow.TradeHistoryProjection.Create(run).Movements);
             var since = local.Batches.FirstOrDefault()?.At ?? LastRead.Value;
             var movements = evidence.Where(m => m.At.HasValue && m.At >= since).Select(m => new LedgerTransfer(m.OperationId, m.ItemId,
                 m.HighQuality, m.Sender, m.Receiver, m.Quantity, m.At!.Value));
@@ -101,7 +107,8 @@ internal sealed class LedgerService : IDisposable
         if (first.Count != second.Count) return false;
         var map = first.ToDictionary(b => b.Id);
         return second.All(b => map.TryGetValue(b.Id, out var old) && old.Coverage == b.Coverage
-            && old.Items.OrderBy(i => i.ItemId).ThenBy(i => i.HighQuality).SequenceEqual(b.Items.OrderBy(i => i.ItemId).ThenBy(i => i.HighQuality)));
+            && (old.Items.AsSpan().SequenceEqual(b.Items) || old.Items.OrderBy(i => i.ItemId).ThenBy(i => i.HighQuality)
+                .SequenceEqual(b.Items.OrderBy(i => i.ItemId).ThenBy(i => i.HighQuality))));
     }
     private void Save(LedgerBatch batch)
     {

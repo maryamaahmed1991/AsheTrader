@@ -43,20 +43,25 @@ internal sealed class BillingService(Plugin plugin) : IDisposable
         nextLoadAttempt = Environment.TickCount64 + 30000;
         Start(async () =>
         {
-            var prices = await Get<PriceBook>(access, "prices");
-            var requests = await Pages<BillableRequest>(access, "requests");
-            var activity = await Pages<FriendOrder>(access, "activity");
-            var invoices = await Pages<StoreInvoice>(access, "invoices");
-            var profiles = await Get<ListingProfile[]>(access, "profiles");
-            var listings = await Get<InvoiceListing[]>(access, "listings?shared=true");
+            // Overlap independent reads, keep each cursor chain ordered, and only
+            // publish a complete refresh after all reads succeed for this access.
+            var prices = Get<PriceBook>(access, "prices");
+            var requests = Pages<BillableRequest>(access, "requests");
+            var activity = Pages<FriendOrder>(access, "activity");
+            await Task.WhenAll(prices, requests, activity).ConfigureAwait(false);
+            var invoices = Pages<StoreInvoice>(access, "invoices");
+            var profiles = Get<ListingProfile[]>(access, "profiles");
+            var listings = Get<InvoiceListing[]>(access, "listings?shared=true");
+            await Task.WhenAll(invoices, profiles, listings).ConfigureAwait(false);
             return () =>
             {
                 if (Access != access) return;
                 var different = loadedAccess != access;
-                loadedAccess = access; Requests = requests; Activity = activity; Invoices = invoices; Profiles = profiles; Listings = listings;
+                loadedAccess = access; Requests = requests.Result; Activity = activity.Result;
+                Invoices = invoices.Result; Profiles = profiles.Result; Listings = listings.Result;
                 nextLoadAttempt = Environment.TickCount64 + 30000;
                 // An explicit save conflict must not destroy the user's pending edits.
-                if (!PricesDirty || different) ApplyPrices(prices);
+                if (!PricesDirty || different) ApplyPrices(prices.Result);
                 Status = PricesDirty ? "Deliveries refreshed. Unsaved prices retained; discard edits to reload current prices." : "Billing is up to date.";
             };
         }, "Loading prices and invoices…");

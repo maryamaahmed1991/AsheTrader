@@ -719,7 +719,7 @@ internal sealed unsafe class FuelDestinationRunner
     {
         var player = Plugin.ObjectTable.LocalPlayer;
         return player != null && player.CurrentWorld.RowId == target.World && player.HomeWorld.RowId == target.World
-            && NativeHousingLocation.TryRead(out var actual, out _, out _)
+            && NativeHousingLocation.TryRead(out var actual)
             && actual == new FuelHouseAddress(target.World, target.City, target.Ward, target.Plot);
     }
 
@@ -746,8 +746,23 @@ internal sealed unsafe class FuelDestinationRunner
     private static string Normalize(string text) => text.Replace("\u00AD", string.Empty).Trim().TrimEnd('.', '。');
     // 2004353 is a name lookup, not the only possible live door BaseId.
     private static string WorkshopDoorName() => Plugin.DataManager.GetExcelSheet<EObjName>().GetRow(2004353).Singular.ExtractText();
-    private static IGameObject? FindNearest(Func<IGameObject, bool> predicate) => Plugin.ObjectTable
-        .Where(x => x.IsTargetable && predicate(x)).OrderBy(x => Vector3.DistanceSquared(Plugin.ObjectTable.LocalPlayer!.Position, x.Position)).FirstOrDefault();
+    private static IGameObject? FindNearest(Func<IGameObject, bool> predicate)
+    {
+        var player = Plugin.ObjectTable.LocalPlayer;
+        if (player == null) return null;
+        var position = player.Position;
+        IGameObject? nearest = null;
+        var best = float.PositiveInfinity;
+        foreach (var candidate in Plugin.ObjectTable)
+        {
+            if (!candidate.IsTargetable || !predicate(candidate)) continue;
+            var distance = Vector3.DistanceSquared(position, candidate.Position);
+            if (distance >= best) continue;
+            nearest = candidate;
+            best = distance;
+        }
+        return nearest;
+    }
     private Vector3? FindCaretakerWaypoint()
     {
         var id = CaretakerId(entry.CaretakerCity);

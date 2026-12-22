@@ -13,9 +13,13 @@ public sealed partial class GameWorkflowExecutor
     private byte? previousSaddlebagTab;
     private bool premiumRequested;
 
-    private void ObserveSaddlebagSession() => saddlebagReadSession.Observe(
-        Plugin.ClientState.IsLoggedIn ? Plugin.PlayerState.ContentId : 0,
-        Plugin.ClientState.TerritoryType, NativeSaddlebags.Premium, NativeSaddlebags.Loaded);
+    private void ObserveSaddlebagSession()
+    {
+        var character = Plugin.ClientState.IsLoggedIn ? Plugin.PlayerState.ContentId : 0;
+        var premium = character != 0 && NativeSaddlebags.Premium;
+        saddlebagReadSession.Observe(character, Plugin.ClientState.TerritoryType,
+            premium, character != 0 && NativeSaddlebags.PagesLoaded(premium));
+    }
 
     private void ResetSaddlebags()
     {
@@ -59,15 +63,15 @@ public sealed partial class GameWorkflowExecutor
             if (!saddlebagRequested) Trace("saddlebag window already open; using existing window");
             saddlebagRequested = true;
         }
-        if (!NativeSaddlebags.Loaded && NativeSaddlebags.Premium && !premiumRequested)
+        var loaded = NativeSaddlebags.Loaded;
+        if (!loaded && NativeSaddlebags.Premium && !premiumRequested)
         {
             previousSaddlebagTab = NativeSaddlebags.Tab; premiumRequested = true;
             NativeSaddlebags.Tab = 1; actionAfter = Environment.TickCount64 + 500; return;
         }
-        if (!NativeSaddlebags.Loaded || NativeSaddlebags.Pending) return;
+        if (!loaded || NativeSaddlebags.Pending) return;
         if (!silentRead) saddlebagReadSession.ConfirmLoaded();
-        var bags = NativeRetainers.ReadBags(op.ItemId, op.HighQuality);
-        var saddle = NativeSaddlebags.Read(op.ItemId, op.HighQuality);
+        var saddle = NativeSaddlebags.Read(op.ItemId, op.HighQuality, storageTally);
         if (silentRead && !saddlebagRequested)
         {
             // Like ordinary bag inspection, read current loaded slots immediately.
@@ -78,6 +82,9 @@ public sealed partial class GameWorkflowExecutor
             Finish(true);
             return;
         }
+        // Finish reads the live bag quantities for a silent inspection. Only
+        // initial loading and movement need both tallies before that final read.
+        var bags = NativeRetainers.ReadBags(op.ItemId, op.HighQuality, scratch: bagTally);
         var now = Environment.TickCount64;
         if (saddlebagConfirmation != null)
         {

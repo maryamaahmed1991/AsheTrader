@@ -5,12 +5,15 @@ namespace AsheTrader.Workflow;
 
 public sealed partial class WorkflowService
 {
+    private readonly InventoryPlanningPass planningPass = new();
+
     // This command reads only this PC's plugin caches. It never enters the native executor,
     // changes characters, or promotes cache retrieval time to a live observation time.
-    private static GameOperationResult ReadCachedInventory(GameOperation operation)
+    private GameOperationResult ReadCachedInventory(WorkerCommand command)
     {
+        var operation = command.Operation;
         var result = new GameOperationResult { Id = operation.Id, CharacterId = operation.CharacterId, Success = true };
-        var cache = new AllaganToolsClient();
+        var cache = new AllaganToolsClient(planningPass, command.DiscoveryPass);
         if (!cache.TryReadCharacter(operation.CharacterId, operation.ItemId, operation.HighQuality, out var snapshot, out var error)
             || snapshot == null)
         {

@@ -7,6 +7,12 @@ namespace AsheTrader.Fuel;
 internal static unsafe class NativeHousingLocation
 {
     public static bool TryRead(out FuelHouseAddress address, out string error, out string diagnostic, bool logFailure = false)
+        => TryRead(out address, out error, out diagnostic, logFailure, describe: true);
+
+    public static bool TryRead(out FuelHouseAddress address) =>
+        TryRead(out address, out _, out _, logFailure: false, describe: false);
+
+    private static bool TryRead(out FuelHouseAddress address, out string error, out string diagnostic, bool logFailure, bool describe)
     {
         address = default;
         error = "The current housing address is not available yet.";
@@ -27,7 +33,8 @@ internal static unsafe class NativeHousingLocation
             ? HousingManager.GetOriginalHouseTerritoryTypeId() : 0;
         var observed = new HousingLocationObservation((int)player.CurrentWorld.RowId, Plugin.ClientState.TerritoryType,
             original, kind, activeId, housing->GetCurrentHouseId().Id, housing->GetCurrentWard(), housing->GetCurrentPlot());
-        diagnostic = $"kind={kind}; world={observed.CurrentWorld}; territory={observed.CurrentTerritory}; originalTerritory={original}; activeHouseId={activeId:X16}; currentHouseId={observed.CurrentHouseId:X16}; nativeWardIndex={observed.WardIndex}; nativePlotIndex={observed.PlotIndex}";
+        if (describe)
+            diagnostic = $"kind={kind}; world={observed.CurrentWorld}; territory={observed.CurrentTerritory}; originalTerritory={original}; activeHouseId={activeId:X16}; currentHouseId={observed.CurrentHouseId:X16}; nativeWardIndex={observed.WardIndex}; nativePlotIndex={observed.PlotIndex}";
         if (HousingAddressResolver.TryResolve(observed, District, out address, out error)) return true;
         if (logFailure)
             Plugin.Log.Warning("Fuel house capture could not resolve address: {Observation}; reason={Reason}", diagnostic, error);

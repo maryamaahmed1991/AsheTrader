@@ -72,7 +72,7 @@ public sealed partial class WorkflowService
     private void RememberCloudJobEnd(EndedJobRecord record)
     {
         endedCloudJobs.Add(record.Request.JobId);
-        cancelledCommands.UnionWith(workerRecords.Values.Where(w => w.Command.JobId == record.Request.JobId).Select(w => w.Command.Id));
+        cancelledCommands.UnionWith(workerIndex.ForJob(record.Request.JobId).Select(w => w.Command.Id));
     }
 
     partial void StopAndArchiveEndedJob(CoordinatorRun run)

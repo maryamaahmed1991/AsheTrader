@@ -15,6 +15,19 @@ public enum FuelPurchaseOutcome { Unchanged, Completed, Inconsistent }
 
 public static class FuelPurchaseRecovery
 {
+    /// <summary>
+    /// Only call after CanAcknowledge succeeds. If the shop, bags and FC debit have
+    /// all settled, count the confirmation-to-receipt time toward the input interval.
+    /// Preserve the full grace after manual purchases, shared-credit drift or a busy UI.
+    /// </summary>
+    public static long NextPurchaseAt(long receiptAt, long? confirmedAt, bool settled, long actualDebit, long expectedDebit)
+    {
+        const int intervalMs = 250;
+        if (!settled || actualDebit != expectedDebit || expectedDebit <= 0 || confirmedAt is not { } sent || sent > receiptAt)
+            return receiptAt + intervalMs;
+        return Math.Max(receiptAt, sent + intervalMs);
+    }
+
     /// <summary>A positive saved receipt can be tallied anywhere. Unchanged bags alone
     /// do not authorize clearing or repeating the purchase; that still requires shop evidence.</summary>
     public static FuelPurchaseOutcome ClassifyInventoryReceipt(FuelPurchaseCheckpoint checkpoint,

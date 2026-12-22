@@ -10,6 +10,39 @@ public sealed class RetainerTransferConfirmationTests
     private static RetainerTransferConfirmation Withdrawal(long startedAt = 0) => new(startedAt, Inventory(10), Inventory(100), Item, 30, false);
 
     [Fact]
+    public void InventoryStabilityIgnoresOrderButIncludesAllItemsAndTheirQuality()
+    {
+        var first = new Dictionary<ItemKey, ulong> { [Item] = 200, [new(46, true)] = 1 };
+        var next = new Dictionary<ItemKey, ulong> { [new(46, true)] = 1, [Item] = 200 };
+        Assert.False(RetainerTransferConfirmation.SameInventory(null, []));
+        Assert.True(RetainerTransferConfirmation.SameInventory(first, next));
+        next[new(46, true)] = 2;
+        Assert.False(RetainerTransferConfirmation.SameInventory(first, next));
+        next.Remove(new(46, true));
+        next[new(46, false)] = 1;
+        Assert.False(RetainerTransferConfirmation.SameInventory(first, next));
+    }
+
+    [Fact]
+    public void ReusedTalliesCannotHideLostOrSubstitutedItems()
+    {
+        var bags = Inventory(10);
+        var retainer = Inventory(100);
+        bags[new(46, true)] = 1;
+        var pending = new RetainerTransferConfirmation(0, bags, retainer, Item, 30, false);
+        retainer[Item] = 70;
+        bags.Clear();
+        bags[Item] = 40;
+        Assert.False(pending.Observe(350, bags, retainer));
+        bags[new(46, false)] = 1;
+        Assert.False(pending.Observe(366, bags, retainer));
+        bags.Remove(new(46, false));
+        bags[new(46, true)] = 1;
+        Assert.False(pending.Observe(382, bags, retainer));
+        Assert.True(pending.Observe(398, bags, retainer));
+    }
+
+    [Fact]
     public void FastAcknowledgementUsesOneDispatchIntervalInsteadOfStackedSleeps()
     {
         var pending = Withdrawal();

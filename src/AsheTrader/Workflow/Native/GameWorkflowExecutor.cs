@@ -47,7 +47,9 @@ public sealed partial class GameWorkflowExecutor
     private NativeBagSlot? pendingMoveSource;
     private bool movementIssued;
     private int inventoryStableFrames;
-    private string inventoryFingerprint = string.Empty;
+    private Dictionary<ItemKey, ulong>? previousInventory;
+    private readonly Dictionary<ItemKey, ulong> bagTally = [];
+    private readonly Dictionary<ItemKey, ulong> storageTally = [];
     private RetainerTransferConfirmation? movementConfirmation;
     private StorageMovementCheckpoint? storageCheckpoint;
     private int shutdown;
@@ -212,7 +214,9 @@ public sealed partial class GameWorkflowExecutor
         RequireFramework();
         try
         {
-            ObserveSaddlebagSession();
+            // Until a session has been verified there is nothing to invalidate.
+            // Once verified, keep observing even between commands for unloads.
+            if (stage == Stage.Saddlebags || saddlebagReadSession.CanReadSilently) ObserveSaddlebagSession();
             if (!IsBusy || operation == null) return;
             var now = Environment.TickCount64;
             if (now >= nextDiagnosticAt) CaptureDiagnosticSnapshot("periodic wait", false);
@@ -275,9 +279,18 @@ public sealed partial class GameWorkflowExecutor
                 case Stage.WaitLogin:
                     if (conditionalInnSkipMode && Plugin.PluginInterface.GetIpcSubscriber<bool>("AutoRetainer.GetMultiModeEnabled").InvokeFunc())
                         throw new InvalidOperationException("AutoRetainer multi mode was enabled during login and could skip the inn cutscene. Keep multi mode off or set Skip Inn Login Cutscene to Never before resuming.");
+                    var loginReady = PlayerReady;
+                    if (!loginReady && (Plugin.ClientState.IsLoggedIn
+                        || !Plugin.PluginInterface.GetIpcSubscriber<bool>("AutoRetainer.PluginState.CanAutoLogin").InvokeFunc()))
+                    {
+                        // Neither login success nor an idle title screen is possible
+                        // during loading. No need to poll both plugins' busy state.
+                        relogIdleSince = null;
+                        break;
+                    }
                     var arBusy = ArBusy();
                     var lifestreamBusy = LifestreamBusy();
-                    if (PlayerReady && Plugin.PlayerState.ContentId == operation.CharacterId && !arBusy && !lifestreamBusy)
+                    if (loginReady && Plugin.PlayerState.ContentId == operation.CharacterId && !arBusy && !lifestreamBusy)
                     {
                         // The command's return value only proves dispatch. Completion is this observed CID.
                         ownsRelog = false;
@@ -286,9 +299,7 @@ public sealed partial class GameWorkflowExecutor
                     }
                     else
                     {
-                        var atRest = PlayerReady || (!Plugin.ClientState.IsLoggedIn
-                            && Plugin.PluginInterface.GetIpcSubscriber<bool>("AutoRetainer.PluginState.CanAutoLogin").InvokeFunc());
-                        if (!arBusy && !lifestreamBusy && atRest)
+                        if (!arBusy && !lifestreamBusy)
                         {
                             relogIdleSince ??= now;
                             if (now - relogIdleSince.Value >= 5000)
@@ -324,13 +335,15 @@ public sealed partial class GameWorkflowExecutor
                 case Stage.WaitPosition:
                     if (DistanceTo(travel!.Position) <= PositionArrivalRadius)
                     { StopNavigation(); Arrived(); }
-                    else if (!NavigationBusy() && now - stageStarted > 5000)
+                    else if (now - stageStarted > 5000 && !NavigationBusy())
                         throw new InvalidOperationException("Navigation stopped before reaching the configured point.");
                     break;
                 case Stage.StartStorage: StartStorage(); break;
                 case Stage.WaitInn:
+                    var homeReady = PlayerReady && CurrentWorld == HomeWorld;
+                    var travelling = homeReady && LifestreamBusy();
                     var innDecision = innArrival.Observe(now, Plugin.ClientState.TerritoryType,
-                        PlayerReady && CurrentWorld == HomeWorld, LifestreamBusy(), NativeRetainers.FindBell() != null);
+                        homeReady, travelling, homeReady && !travelling && NativeRetainers.FindBell() != null);
                     if (innDecision == InnArrivalDecision.Arrived)
                     {
                         Trace($"inn arrival confirmed; territory={Plugin.ClientState.TerritoryType}; graceElapsedMs={innArrival.GraceElapsedMilliseconds(now)}; bellReady=True");
@@ -346,12 +359,15 @@ public sealed partial class GameWorkflowExecutor
                 case Stage.WaitBellWalk:
                     var bell = NativeRetainers.FindBell() ?? throw new InvalidOperationException("The summoning bell disappeared.");
                     if (DistanceTo(bell.Position) <= 3.5f) { StopNavigation(); Transition(Stage.ApproachBell, "Opening the summoning bell…", 500); }
-                    else if (!NavigationBusy() && now - stageStarted > 5000) throw new InvalidOperationException("Could not reach the summoning bell.");
+                    else if (now - stageStarted > 5000 && !NavigationBusy()) throw new InvalidOperationException("Could not reach the summoning bell.");
                     break;
                 case Stage.WaitList:
                     if (NativeRetainers.HasRetainerList)
                     {
-                        roster = NativeRetainers.ReadRoster(); rosterLoaded = true;
+                        // The list sometimes becomes visible before the native roster.
+                        // Keep the previous grace for an empty roster, which may still be loading.
+                        if (!NativeRetainers.TryReadRoster(out roster, allowEmpty: now - stageStarted >= 1000)) break;
+                        rosterLoaded = true;
                         // Scan always visits the full roster. Deposit alone honors the retainer allowlist.
                         if (operation.Kind == GameOperationKind.Deposit && operation.AllowedRetainerIds.Length != 0)
                         {
@@ -388,7 +404,7 @@ public sealed partial class GameWorkflowExecutor
                     if (AdvanceOwnedRetainerTalk()) break;
                     if (NativeRetainers.HasVisibleRetainerInventory || NativeRetainers.SelectMenu(2378, CurrentRetainer.Id, Trace))
                     {
-                        inventoryFingerprint = string.Empty; inventoryStableFrames = 0;
+                        previousInventory = null; inventoryStableFrames = 0;
                         Transition(Stage.WaitInventory, "Waiting for all retainer inventory pages…", StorageDelay(1000));
                     }
                     break;
@@ -632,7 +648,7 @@ public sealed partial class GameWorkflowExecutor
         bellInteraction.RecordAttempt(now);
         Trace($"summoning-bell open attempt={bellInteraction.Attempts}/{BellInteractionGate.MaximumAttempts}");
         NativeRetainers.InteractBell(bell, Trace);
-        Transition(Stage.WaitList, "Waiting for the summoning-bell list…", 1000);
+        Transition(Stage.WaitList, "Waiting for the summoning-bell list…");
     }
 
     private BellInteractionDecision ObserveBellInteraction(long now) => bellInteraction.Observe(now,
@@ -674,9 +690,9 @@ public sealed partial class GameWorkflowExecutor
             return;
         }
         inventoryReadFailure = string.Empty;
-        var fingerprint = string.Join("|", inventory.AllItems.OrderBy(x => x.Key.ItemId).ThenBy(x => x.Key.HighQuality).Select(x => $"{x.Key}:{x.Value}"));
-        inventoryStableFrames = fingerprint == inventoryFingerprint ? inventoryStableFrames + 1 : 0;
-        inventoryFingerprint = fingerprint;
+        inventoryStableFrames = RetainerTransferConfirmation.SameInventory(previousInventory, inventory.AllItems)
+            ? inventoryStableFrames + 1 : 0;
+        previousInventory = inventory.AllItems;
         actionAfter = Environment.TickCount64 + StorageDelay(300, 100);
         if (inventoryStableFrames >= 2) Transition(Stage.Inventory, "Inspecting retainer storage…");
     }
@@ -684,12 +700,13 @@ public sealed partial class GameWorkflowExecutor
     private void ProcessInventory()
     {
         var op = operation!;
-        var bags = NativeRetainers.ReadBags(op.ItemId, op.HighQuality);
-        var retainer = NativeRetainers.ReadRetainer(CurrentRetainer.Id, op.ItemId, op.HighQuality);
+        var deposit = op.Kind == GameOperationKind.Deposit;
+        var retainer = NativeRetainers.ReadRetainer(CurrentRetainer.Id, op.ItemId, op.HighQuality,
+            includeSlots: op.Kind == GameOperationKind.Withdraw, scratch: storageTally);
         RecordRetainer(retainer.Quantity);
         if (op.Kind == GameOperationKind.ScanRetainers || moved >= op.Quantity)
         { Transition(Stage.CloseInventory, "Closing verified retainer inventory…", StorageDelay(300)); return; }
-        var deposit = op.Kind == GameOperationKind.Deposit;
+        var bags = NativeRetainers.ReadBags(op.ItemId, op.HighQuality, includeSlots: deposit, scratch: bagTally);
         var source = deposit ? bags : retainer;
         var destination = deposit ? retainer : bags;
         var slot = source.Slots.FirstOrDefault(x => x.ItemId == op.ItemId && x.HighQuality == op.HighQuality && x.Quantity > 0 && x.Movable);
@@ -711,8 +728,8 @@ public sealed partial class GameWorkflowExecutor
     {
         var op = operation!;
         if (NativeRetainers.HasNumeric) return;
-        var bags = NativeRetainers.ReadBags(op.ItemId, op.HighQuality);
-        var retainer = NativeRetainers.ReadRetainer(CurrentRetainer.Id, op.ItemId, op.HighQuality);
+        var bags = NativeRetainers.ReadBags(op.ItemId, op.HighQuality, scratch: bagTally);
+        var retainer = NativeRetainers.ReadRetainer(CurrentRetainer.Id, op.ItemId, op.HighQuality, scratch: storageTally);
         var confirmation = movementConfirmation
             ?? throw new InvalidOperationException("The pending retainer movement has no starting inventory snapshot.");
         var now = Environment.TickCount64;
@@ -961,8 +978,12 @@ public sealed partial class GameWorkflowExecutor
         var now = Environment.TickCount64;
         Trace($"stage {stage} -> {next}; previousStageMs={(stage == Stage.Idle ? 0 : now - stageStarted)}; delayMs={delayMs}; status={NativeRetainers.DiagnosticText(description)}");
         stage = next; Status = description; stageStarted = now; actionAfter = now + delayMs;
-        // Capture on the next Update after the transition, then at most every five seconds.
-        nextDiagnosticAt = now;
+        // Every item already has a dispatch, receipt and durable checkpoint trace.
+        // Avoid enumerating windows and inventory pages for every frame of a
+        // repeating move cycle. Stops and requested snapshots still force a read.
+        if (next is not (Stage.Inventory or Stage.WaitMove or Stage.WaitNumeric)
+            && !(next == Stage.Begin && operation?.Kind == GameOperationKind.Inspect))
+            nextDiagnosticAt = now;
     }
     private static TravelLocation? Copy(TravelLocation? value) => value == null ? null : new() { WorldId = value.WorldId, TerritoryId = value.TerritoryId, AetheryteId = value.AetheryteId, X = value.X, Y = value.Y, Z = value.Z };
     private static TravelLocation ValidateLocation(TravelLocation? location)

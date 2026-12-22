@@ -1,5 +1,6 @@
 using AsheTrader.Core;
 using AsheTrader.Core.Store;
+using AsheTrader.Core.Ui;
 using AsheTrader.Integrations;
 using Dalamud.Bindings.ImGui;
 
@@ -11,6 +12,19 @@ internal sealed partial class StorePanel
     private Guid selectedOwedInvoice;
     private string owedFilter = "";
     private int owedPage, owedStateFilter;
+    private readonly SnapshotView<OwedInvoice[], (int Unpaid, decimal Total, int Ready)> owedTotals = new(static items =>
+    {
+        var unpaid = items.Where(i => !i.Paid && i.Total > 0).ToArray();
+        return (unpaid.Length, unpaid.Sum(i => (decimal)i.Total), unpaid.Count(i => i.CanTravel));
+    });
+    private readonly SnapshotView<(OwedInvoice[] Items, string Search, int State), OwedInvoice[]> owedResults = new(static key =>
+    {
+        var term = key.Search.Trim();
+        return key.Items.Where(i => (key.State == 3 || key.State == 0 && !i.Paid
+                || key.State == 1 && i.CanTravel || key.State == 2 && i.Paid)
+            && (term.Length == 0 || i.Id.ToString().Contains(term, StringComparison.OrdinalIgnoreCase)
+                || i.Lines.Any(l => l.Name.Contains(term, StringComparison.OrdinalIgnoreCase)))).ToArray();
+    });
 
     private void DrawOwedInvoices()
     {
@@ -53,10 +67,10 @@ internal sealed partial class StorePanel
         }
         if (service.UpdatedAt is { } at) ImGui.TextWrapped($"{snapshot.StoreName} · Updated {at.ToLocalTime():t}");
         if (!service.Fresh) UiTone.Wrapped(UiTone.Warning, "Showing the last loaded invoices. Refresh successfully before travelling.");
-        var unpaid = snapshot.Items.Where(i => !i.Paid && i.Total > 0).ToArray();
-        TraderStyle.Metrics("OwedTotals", UiIcon.Receipt, $"{unpaid.Length:N0}", "Invoices owed",
-            UiIcon.Store, $"{unpaid.Sum(i => (decimal)i.Total):N0}", "Gil owed",
-            UiIcon.Items, $"{unpaid.Count(i => i.CanTravel):N0}", "Ready to pay");
+        var totals = owedTotals.Get(snapshot.Items);
+        TraderStyle.Metrics("OwedTotals", UiIcon.Receipt, $"{totals.Unpaid:N0}", "Invoices owed",
+            UiIcon.Store, $"{totals.Total:N0}", "Gil owed",
+            UiIcon.Items, $"{totals.Ready:N0}", "Ready to pay");
         ImGui.Spacing();
         if (BeginStoreFilters("OwedFilters"))
         {
@@ -65,11 +79,7 @@ internal sealed partial class StorePanel
             if (ImGui.Combo("##OwedStatus", ref owedStateFilter, "Unpaid\0Ready to pay\0Paid\0All invoices\0")) owedPage = 0;
             TraderStyle.Tooltip("Filter invoice status"); ImGui.EndTable();
         }
-        var term = owedFilter.Trim();
-        var invoices = snapshot.Items.Where(i => (owedStateFilter == 3 || owedStateFilter == 0 && !i.Paid
-                || owedStateFilter == 1 && i.CanTravel || owedStateFilter == 2 && i.Paid)
-            && (term.Length == 0 || i.Id.ToString().Contains(term, StringComparison.OrdinalIgnoreCase)
-                || i.Lines.Any(l => l.Name.Contains(term, StringComparison.OrdinalIgnoreCase)))).ToArray();
+        var invoices = owedResults.Get((snapshot.Items, owedFilter, owedStateFilter));
         if (invoices.Length == 0)
         {
             TraderStyle.EmptyState("No matching invoices", snapshot.Items.Length == 0

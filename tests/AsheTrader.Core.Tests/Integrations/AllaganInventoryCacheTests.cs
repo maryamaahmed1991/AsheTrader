@@ -143,6 +143,45 @@ public sealed class AllaganInventoryCacheTests
     }
 
     [Fact]
+    public void MultiItemPassReadsEachFamilyOnceWithOriginalQualityFlagsAndTimestamp()
+    {
+        var pass = new InventoryPlanningPass();
+        var id = Guid.NewGuid();
+        var rows = Empty();
+        Put(rows[0], 22); Put(rows[1], 41, 1); Put(rows[2], 18, 2); Put(rows[3], 2, 0, 300);
+        var loads = 0;
+        PlanningFamily Load(ulong owner)
+        {
+            loads++;
+            return new(DateTimeOffset.UtcNow, AllaganInventoryCache.ReadSlots(owner, rows, false), []);
+        }
+        var first = pass.Read(id, Owner, 0, Load);
+        Put(rows[0], 44);
+        var second = pass.Read(id, Owner, 29_999, Load);
+        Assert.Same(first, second);
+        Assert.Equal(1, loads);
+        Assert.Equal(22U, AllaganInventoryCache.Measure(second.Bags, Item, false, 999).Quantity);
+        Assert.Equal(41U, AllaganInventoryCache.Measure(second.Bags, Item, true, 999).Quantity);
+        Assert.Equal(2U, AllaganInventoryCache.Measure(second.Bags, 300, false, 99).Quantity);
+        Assert.Equal(44U, AllaganInventoryCache.Measure(pass.Read(id, Owner, 30_000, Load).Bags, Item, false, 999).Quantity);
+        pass.Clear();
+        pass.Read(id, Owner, 30_001, Load);
+        pass.Read(Guid.NewGuid(), Owner, 30_002, Load);
+        pass.Read(null, Owner, 30_003, Load);
+        Assert.Equal(5, loads);
+    }
+
+    [Fact]
+    public void IncompleteFamilyIsRetriedEvenWithinTheSamePass()
+    {
+        var pass = new InventoryPlanningPass();
+        var id = Guid.NewGuid();
+        Assert.Throws<InvalidDataException>(() => pass.Read(id, Owner, 0, _ => throw new InvalidDataException()));
+        Assert.Equal(140, pass.Read(id, Owner, 1, owner =>
+            new(DateTimeOffset.UtcNow, AllaganInventoryCache.ReadSlots(owner, Empty(), false), [])).Bags.Length);
+    }
+
+    [Fact]
     public void UnmovableStackDoesNotOfferMergeSpace()
     {
         var rows = Empty(); Put(rows[0], 20); rows[0][4] = 1;

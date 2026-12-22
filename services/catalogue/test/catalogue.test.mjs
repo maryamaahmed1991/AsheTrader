@@ -340,6 +340,25 @@ test('multi-request aggregation rejects mixed friends and makes one invoice for 
  f.db.prepare('UPDATE transfer_orders SET reader_id=? WHERE id=?').run(f.r.id,second);
  const response=await f.call('/v1/billing/invoices',f.owner,'POST',f.invoice);assert.equal(response.status,201);assert.equal(response.body.total,3000);assert.equal(response.body.requestIds.length,2);
 });
+test('a full 100-delivery invoice uses one order query and one atomic set of request links',async()=>{
+ const f=await deliveredFixture();
+ const clone=f.db.prepare(`INSERT INTO transfer_orders(id,source_id,reader_id,host_peer,guest_peer,recipient,items,state,created_at,guest_seen,receipt,prices)
+  SELECT ?,source_id,reader_id,host_peer,guest_peer,recipient,items,state,created_at,guest_seen,receipt,prices FROM transfer_orders WHERE id=?`);
+ for(let i=1;i<100;i++){const id=crypto.randomUUID();clone.run(id,f.request.id);f.invoice.requestIds.push(id);}
+ const sql=[],prepare=f.env.DB.prepare;
+ f.env.DB.prepare=query=>{sql.push(query);return prepare(query);};
+ const result=await f.call('/v1/billing/invoices',f.owner,'POST',f.invoice);
+ assert.equal(result.status,201);assert.equal(result.body.total,150000);
+ assert.deepEqual(result.body.lines.map(line=>line.requestId),[...f.invoice.requestIds].sort());
+ assert.equal(sql.filter(query=>query.includes('FROM transfer_orders')).length,1);
+ assert.equal(sql.filter(query=>query.includes('INSERT INTO invoice_requests')).length,1);
+ assert.equal(f.db.prepare('SELECT count(*) n FROM invoice_requests WHERE invoice_id=? AND source_id=?').get(f.invoice.id,f.p.id).n,100);
+ const fresh=crypto.randomUUID();clone.run(fresh,f.request.id);
+ const conflict={...f.invoice,id:crypto.randomUUID(),requestIds:[fresh,f.request.id]};
+ assert.equal((await f.call('/v1/billing/invoices',f.owner,'POST',conflict)).status,409);
+ assert.equal(f.db.prepare('SELECT count(*) n FROM invoices').get().n,1);
+ assert.equal(f.db.prepare('SELECT count(*) n FROM invoice_requests WHERE request_id=?').get(fresh).n,0);
+});
 test('automatic payment patterns are validated, shared and snapshotted into queued tasks',async()=>{
  const f=await deliveredFixture(),id=crypto.randomUUID();
  const profile={id,peerId:f.host,label:'Automatic mannequin',characterId:'18014498570037335',characterName:'Seller',world:'Faerie',houseAddress:'ls-house:54:9:9:33',retainerName:'Retainer',itemId:0,highQuality:false,position:[1,0,2],dataId:123,territoryId:1249,paymentPatterns:' copper, brass ring '};
@@ -471,6 +490,31 @@ test('owner can remove unused registrations and cancelled tasks do not block rem
  assert.equal((await f.call('/v1/billing/listings',f.owner)).body[0].state,'cancelled');
  const g=await removableMannequinFixture();
  assert.equal((await g.call(g.removePath,g.owner,'DELETE')).status,200);
+});
+
+test('background publisher polls omit receipts and only dispatch local queued listings',async()=>{
+ const f=await removableMannequinFixture(),other=await f.key('publisher');
+ assert.equal((await f.call('/v1/billing/listings',f.owner,'POST',f.intent)).status,201);
+ const path='/v1/billing/listings?poll=1';
+ assert.deepEqual((await f.call(path,f.p.token)).body.map(t=>t.id),[f.intent.id]);
+ assert.deepEqual((await f.call(path+'&shared=true',other.token)).body,[]);
+ assert.equal((await f.call(path,f.r.token)).status,403);
+ await f.call(`/v1/billing/listings/${f.intent.id}/cancel`,f.owner,'POST',{});
+ assert.deepEqual((await f.call(path,f.p.token)).body,[]);
+ assert.equal((await f.call('/v1/billing/listings',f.p.token)).body[0].state,'cancelled');
+ const orders='/v1/transfers/orders';
+ const summary=(await f.call(orders+'?poll=1',f.p.token)).body;
+ assert.equal(summary.length,1);assert.equal(summary[0].id,f.request.id);
+ assert.equal(summary[0].state,'completed');assert.equal(summary[0].receipt,null);
+ assert.equal(summary[0].control,undefined);
+ assert.deepEqual((await f.call(orders+'?poll=1',other.token)).body,[]);
+ assert.ok((await f.call(orders,f.p.token)).body[0].receipt);
+ assert.ok((await f.call(orders+'?poll=1',f.r.token)).body[0].receipt);
+ assert.equal((await f.call('/v1/transfers/offer',f.p.token,'PUT',{...f.offer,revision:2})).status,200);
+ const queued={...f.request,id:crypto.randomUUID(),priceRevision:1,items:[{...f.items[0],quantity:1}]};
+ assert.equal((await f.call(orders,f.r.token,'POST',queued)).status,201);
+ const open=(await f.call(orders+'?poll=1',f.p.token)).body.find(o=>o.state==='queued');
+ assert.equal(open.id,queued.id);assert.equal(open.hostPeer,f.host);assert.ok(open.guestSeen);
 });
 
 test('concurrent queue and registration removal cannot create an orphaned pending task',async()=>{
@@ -870,6 +914,28 @@ test('shop previews respect owner and publisher scope; view-only filters items, 
  const owner=(await f.call('/v1/transfers/shop')).body, publisher=(await f.call('/v1/transfers/shop',f.p.token)).body;
  assert.equal(owner.length,2);assert.ok(owner.every(o=>o.canRequest===false));
  assert.equal(publisher.length,1);assert.equal(publisher[0].sourceId,f.p.id);assert.equal(publisher[0].canRequest,false);
+});
+test('shop reads all permitted supplier statuses and per-quality reservations in one stock statement',async()=>{
+ const f=await transferFixture(),second=await f.key('publisher');
+ const hq={...f.items[0],highQuality:true,quantity:200};
+ await f.call('/v1/transfers/offer',second.token,'PUT',{...f.offer,peerId:crypto.randomUUID(),items:[...f.items,hq]});
+ await f.call('/v1/transfers/grants',f.owner,'PUT',{...f.grant,sourceId:second.id});
+ await f.call('/v1/transfers/supplier-status',second.token,'PUT',{state:'busy'});
+ for(const [sourceId,item,quantity] of [[f.p.id,f.items[0],31],[second.id,hq,44],[second.id,hq,12]]) {
+  const reader=await f.key();
+  await f.call('/v1/transfers/grants',f.owner,'PUT',{readerId:reader.id,sourceId});
+  const request={...f.request,id:crypto.randomUUID(),sourceId,items:[{...item,quantity}]};
+  assert.equal((await f.call('/v1/transfers/orders',reader.token,'POST',request)).status,201);
+ }
+ const sql=[],prepare=f.env.DB.prepare;
+ f.env.DB.prepare=query=>{sql.push(query);return prepare(query);};
+ const {body,status}=await f.call('/v1/transfers/shop',f.r.token);
+ assert.equal(status,200);assert.equal(body.length,2);
+ assert.equal(sql.filter(query=>/transfer_offers|transfer_orders|supplier_status/.test(query)).length,1);
+ const a=body.find(o=>o.sourceId===f.p.id),b=body.find(o=>o.sourceId===second.id);
+ assert.equal(a.delivery.state,'unknown');assert.equal(a.items[0].quantity,69);
+ assert.equal(b.delivery.state,'busy');assert.deepEqual(b.items.map(i=>i.quantity),[100,144]);
+ assert.deepEqual(b.stock.map(i=>i.reserved),[0,56]);
 });
 
 test('existing hosted stores upgrade shop permissions without changing grants or crossing tenants',async()=>{

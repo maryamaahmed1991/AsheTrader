@@ -46,11 +46,12 @@ public sealed partial class WorkflowService
         }
         if (succeeded && MultiItemTradeEvidence.Classify(record.Command, response) != TradeTallyOutcome.Transferred)
             throw new InvalidOperationException("The verified trade omitted an agreed item or quality. Preserve its journal for automatic tally recovery.");
-        if (succeeded && friendOrder?.Id == record.Command.JobId && plugin.Trader.VerifiedFreeSlots is { } free)
+        if (succeeded && plugin.Trader.VerifiedFreeSlots is { } free)
         {
             if (record.Command.Kind == WorkerCommandKind.ReceiveBatch) response.SettledFreeBagSlots = free;
-            else if (record.Command.Kind == WorkerCommandKind.SendBatch && Settings.PeerId == friendOrder.HostPeer)
-                settledSupplier = (record.Command.Id, Environment.TickCount64, TradePlanner.Count(plugin.Trader.VerifiedInventory));
+            if (activeReplyPeer == Settings.PeerId)
+                localSettlement = (record.Command.Id, Environment.TickCount64, record.Command.Kind == WorkerCommandKind.SendBatch
+                    ? TradePlanner.Count(plugin.Trader.VerifiedInventory) : null);
         }
         return response;
     }

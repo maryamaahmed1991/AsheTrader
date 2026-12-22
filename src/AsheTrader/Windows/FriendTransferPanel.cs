@@ -43,11 +43,10 @@ internal sealed partial class StorePanel
     private bool DrawSupplyItemPicker()
     {
         var profile = plugin.Friends.Supply; var changed = false;
-        catalog ??= Plugin.DataManager.GetExcelSheet<Item>().Where(x => x.RowId > 1 && !x.Name.IsEmpty && !x.IsUntradable).Select(x => (x.RowId, x.Name.ToString())).OrderBy(x => x.Item2).ToList();
         TraderStyle.SearchField("##supplyItemSearch", "Find items to add…", ref supplyItemSearch);
         var query = supplyItemSearch.Trim();
         if (query.Length < 2) { ImGui.TextWrapped("Type at least two characters to find an item."); return false; }
-        var matches = catalog.Where(i => i.Name.Contains(query, StringComparison.OrdinalIgnoreCase)).Take(81).ToArray();
+        var matches = stockPicker.Search(query, 81, store: true);
         if (matches.Length == 0) { TraderStyle.EmptyState("No matching items", "Try another item name."); return false; }
         if (matches.Length > 80) ImGui.TextWrapped("First 80 matches shown. Refine your search for more.");
         if (profile.Items.Count >= 50) UiTone.Wrapped(TraderStyle.Gold, "50 selections reached. Remove a selection to add another.");
@@ -62,10 +61,11 @@ internal sealed partial class StorePanel
             {
                 ImGui.PushID((int)item.Id); ImGui.TableNextRow(); ImGui.TableNextColumn();
                 ItemIcons.Draw(item.Id, false); ImGui.TextWrapped(item.Name);
-                foreach (var hq in new[] { false, true })
+                for (var quality = 0; quality < 2; quality++)
                 {
+                    var hq = quality == 1;
                     ImGui.TableNextColumn();
-                    if (hq && Plugin.DataManager.GetExcelSheet<Item>().GetRowOrDefault(item.Id)?.CanBeHq != true) { ImGui.TextDisabled("—"); continue; }
+                    if (hq && !item.CanBeHq) { ImGui.TextDisabled("—"); continue; }
                     var selected = profile.Items.Any(i => i.ItemId == item.Id && i.HighQuality == hq);
                     ImGui.BeginDisabled(!selected && profile.Items.Count >= 50);
                     if (ImGui.Checkbox(hq ? "##HQ" : "##NQ", ref selected))

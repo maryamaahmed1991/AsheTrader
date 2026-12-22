@@ -175,6 +175,11 @@ public sealed class TransferAutomationTests
         Assert.Equal(100UL, Assert.Single(receipt.Items).Delivered);
         Assert.Equal(100m, receipt.Movements.Where(m => !m.FinalDelivery).Sum(m => (decimal)m.Quantity));
         Assert.Equal(200m, receipt.Movements.Sum(m => (decimal)m.Quantity));
+        var summary = TradeHistoryProjection.CreateSummary(service.Run!);
+        Assert.Empty(summary.Movements);
+        Assert.Empty(summary.Characters);
+        Assert.Equal(100UL, Assert.Single(summary.Items).Delivered);
+        Assert.Equal(receipt.Items[0].Shortage, summary.Items[0].Shortage);
     }
 
     [Fact]

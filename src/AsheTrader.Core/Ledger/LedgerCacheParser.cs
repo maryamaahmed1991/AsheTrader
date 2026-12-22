@@ -5,6 +5,10 @@ namespace AsheTrader.Core.Ledger;
 
 public static class LedgerCacheParser
 {
+    private static readonly string FullPage = Coverage(Enumerable.Range(0, 35).Select(i => (uint)i));
+    private static string Coverage(IEnumerable<uint> slots) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join(",", slots))));
+
     // Explicit personal storage allowlist. Shared FC, house, inspect and ephemeral
     // UI inventories are excluded. Gil is item 1 in currency / retainer-gil pages.
     public static bool Includes(uint c) => c <= 3 || c is 1000 or 2000 or 2001 or 2500 or 2501
@@ -32,7 +36,9 @@ public static class LedgerCacheParser
                 throw new InvalidDataException($"No complete cached bags for {label}; ledger retained its previous balance.");
         return slots.GroupBy(p => p.Key.Container).Select(group =>
         {
-            var coverage = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join(",", group.Select(s => s.Key.Slot).Order()))));
+            // Keys are unique. Almost every bag is the same complete 0..34 page.
+            var coverage = group.Count() == 35 && group.All(s => s.Key.Slot < 35)
+                ? FullPage : Coverage(group.Select(s => s.Key.Slot).Order());
             var amounts = group.Where(p => p.Value.Item != 0 && p.Value.Quantity != 0)
                 .GroupBy(p => (p.Value.Item, p.Value.Hq)).Select(g => new LedgerAmount(g.Key.Item, g.Key.Hq,
                     g.Sum(p => (long)p.Value.Quantity))).ToArray();

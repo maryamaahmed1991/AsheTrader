@@ -47,6 +47,14 @@ export async function billing(request,env,path,credential,h) {
   } catch {fail(409,'This trusted PC is already registered to a publisher. Use its existing publisher credential.');}
   return reply({ok:true});
  }
+ const listingView=r=>({id:r.id,invoiceId:r.invoice_id,profileId:r.profile_id,sourceId:r.source_id,profile:JSON.parse(r.profile),amount:r.amount,state:r.state,createdAt:r.created_at,updatedAt:r.updated_at,detail:r.detail});
+ if(path==='/v1/billing/listings'&&request.method==='GET'&&new URL(request.url).searchParams.get('poll')==='1') {
+  // A listing can be claimed only by its own publisher. The background queue
+  // doesn't need paired-device discovery or the last 100 finished listings.
+  publisher();
+  const rows=await db.prepare("SELECT * FROM invoice_listings WHERE source_id=? AND state='queued' ORDER BY created_at,id LIMIT 100").bind(credential.source_id).all();
+  return reply(rows.results.map(listingView));
+ }
  const sources=[credential.source_id||''];
  if(credential.role==='publisher') {
   const paired=(await db.prepare(`SELECT other.source_id FROM billing_devices own JOIN device_links link ON link.id=own.link_id JOIN billing_devices other ON other.link_id=link.id WHERE own.source_id=? AND link.guest_peer IS NOT NULL AND own.peer_id IN (link.host_peer,link.guest_peer) AND other.peer_id IN (link.host_peer,link.guest_peer)`).bind(credential.source_id).all()).results;
@@ -56,7 +64,6 @@ export async function billing(request,env,path,credential,h) {
  const canManageSource=id=>credential.role==='owner'||credential.role==='publisher'&&sources.includes(id);
  const permittedInvoice=async r=>credential.role==='owner'||credential.role==='reader'&&r.reader_id===credential.id||credential.role==='publisher'&&!(await db.prepare(`SELECT 1 FROM invoice_requests i WHERE i.invoice_id=? AND i.source_id NOT IN (SELECT value FROM json_each(?)) LIMIT 1`).bind(r.id,scope).first());
  const invoiceView=r=>({id:r.id,readerId:r.reader_id,friendLabel:r.friend_label,createdAt:r.created_at,lines:JSON.parse(r.lines),total:r.total,requestIds:JSON.parse(r.request_ids),paid:!!r.paid,paidAt:r.paid_at,revision:r.revision,note:r.note});
- const listingView=r=>({id:r.id,invoiceId:r.invoice_id,profileId:r.profile_id,sourceId:r.source_id,profile:JSON.parse(r.profile),amount:r.amount,state:r.state,createdAt:r.created_at,updatedAt:r.updated_at,detail:r.detail});
  // A reader-facing projection: no publisher/peer IDs, furnishing coordinates,
  // payment selection rules, internal progress errors or owner notes.
  if(path==='/v1/billing/owed'&&request.method==='GET') {
@@ -102,13 +109,21 @@ export async function billing(request,env,path,credential,h) {
    const overrides=validPrices(x.prices||[],fail).sort((a,b)=>key(a).localeCompare(key(b)));
    const fingerprint=JSON.stringify({ids,overrides});const previous=await db.prepare('SELECT * FROM invoices WHERE id=?').bind(id).first();
    if(previous){if(!await permittedInvoice(previous)||previous.fingerprint!==fingerprint)fail(409,'Invoice identity already used.');return reply(invoiceView(previous));}
-   const rows=[];for(const requestId of ids){const row=await db.prepare('SELECT * FROM transfer_orders WHERE id=?').bind(requestId).first();
-    if(!row||row.state!=='completed'||!canManageSource(row.source_id))fail(403,'Choose completed deliveries from this store.');rows.push(row);}
+   // The same ordered set supplies the receipt totals and the unique request links.
+   // Bind one JSON array so a 100-delivery invoice has the same query count as a single delivery.
+   const requestIds=JSON.stringify(ids);
+   const rows=(await db.prepare(`SELECT id,source_id,reader_id,items,receipt,prices,recipient FROM transfer_orders
+    WHERE id IN (SELECT value FROM json_each(?)) AND state='completed' ORDER BY id`).bind(requestIds).all()).results;
+   if(rows.length!==ids.length||rows.some(row=>!canManageSource(row.source_id)))fail(403,'Choose completed deliveries from this store.');
    const reader=rows[0].reader_id;if(rows.some(r=>r.reader_id!==reader))fail(400,'An invoice can contain only one friend.');
    const lines=invoiceLines(rows,overrides,fail),total=lines.reduce((sum,l)=>sum+l.amount,0);
    if(!lines.length||!Number.isSafeInteger(total)||total<0)fail(400,'Choose deliveries with confirmed items and a valid total.');
    const friend=(await db.prepare('SELECT label FROM credentials WHERE id=?').bind(reader).first())?.label||JSON.parse(rows[0].recipient).name;
-   try{await db.batch([db.prepare('INSERT INTO invoices(id,reader_id,friend_label,created_at,lines,total,request_ids,fingerprint) VALUES(?,?,?,?,?,?,?,?)').bind(id,reader,friend,now,JSON.stringify(lines),total,JSON.stringify(ids),fingerprint),...ids.map(requestId=>db.prepare('INSERT INTO invoice_requests VALUES(?,?,?)').bind(requestId,rows.find(r=>r.id===requestId).source_id,id))]);}
+   try{await db.batch([
+    db.prepare('INSERT INTO invoices(id,reader_id,friend_label,created_at,lines,total,request_ids,fingerprint) VALUES(?,?,?,?,?,?,?,?)').bind(id,reader,friend,now,JSON.stringify(lines),total,requestIds,fingerprint),
+    db.prepare(`INSERT INTO invoice_requests(request_id,source_id,invoice_id)
+     SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]'),? FROM json_each(?)`).bind(id,JSON.stringify(rows.map(r=>[r.id,r.source_id])))
+   ]);}
    catch{fail(409,'A selected delivery was already invoiced. Refresh the list.');}
    return reply(invoiceView(await db.prepare('SELECT * FROM invoices WHERE id=?').bind(id).first()),201);
   }

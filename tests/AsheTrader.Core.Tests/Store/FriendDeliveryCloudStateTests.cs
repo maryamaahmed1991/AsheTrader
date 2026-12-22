@@ -17,6 +17,28 @@ public sealed class FriendDeliveryCloudStateTests
         JsonConvert.SerializeObject(new { Id = run, Items = new[] { new { ItemId = 10155, HighQuality = false, Delivered = 50 } } }), false);
 
     [Fact]
+    public void EquivalentPollsCompareByValueButNeverHideProgressOrStopChanges()
+    {
+        var order = Order();
+        var now = DateTimeOffset.UtcNow;
+        var control = Control(order) with
+        {
+            StopRequestedAt = now, Stop = new(run, order.Id, guest, [Guid.NewGuid()]),
+            Events = [new(1, now, "waiting", "guest", "Waiting")],
+            Progress = new(3, now, Checkpoint(order).Receipt, false)
+        };
+        var poll = JsonConvert.DeserializeObject<FriendDeliveryControl>(JsonConvert.SerializeObject(control))!;
+        Assert.True(control.SameSnapshot(poll));
+        Assert.False(control.SameSnapshot(null));
+        Assert.False(control.SameSnapshot(poll with { HostStoppedAt = now }));
+        Assert.False(control.SameSnapshot(poll with { Stop = null }));
+        Assert.False(control.SameSnapshot(poll with { Stop = poll.Stop! with { Commands = [Guid.NewGuid()] } }));
+        Assert.False(control.SameSnapshot(poll with { Events = [poll.Events[0] with { Kind = "stopped" }] }));
+        Assert.False(control.SameSnapshot(poll with { Progress = poll.Progress! with { HasUncertain = true } }));
+        Assert.False(control.SameSnapshot(poll with { Progress = poll.Progress! with { Receipt = "different" } }));
+    }
+
+    [Fact]
     public void LocalStopSurvivesReloadAndAnOlderCloudRead()
     {
         var order = Order();

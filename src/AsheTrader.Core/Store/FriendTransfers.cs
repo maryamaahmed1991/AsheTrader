@@ -32,6 +32,17 @@ public sealed record FriendDeliveryControl
     public FriendDeliveryProgress? Progress { get; init; }
     public FriendDeliveryProgress? LastUncertainProgress { get; init; }
     public FriendDeliveryEvent[] Events { get; init; } = [];
+
+    // Record equality compares arrays by reference. Compare the two array fields by
+    // value instead of serializing two complete receipt and event histories on each poll.
+    public bool SameSnapshot(FriendDeliveryControl? other)
+    {
+        if (other == null || !(this with { Events = other.Events, Stop = other.Stop }).Equals(other)
+            || !Events.AsSpan().SequenceEqual(other.Events)) return false;
+        if (Stop == null || other.Stop == null) return Stop == other.Stop;
+        return (Stop with { Commands = other.Stop.Commands }).Equals(other.Stop)
+            && Stop.Commands.AsSpan().SequenceEqual(other.Stop.Commands);
+    }
 }
 public sealed record FriendDeliveryCheckpoint(Guid RunId, Guid JobId, long Sequence, string Receipt,
     bool HasUncertain, FriendDeliveryCheckpointStatus? Status=null);
@@ -48,6 +59,7 @@ public sealed class FriendTransferApi : IDisposable
     public Task<FriendOffer[]> Offers(StoreAccess a,CancellationToken ct) => api.Send<FriendOffer[]>(a,HttpMethod.Get,"v1/transfers/shop",null,ct);
     public Task<JsonElement> SupplierStatus(StoreAccess a,string state,CancellationToken ct) => api.Send<JsonElement>(a,HttpMethod.Put,"v1/transfers/supplier-status",new {state},ct);
     public Task<FriendOrder[]> Orders(StoreAccess a,CancellationToken ct) => api.Send<FriendOrder[]>(a,HttpMethod.Get,"v1/transfers/orders",null,ct);
+    public Task<FriendOrder[]> PollOrders(StoreAccess a,CancellationToken ct) => api.Send<FriendOrder[]>(a,HttpMethod.Get,"v1/transfers/orders?poll=1",null,ct);
     public Task<FriendOrder> Order(StoreAccess a,Guid id,CancellationToken ct) => api.Send<FriendOrder>(a,HttpMethod.Get,$"v1/transfers/orders/{id:D}",null,ct);
     public Task<FriendOrder> Request(StoreAccess a,Guid id,string source,Guid peer,FriendRecipient recipient,StoreStockItem[] items,CancellationToken ct,long priceRevision=0) => api.Send<FriendOrder>(a,HttpMethod.Post,"v1/transfers/orders",new {id,sourceId=source,guestPeer=peer,recipient,items,priceRevision},ct);
     public Task<FriendOrder> Claim(StoreAccess a,Guid id,CancellationToken ct) => api.Send<FriendOrder>(a,HttpMethod.Post,$"v1/transfers/orders/{id:D}/claim",new {},ct);

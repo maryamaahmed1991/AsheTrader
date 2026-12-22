@@ -85,9 +85,13 @@ public sealed class UtilityService : IUtilityRuntime
         if (!Active) return;
         try
         {
-            executor.Update();
-            if (Environment.TickCount64 < nextUpdate) return;
-            nextUpdate = Environment.TickCount64 + 250;
+            var loginInFlight = executor.IsBusy;
+            if (loginInFlight) executor.Update();
+            var now = Environment.TickCount64;
+            // Consume the actual login result on the same update. Keep the
+            // regular polling interval around Questionable start and stop.
+            if (now < nextUpdate && !(loginInFlight && !executor.IsBusy)) return;
+            nextUpdate = now + 250;
             if (!Available) throw new InvalidOperationException("Questionable became unavailable.");
             if (Run!.Stage != UtilityStage.Login)
             {
@@ -95,7 +99,10 @@ public sealed class UtilityService : IUtilityRuntime
                 if (!ar.Ready || ar.Busy != false || ar.MultiModeEnabled != false)
                     throw new InvalidOperationException("AutoRetainer is no longer idle; Utilities paused.");
             }
-            queue!.Tick(Environment.TickCount64);
+            var priorStage = Run.Stage;
+            queue!.Tick(now);
+            if ((priorStage, Run.Stage) is (UtilityStage.Login, UtilityStage.Check) or (UtilityStage.Check, UtilityStage.Login))
+                nextUpdate = 0;
             if (Run is { CompletedNormally: true, EnableAutoRetainerAfterCompletion: true })
                 plugin.CompletionHandoff.Request("Utilities queue");
         }

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using AsheTrader.Core;
 using AsheTrader.Core.Jobs;
+using AsheTrader.Core.Ui;
 using AsheTrader.Workflow;
 using AsheTrader.Workflow.Native;
 using Dalamud.Bindings.ImGui;
@@ -35,7 +36,23 @@ public sealed partial class WorkflowPanel(Plugin plugin)
     private string notice = string.Empty;
     private string? diagnosticsToCopy;
     private int diagnosticCopyPending;
-    private List<(uint Id, string Name)>? itemCatalog;
+    private readonly TransferProgressCache progress = new();
+    private readonly TradeItemPicker jobPicker = new();
+    private readonly Dictionary<ulong, (Guid PeerId, CharacterProfile Character)> charactersById = [];
+    private (Guid PeerId, CharacterProfile Character)[]? frameRoster;
+    // AllCharacters builds a redacted local snapshot. Reuse that same scope for
+    // every label and control in this draw, including friend deliveries.
+    private (Guid PeerId, CharacterProfile Character)[] FrameRoster
+    {
+        get
+        {
+            if (frameRoster != null) return frameRoster;
+            frameRoster = Service.AllCharacters().ToArray();
+            charactersById.Clear();
+            foreach (var entry in frameRoster) charactersById.TryAdd(entry.Character.ContentId, entry);
+            return frameRoster;
+        }
+    }
     private readonly Dictionary<string, string> amountInputs = [];
     private WorkflowService Service => plugin.Workflow;
     private WorkflowSettings Settings => plugin.Config.Workflow;
@@ -53,6 +70,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
 
     public int Draw(int pageIndex)
     {
+        frameRoster = null;
         page = Math.Clamp(pageIndex, 0, 3);
         if (Interlocked.Exchange(ref diagnosticsToCopy, null) is { } report)
         {
@@ -278,7 +296,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
             if (TraderStyle.SecondaryButton("Refresh both rosters")) plugin.QueueAction(Service.RefreshRosters);
             ImGui.EndDisabled();
             if (ImGui.CollapsingHeader("Known characters"))
-                foreach (var entry in Service.AllCharacters()) ImGui.TextWrapped($"{CharacterName(entry.Character)} · {PeerName(entry.PeerId)}");
+                foreach (var entry in FrameRoster) ImGui.TextWrapped($"{CharacterName(entry.Character)} · {PeerName(entry.PeerId)}");
             if (TraderStyle.SecondaryButton("Check required plugins")) plugin.QueueAction(CheckDependencies);
             UiTone.Status(dependencySummary);
             ImGui.TextWrapped("Check each PC. Keep AutoRetainer enabled, pause its multi mode, and let pending tasks finish.");
@@ -486,7 +504,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
     {
         if (Environment.TickCount64 >= providerRosterAfter)
         {
-            providerRoster = Service.AllCharacters().OrderBy(x => x.Character.World).ThenBy(x => x.Character.Name).ToArray();
+            providerRoster = FrameRoster.OrderBy(x => x.Character.World).ThenBy(x => x.Character.Name).ToArray();
             providerRosterAfter = Environment.TickCount64 + 1000;
         }
         var roster = providerRoster;
@@ -538,7 +556,7 @@ public sealed partial class WorkflowPanel(Plugin plugin)
         ImGui.TextWrapped("Same-account transfers use an alt on the other PC. Ashe's Trader estimates how many relay loads are needed from AutoRetainer's free slots, favors a useful home world, then checks the selected relay's capacity. Providers fill the relay before it delivers to the recipient.");
         if (ImGui.CollapsingHeader("View AutoRetainer relay candidates"))
         {
-            foreach (var group in Service.AllCharacters().GroupBy(x => x.PeerId))
+            foreach (var group in FrameRoster.GroupBy(x => x.PeerId))
             {
                 ImGui.TextDisabled(PeerName(group.Key));
                 foreach (var entry in group.OrderByDescending(x => x.Character.InventoryFreeSlots.HasValue)
@@ -761,11 +779,9 @@ public sealed partial class WorkflowPanel(Plugin plugin)
         ImGui.InputText("Find item", ref itemSearch, 100);
         if (itemSearch.Length >= 2)
         {
-            itemCatalog ??= Plugin.DataManager.GetExcelSheet<Item>().Where(x => x.RowId > 19 && !x.IsUntradable && !x.Name.IsEmpty)
-                .Select(x => (x.RowId, x.Name.ToString())).ToList();
             if (ImGui.BeginCombo("Matching items", "Choose an item"))
             {
-                foreach (var candidate in itemCatalog.Where(x => x.Name.Contains(itemSearch, StringComparison.OrdinalIgnoreCase)).Take(100))
+                foreach (var candidate in jobPicker.Search(itemSearch, 100))
                     if (ImGui.Selectable($"{candidate.Name}##{candidate.Id}", candidate.Id == definition.ItemId))
                     { definition.ItemId = candidate.Id; changed = true; }
                 ImGui.EndCombo();
@@ -975,17 +991,16 @@ public sealed partial class WorkflowPanel(Plugin plugin)
             UiTone.Wrapped(UiTone.Info, $"Automatic relay on {PeerName(relay.Key)}: {CharacterName(relay.Value)} · live capacity checked");
         if (run.EffectiveMeeting != null)
             UiTone.Wrapped(UiTone.Info, $"Meeting: {run.MeetingWorldName} · {run.MeetingDataCenterName}. {run.MeetingReason}.");
-        if (run.CollectionRoute is { Count: > 0 } route && ImGui.CollapsingHeader("Collection itinerary"))
+        if (run.Journal != null && run.CollectionRoute is { Count: > 0 } route && ImGui.CollapsingHeader("Collection itinerary"))
         {
             ImGui.TextWrapped("Grouped within each recipient and collector. Relay delivery interrupts collection when needed; the remaining provider order is kept.");
+            var itinerary = progress.Get(run.Journal, Service.DeliveryJournalRevision);
             foreach (var stop in route)
             {
-                var allocation = run.Journal!.Plan.Allocations.Single(allocation => allocation.Id == stop.AllocationId);
-                var ledger = new AsheTrader.Core.Jobs.TransferJobLedger(run.Journal);
-                var remaining = ledger.RemainingForLeg(allocation.Id, 0);
-                var active = run.AllocationId == allocation.Id && run.LegIndex == 0;
+                var (source, recipient, remaining) = itinerary.ForPickup(stop.AllocationId);
+                var active = run.AllocationId == stop.AllocationId && run.LegIndex == 0;
                 var tone = active ? UiTone.Info : remaining == 0 ? UiTone.Good : UiTone.Warning;
-                UiTone.Wrapped(tone, $"{(active ? "Now: " : "")}{stop.DataCenterName} / {stop.WorldName} · {CharacterName(allocation.SourceCharacterId)} → {CharacterName(allocation.RecipientCharacterId)} · {remaining:N0} left to collect");
+                UiTone.Wrapped(tone, $"{(active ? "Now: " : "")}{stop.DataCenterName} / {stop.WorldName} · {CharacterName(source)} → {CharacterName(recipient)} · {remaining:N0} left to collect");
             }
         }
         if (run.Journal == null)
@@ -1001,12 +1016,11 @@ public sealed partial class WorkflowPanel(Plugin plugin)
                 UiTone.Wrapped(UiTone.Info, "Planned from cached inventory estimates. Delivery counts below are confirmed trades; cache retrieval does not prove when inventory was last updated.");
             try
             {
-                var ledger = new TransferJobLedger(run.Journal);
-                ImGui.TextUnformatted($"Verified trade batches: {run.Journal.Operations.Count(x => x.State == TransferOperationState.Committed)}");
+                var ledger = progress.Get(run.Journal, Service.DeliveryJournalRevision);
+                ImGui.TextUnformatted($"Verified trade batches: {ledger.CommittedBatches}");
                 foreach (var recipient in run.Journal.Plan.Definition.Recipients)
                 {
-                    var assigned = run.Journal.Plan.Allocations.Where(x => x.RecipientCharacterId == recipient.CharacterId).Aggregate(0UL, (sum, x) => sum + x.Quantity);
-                    var delivered = ledger.DeliveredTo(recipient.CharacterId);
+                    var (assigned, delivered) = ledger.ForRecipient(recipient.CharacterId);
                     UiTone.Wrapped(delivered >= assigned ? UiTone.Good : UiTone.Info, $"{CharacterName(recipient.CharacterId)}: {delivered:N0} / {assigned:N0} planned items delivered");
                     UiTone.Progress(assigned == 0 ? 1 : (float)((double)delivered / assigned), new Vector2(-1, 18));
                 }
@@ -1082,11 +1096,11 @@ public sealed partial class WorkflowPanel(Plugin plugin)
         {
             try
             {
-                var ledger = new TransferJobLedger(journal);
+                var ledger = progress.Get(journal, Service.DeliveryJournalRevision);
                 foreach (var recipient in journal.Plan.Definition.Recipients)
                 {
-                    var assigned = journal.Plan.Allocations.Where(x => x.RecipientCharacterId == recipient.CharacterId).Aggregate(0UL, (sum, x) => checked(sum + x.Quantity));
-                    UiTone.Wrapped(UiTone.Good, $"{CharacterName(recipient.CharacterId)}: {ledger.DeliveredTo(recipient.CharacterId):N0} / {assigned:N0} planned items delivered");
+                    var (assigned, delivered) = ledger.ForRecipient(recipient.CharacterId);
+                    UiTone.Wrapped(UiTone.Good, $"{CharacterName(recipient.CharacterId)}: {delivered:N0} / {assigned:N0} planned items delivered");
                 }
                 foreach (var shortage in journal.Plan.UnmetTargets)
                     UiTone.Wrapped(UiTone.Warning, $"Unmet target: {CharacterName(shortage.CharacterId)} needs {shortage.Missing:N0} more items.");
@@ -1206,8 +1220,12 @@ public sealed partial class WorkflowPanel(Plugin plugin)
     }
 
     private string PeerName(Guid peerId) => peerId == Settings.PeerId ? Settings.PeerName : Service.RemoteRoster?.PeerId == peerId ? Service.RemoteRoster.Name : "Other PC";
-    private string CharacterName(ulong id) => Service.AllCharacters().FirstOrDefault(x => x.Character.ContentId == id).Character is { } character
-        ? CharacterName(character) : Service.Run?.Snapshots.GetValueOrDefault(id) is { } snapshot ? $"{snapshot.Name}@{snapshot.World}" : $"Unavailable character {id}";
+    private string CharacterName(ulong id)
+    {
+        _ = FrameRoster;
+        return charactersById.TryGetValue(id, out var entry) ? CharacterName(entry.Character)
+            : Service.Run?.Snapshots.GetValueOrDefault(id) is { } snapshot ? $"{snapshot.Name}@{snapshot.World}" : $"Unavailable character {id}";
+    }
     private static string CharacterName(CharacterProfile character) => $"{character.Name}@{character.World}";
     private static string ItemName(uint id) => Plugin.DataManager.GetExcelSheet<Item>().GetRowOrDefault(id)?.Name.ToString() ?? $"Item {id}";
     private static string AetheryteName(uint id) => id == 0 ? "Select an aetheryte" : Plugin.DataManager.GetExcelSheet<Aetheryte>().GetRowOrDefault(id)?.PlaceName.Value.Name.ToString() ?? $"Aetheryte {id}";

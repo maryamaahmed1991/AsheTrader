@@ -18,6 +18,22 @@ public sealed class UtilityQueueTests
         public void Stop() { Stops++; Running = false; }
     }
     private static UtilityRun Run(int count = 1) => new() { Entries = Enumerable.Range(1, count).Select(i => new UtilityEntry { CharacterId = (ulong)i, Name = $"Alt {i}" }).ToList() };
+    [Fact]
+    public void SavesOneCheckpointPerQuestIntentAndCompletion()
+    {
+        var run = Run();
+        var runtime = new Runtime();
+        var saves = new List<(UtilityStage Stage, int Index, int Starts)>();
+        var queue = new UtilityQueue(run, runtime, () => saves.Add((run.Stage, run.Index, runtime.Starts)));
+        queue.Resume();
+        queue.Tick(0);
+        saves.Clear();
+        queue.Tick(1);
+        queue.Tick(2);
+        runtime.Complete = true;
+        queue.Tick(3);
+        Assert.Equal([(UtilityStage.Quest, 0, 0), (UtilityStage.Login, 1, 1)], saves);
+    }
     [Theory]
     [InlineData(true, true, "Already unlocked")]
     [InlineData(false, false, "Skipped: Missing prerequisite")]

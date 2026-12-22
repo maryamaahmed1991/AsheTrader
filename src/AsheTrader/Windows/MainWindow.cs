@@ -27,7 +27,7 @@ public sealed class MainWindow : Window, IDisposable
     private int quantity = 999;
     private bool highQuality;
     private string error = string.Empty;
-    private List<(uint Id, string Name)>? catalog;
+    private readonly TradeItemPicker manualPicker = new();
     private int selectedPage;
     private TraderStyle.ThemeScope? theme;
     private readonly TraderFonts fonts;
@@ -332,13 +332,10 @@ public sealed class MainWindow : Window, IDisposable
             TraderStyle.SearchField("##FindManualItem", "Find an item to add…", ref search, 100);
             if (search.Length >= 2)
             {
-                catalog ??= Plugin.DataManager.GetExcelSheet<Item>()
-                    .Where(x => x.RowId > 19 && !x.IsUntradable && !x.Name.IsEmpty)
-                    .Select(x => (x.RowId, x.Name.ToString())).ToList();
                 TraderStyle.FieldLabel("Matching item");
                 if (ImGui.BeginCombo("##ManualItem", selectedItem == 0 ? "Select matching item" : ItemName(selectedItem)))
                 {
-                    foreach (var item in catalog.Where(x => x.Name.Contains(search, StringComparison.OrdinalIgnoreCase)).Take(100))
+                    foreach (var item in manualPicker.Search(search, 100))
                         if (ImGui.Selectable($"{item.Name}##{item.Id}", selectedItem == item.Id)) selectedItem = item.Id;
                     ImGui.EndCombo();
                 }

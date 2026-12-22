@@ -47,6 +47,9 @@ public enum WorkerCommandKind { Game, PreviewBatch, ReceiveBatch, SendBatch, Ena
 
 public sealed class WorkerCommand
 {
+    // Ephemeral grouping for read-only discovery. Older peers read one line at a time.
+    [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+    public Guid? DiscoveryPass { get; set; }
     public List<TradeLine> TradeItems { get; set; } = [];
     public bool ShouldSerializeTradeItems() => TradeItems.Count != 0;
     public Guid Id { get; set; }
@@ -58,7 +61,7 @@ public sealed class WorkerCommand
 
 public sealed class WorkerResponse
 {
-    // Optional on a verified shop receipt. An older client omits it and gets the
+    // Optional on a verified visit receipt. An older client omits it and gets the
     // normal live inspection pass. Never send the rest of the recipient's bags.
     [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
     public uint? SettledFreeBagSlots { get; set; }

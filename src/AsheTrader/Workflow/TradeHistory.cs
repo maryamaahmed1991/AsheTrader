@@ -27,12 +27,15 @@ public sealed class TradeReceipt
 
 public static class TradeHistoryProjection
 {
-    public static TradeReceipt Create(CoordinatorRun run)
+    public static TradeReceipt Create(CoordinatorRun run) => Project(run, includeHistory: true);
+    public static TradeReceipt CreateSummary(CoordinatorRun run) => Project(run, includeHistory: false);
+
+    private static TradeReceipt Project(CoordinatorRun run, bool includeHistory)
     {
         var receipt = new TradeReceipt { Id = run.RunId, Name = run.Job.Definition.Name,
             Schedule = run.ScheduleName, StartedAt = run.StartedAt, EndedAt = run.EndedAt ?? DateTimeOffset.UtcNow,
             Outcome = !run.CompletedNormally ? "Ended" : run.HasShortages || run.HasSkippedCharacters ? "Completed with shortages / skips" : "Completed",
-            Detail = run.Status, Characters = new(run.CharacterLabels), Notes = [.. run.HistoryNotes] };
+            Detail = run.Status, Characters = includeHistory ? new(run.CharacterLabels) : [], Notes = [.. run.HistoryNotes] };
         foreach (var (definition, index) in run.Job.ItemDefinitions.Select((d, i) => (d, i)))
         {
             var completed = run.CompletedItems.FirstOrDefault(i => i.ItemIndex == index);
@@ -40,17 +43,23 @@ public static class TradeHistoryProjection
             var journal = visit?.Journal ?? completed?.Journal ?? (index == run.ActiveItemIndex ? run.Journal : null);
             var withdrawn = visit?.Withdrawn ?? completed?.Withdrawn ?? (index == run.ActiveItemIndex ? run.Withdrawn : []);
             var deposited = visit?.Deposited ?? completed?.Deposited ?? (index == run.ActiveItemIndex ? run.Deposited : []);
-            var snapshots = visit?.Snapshots ?? completed?.Snapshots ?? (index == run.ActiveItemIndex ? run.Snapshots : []);
-            foreach (var s in snapshots.Values) receipt.Characters.TryAdd(s.CharacterId, $"{s.Name}@{s.World}");
+            if (includeHistory)
+            {
+                var snapshots = visit?.Snapshots ?? completed?.Snapshots ?? (index == run.ActiveItemIndex ? run.Snapshots : []);
+                foreach (var s in snapshots.Values) receipt.Characters.TryAdd(s.CharacterId, $"{s.Name}@{s.World}");
+            }
+            ulong delivered = 0;
+            var allocations = journal?.Plan.Allocations.ToDictionary(a => a.Id);
             foreach (var op in journal?.Operations.Where(o => o.State == TransferOperationState.Committed).DistinctBy(o => o.Id) ?? [])
             {
-                var allocation = journal!.Plan.Allocations.Single(a => a.Id == op.AllocationId);
+                var allocation = allocations![op.AllocationId];
                 var leg = allocation.Legs[op.LegIndex];
-                receipt.Movements.Add(new(op.Id, definition.ItemId, definition.HighQuality, leg.SenderId, leg.ReceiverId,
-                    op.Quantity, op.LegIndex == allocation.Legs.Count - 1, op.ReceiverObservation?.ObservedAt));
+                var final = op.LegIndex == allocation.Legs.Count - 1;
+                if (final) delivered = checked(delivered + op.Quantity);
+                if (includeHistory)
+                    receipt.Movements.Add(new(op.Id, definition.ItemId, definition.HighQuality, leg.SenderId, leg.ReceiverId,
+                        op.Quantity, final, op.ReceiverObservation?.ObservedAt));
             }
-            var delivered = receipt.Movements.Where(m => m.ItemId == definition.ItemId && m.HighQuality == definition.HighQuality && m.FinalDelivery)
-                .Aggregate(0UL, (sum, m) => checked(sum + m.Quantity));
             receipt.Items.Add(new(definition.ItemId, definition.HighQuality, definition.QuantityMode,
                 definition.Recipients.Select(r => new RecipientRule { CharacterId = r.CharacterId, Quantity = r.Quantity }).ToList(),
                 journal?.Plan.AllocatedQuantity ?? 0, delivered,

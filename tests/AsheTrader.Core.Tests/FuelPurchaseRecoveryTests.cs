@@ -8,6 +8,17 @@ public sealed class FuelPurchaseRecoveryTests
     private static FuelPurchaseCheckpoint Intent() => new()
     { CharacterId = 123, FreeCompanyId = 456, Quantity = 99, BagBefore = 200, CreditsBefore = 50_000, UnitPrice = 100 };
 
+    [Theory]
+    [InlineData(1_000L, 1_025L, true, 9900L, 1_250L)]
+    [InlineData(1_000L, 1_680L, true, 9900L, 1_680L)]
+    [InlineData(1_000L, 1_680L, false, 9900L, 1_930L)]
+    [InlineData(1_000L, 1_680L, true, 0L, 1_930L)]
+    [InlineData(1_000L, 1_680L, true, 9873L, 1_930L)]
+    [InlineData(null, 1_680L, true, 9900L, 1_930L)]
+    public void OnlyFullySettledAutomaticReceiptsOverlapTheInputInterval(long? confirmedAt,
+        long receiptAt, bool settled, long debit, long next)
+        => Assert.Equal(next, FuelPurchaseRecovery.NextPurchaseAt(receiptAt, confirmedAt, settled, debit, 9900));
+
     [Fact]
     public void ExactItemReceiptCompletesWhileUntouchedEvidenceRemainsUnchanged()
     {

@@ -1,7 +1,6 @@
 using System.Numerics;
 using AsheTrader.Workflow;
 using Dalamud.Bindings.ImGui;
-using Lumina.Excel.Sheets;
 
 namespace AsheTrader.Windows;
 
@@ -18,12 +17,8 @@ internal sealed partial class StorePanel
     private ulong[]? removingProviders;
     private ulong? providerDetails;
 
-    private string SupplyItemName(FriendSupplyItem item)
-    {
-        supplyNames ??= Plugin.DataManager.GetExcelSheet<Item>().Where(x => x.RowId > 1 && !x.Name.IsEmpty)
-            .ToDictionary(x => x.RowId, x => x.Name.ToString());
-        return (supplyNames.GetValueOrDefault(item.ItemId) ?? $"Item {item.ItemId}") + (item.HighQuality ? " HQ" : "");
-    }
+    private static string SupplyItemName(FriendSupplyItem item) =>
+        SupplyBaseName(item.ItemId) + (item.HighQuality ? " HQ" : "");
 
     private void RebuildProviderRows()
     {

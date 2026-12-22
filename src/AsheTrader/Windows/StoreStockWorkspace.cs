@@ -16,7 +16,9 @@ internal sealed partial class StorePanel
     private long nextSupplyOverview;
     private DateTimeOffset? stockPublishedAt;
     private FriendSupplyProfile? stockPublishedProfile;
-    private Dictionary<uint, string>? supplyNames;
+    private static string SupplyBaseName(uint id) => TradeItemPicker.Lookup(id).Name ?? $"Item {id}";
+    private string? matchedStockQuery;
+    private readonly Dictionary<uint, bool> stockNameMatches = [];
     private readonly Dictionary<(uint Id, bool Hq), string> supplyHoldInputs = [];
     private static readonly string[] StockViews = ["Items & prices", "Providers", "Settings"];
 
@@ -36,9 +38,11 @@ internal sealed partial class StorePanel
             plugin.QueueAction(service.RefreshSupplyOverview);
         }
         var locked = service.Busy || service.Active != null;
+        var changed = service.HasPublishedSupply && service.SupplyHasChanges;
+        var invalidHolds = HasInvalidSupplyHolds();
         TraderStyle.Section(service.HasPublishedSupply ? service.ProfileName : "My stock");
         TraderStyle.NextAction("Unpublished changes");
-        TraderStyle.Badge(!service.HasPublishedSupply ? "Not published" : service.SupplyHasChanges ? "Unpublished changes" : "Published", !service.HasPublishedSupply || service.SupplyHasChanges ? TraderStyle.Gold : TraderStyle.Success);
+        TraderStyle.Badge(!service.HasPublishedSupply ? "Not published" : changed ? "Unpublished changes" : "Published", !service.HasPublishedSupply || changed ? TraderStyle.Gold : TraderStyle.Success);
         TraderStyle.NextAction("Help"); StoreHelp("StockWorkspaceHelp", "Your stock workspace", "Available counts are hosted snapshots for this supplying client, after personal holds and outstanding requests. They are not live inventory checks. Edit items, holds and providers, then publish changes. Refresh counts reads Allagan Tools for the last published selection without applying your draft. Friends still need delivery access in People & PCs.");
         if (stockView != 1)
         {
@@ -56,7 +60,8 @@ internal sealed partial class StorePanel
         TraderStyle.NextAction("Review & publish changes");
         }
         else TraderStyle.NextAction("Review & publish changes");
-        ImGui.BeginDisabled(locked || HasInvalidSupplyHolds() || (service.HasPublishedSupply && !service.SupplyHasChanges && service.SupplyOverview?.Enabled != false));
+        var publishDisabled = locked || invalidHolds || (service.HasPublishedSupply && !changed && service.SupplyOverview?.Enabled != false);
+        ImGui.BeginDisabled(publishDisabled);
         if (TraderStyle.PrimaryButton("Review & publish changes")) stockReview = !stockReview;
         ImGui.EndDisabled();
         if (stockView != 1 && service.PublishedAt is { } published) ImGui.TextDisabled($"Inventory published {published.ToLocalTime():g}");
@@ -65,27 +70,25 @@ internal sealed partial class StorePanel
         if (service.SupplyOverviewError.Length > 0) UiTone.Wrapped(UiTone.Warning, service.SupplyOverviewError);
         else if (service.ReadingSupplyOverview) ImGui.TextDisabled("Updating hosted availability…");
         if (service.SupplyOverview is { Enabled: false }) UiTone.Wrapped(UiTone.Warning, "This client's hosted offer is not enabled. Review and publish your supply selection.");
-        if (HasInvalidSupplyHolds()) UiTone.Wrapped(UiTone.Warning, "Correct invalid Hold amounts before publishing. Enter a whole number of 0 or more; previous valid amounts are kept.");
+        if (invalidHolds) UiTone.Wrapped(UiTone.Warning, "Correct invalid Hold amounts before publishing. Enter a whole number of 0 or more; previous valid amounts are kept.");
 
-        if (stockReview) DrawStockPublishReview(locked);
+        if (stockReview) DrawStockPublishReview(publishDisabled);
         ImGui.Spacing();
         if (TraderStyle.Tabs("StockViews", StockViews, ref stockView)) { plugin.Config.Ui.StockView = stockView; plugin.Save(); }
         ImGui.BeginDisabled(locked);
-        if (stockView == 0) DrawSupplyTable();
+        if (stockView == 0) DrawSupplyTable(changed);
         else if (stockView == 1) DrawSupplyProviders();
         else DrawSupplySettings();
         ImGui.EndDisabled();
     }
 
-    private void DrawSupplyTable()
+    private void DrawSupplyTable(bool changed)
     {
         var service = plugin.Friends; var profile = service.Supply; var billing = plugin.Billing;
         billing.EnsureLoaded();
-        catalog ??= Plugin.DataManager.GetExcelSheet<Item>().Where(x => x.RowId > 1 && !x.Name.IsEmpty && !x.IsUntradable)
-            .Select(x => (x.RowId, x.Name.ToString())).OrderBy(x => x.Item2).ToList();
-        supplyNames ??= catalog.ToDictionary(i => i.Id, i => i.Name);
         if (TraderStyle.SearchField("##SupplyTableSearch", "Find stocked items · comma-separated names", ref supplyTableSearch))
         { plugin.Config.Ui.StockSearch = supplyTableSearch; plugin.Save(); }
+        if (matchedStockQuery != supplyTableSearch) { stockNameMatches.Clear(); matchedStockQuery = supplyTableSearch; }
         if (TraderStyle.SecondaryButton(stockAddItems ? "Close item picker" : "Add items")) stockAddItems = !stockAddItems;
         TraderStyle.NextAction(180); ImGui.SetNextItemWidth(TraderStyle.Px(180));
         if (ImGui.Combo("##StockFilter", ref stockFilter, "All items\0Unpriced\0Unavailable\0"))
@@ -99,7 +102,7 @@ internal sealed partial class StorePanel
         var snapshot = service.SupplyOverview;
         ImGui.TextWrapped($"{profile.Items.Count}/50 item selections · NQ and HQ are separate");
         TraderStyle.NextAction("Help"); StoreHelp("SupplyHolds", "Personal stock holds", "Hold is the total quantity to keep across this item's selected providers on this supplying client. It is not a per-character amount. Only surplus stock is published, then outstanding requests are subtracted. NQ and HQ have separate holds; 0 keeps none. Use Review & publish changes to apply hold edits.");
-        if (service.HasPublishedSupply && service.SupplyHasChanges) ImGui.TextWrapped("Counts reflect published stock. Draft edits are not live.");
+        if (changed) ImGui.TextWrapped("Counts reflect published stock. Draft edits are not live.");
         if (profile.Items.Count == 0)
         {
             TraderStyle.EmptyState("Choose items to supply", service.HasPublishedSupply
@@ -123,7 +126,7 @@ internal sealed partial class StorePanel
             foreach (var item in profile.Items)
             {
                 var key = (item.ItemId, item.HighQuality);
-                var name = supplyNames.GetValueOrDefault(item.ItemId) ?? $"Item {item.ItemId}";
+                var name = SupplyBaseName(item.ItemId);
                 var row = snapshot?.Rows.GetValueOrDefault(key);
                 var publishedItem = stockPublishedProfile?.Items.FirstOrDefault(i => i.ItemId == item.ItemId && i.HighQuality == item.HighQuality);
                 var wasPublished = publishedItem != null;
@@ -131,7 +134,9 @@ internal sealed partial class StorePanel
                 var known = snapshot != null && wasPublished;
                 var available = row?.Available ?? 0;
                 var priced = billing.PriceDraft.TryGetValue(key, out var value);
-                if (!StorePresentation.MatchesItems(name, supplyTableSearch) || stockFilter == 1 && priced || stockFilter == 2 && (!known || available > 0)) continue;
+                if (!stockNameMatches.TryGetValue(item.ItemId, out var matches))
+                    stockNameMatches[item.ItemId] = matches = StorePresentation.MatchesItems(name, supplyTableSearch);
+                if (!matches || stockFilter == 1 && priced || stockFilter == 2 && (!known || available > 0)) continue;
                 visibleItems++;
                 ImGui.PushID($"stock{item.ItemId}-{item.HighQuality}");
                 ImGui.TableNextRow(); ImGui.TableNextColumn(); ItemIcons.Draw(item.ItemId, item.HighQuality);
@@ -178,7 +183,7 @@ internal sealed partial class StorePanel
         if (selectedSupplyItem is { } selected && profile.Items.FirstOrDefault(i => (i.ItemId, i.HighQuality) == selected) is { } detail)
         {
             ImGui.Spacing(); ImGui.Separator();
-            TraderStyle.Section(supplyNames.GetValueOrDefault(detail.ItemId) ?? $"Item {detail.ItemId}", detail.HighQuality ? "High quality · provider selection" : "Normal quality · provider selection");
+            TraderStyle.Section(SupplyBaseName(detail.ItemId), detail.HighQuality ? "High quality · provider selection" : "Normal quality · provider selection");
             ImGui.PushID($"StockDetails{detail.ItemId}-{detail.HighQuality}");
             if (DrawSupplyItemProviders(detail, true)) plugin.QueueAction(service.SaveSupplyDraft);
             if (TraderStyle.ConfirmButton("RemoveSupplyItem", "Remove from supply…", "Remove this item from the draft?", "Friends continue to see the published item until you publish changes. Prices and existing invoices are retained.", "Remove item"))
@@ -226,7 +231,7 @@ internal sealed partial class StorePanel
         }
     }
 
-    private void DrawStockPublishReview(bool locked)
+    private void DrawStockPublishReview(bool publishDisabled)
     {
         var service = plugin.Friends;
         TraderStyle.Section("Review stock changes");
@@ -249,13 +254,13 @@ internal sealed partial class StorePanel
         var place = Plugin.DataManager.GetExcelSheet<TerritoryType>().GetRowOrDefault(meeting.TerritoryId)?.PlaceName.Value.Name.ToString();
         ImGui.TextWrapped($"Meeting: {place ?? meeting.TerritoryId.ToString()} · ({meeting.X:F1}, {meeting.Y:F1}, {meeting.Z:F1})");
         foreach (var item in before.Where(b => !after.Any(i => b.ItemId == i.ItemId && b.HighQuality == i.HighQuality)))
-            ImGui.TextWrapped($"Removing: {supplyNames?.GetValueOrDefault(item.ItemId) ?? $"Item {item.ItemId}"}{(item.HighQuality ? " HQ" : "")}");
+            ImGui.TextWrapped($"Removing: {SupplyItemName(item)}");
         ImGui.TextWrapped("Applies the current items, personal holds, providers and meeting point. Automatic deliveries pause after publishing; enable them when ready. Prices are saved separately.");
         string? invalid = null;
         try { _ = service.Supply.ToTemplate(plugin.Config.Characters.Select(c => c.ContentId)); }
         catch (InvalidOperationException ex) { invalid = ex.Message; }
         if (invalid != null) UiTone.Wrapped(UiTone.Warning, invalid);
-        ImGui.BeginDisabled(locked || HasInvalidSupplyHolds() || invalid != null || (service.HasPublishedSupply && !service.SupplyHasChanges && service.SupplyOverview?.Enabled != false));
+        ImGui.BeginDisabled(publishDisabled || invalid != null);
         if (TraderStyle.PrimaryButton("Publish changes")) { plugin.QueueAction(service.PublishSupply); stockReview = false; nextSupplyOverview = 0; }
         ImGui.EndDisabled(); TraderStyle.NextAction("Keep editing");
         if (TraderStyle.SecondaryButton("Keep editing")) stockReview = false;

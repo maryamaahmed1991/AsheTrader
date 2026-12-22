@@ -31,11 +31,19 @@ public static class FuelAutomaticDestination
         Func<FuelQueueEntry, FuelAccessPlan> assess, string? previousSuccessfulDestination = null)
     {
         // Unknown access is not permission to dispatch travel. It is checked after the buyer logs in.
-        var eligible = candidates.Select(c => (Entry: c, Access: assess(c)))
-            .Where(c => c.Access.Status == FuelAccessStatus.Eligible && c.Access.Kind != FuelAccessRouteKind.Unavailable)
-            .OrderBy(c => Score(c.Entry, c.Access, previousSuccessfulDestination)).ToArray();
-        if (eligible.Length == 0) return null;
-        var chosen = eligible[0];
+        (FuelQueueEntry Entry, FuelAccessPlan Access)? best = null;
+        var bestScore = int.MaxValue;
+        foreach (var candidate in candidates)
+        {
+            var access = assess(candidate);
+            if (access.Status != FuelAccessStatus.Eligible || access.Kind == FuelAccessRouteKind.Unavailable) continue;
+            var score = Score(candidate, access, previousSuccessfulDestination);
+            if (score >= bestScore) continue; // Keep the first equivalent destination.
+            best = (candidate, access);
+            bestScore = score;
+            if (score == 0) break; // Already here. No other route can improve this.
+        }
+        if (best is not { } chosen) return null;
         var why = chosen.Access.Kind == FuelAccessRouteKind.AlreadyThere ? "Already at this destination."
             : Key(chosen.Entry) == previousSuccessfulDestination ? "Previously successful destination; access is still available."
             : chosen.Access.Kind == FuelAccessRouteKind.DirectFcEstate && !chosen.Entry.UseCaretaker ? "Matching FC estate teleport with an on-site workshop supplier."

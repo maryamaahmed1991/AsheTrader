@@ -34,7 +34,6 @@ public sealed class TradeRunner : IDisposable
         && Plugin.ObjectTable.LocalPlayer?.CurrentWorld.RowId == settledWorld;
     private TradeProgressTracker? progress;
     private TradeBatch? batch;
-    private IReadOnlyList<InventoryStack> inventory = [];
     private Dictionary<ItemKey, ulong> before = [];
     private IReadOnlyDictionary<ItemKey, uint>? senderBaseline;
     private IReadOnlyList<OfferedItem> incoming = [];
@@ -42,7 +41,6 @@ public sealed class TradeRunner : IDisposable
     private ushort addonId;
     private int slotIndex;
     private long enteredAt;
-    private long refreshAt;
     private int receivedBatches;
     private bool finalConfirmationSent;
     private bool incomingOfferAccepted;
@@ -67,13 +65,11 @@ public sealed class TradeRunner : IDisposable
     public int CompletedBatches => IsReceiver ? receivedBatches : progress?.CompletedBatches ?? 0;
     public IReadOnlyList<TradeLine> Remaining => progress?.Remaining ?? [];
 
-    /// <summary>Latest immutable carried-inventory snapshot, refreshed on the framework thread.</summary>
-    public IReadOnlyList<InventoryStack> ReadInventory() => inventory;
-    public IReadOnlyList<InventoryStack> SnapshotInventoryNow() => inventory = native.ReadInventory();
+    public IReadOnlyList<InventoryStack> SnapshotInventoryNow() => native.ReadInventory();
 
     internal IReadOnlyList<InventoryStack> SnapshotReceivingBags(IReadOnlyList<TradeLine> lines)
     {
-        inventory = native.ReadInventory(out var free);
+        var inventory = native.ReadInventory(out var free);
         var items = Plugin.DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>();
         if (free == null || !TradePlanner.CanFitIncoming(lines, inventory, free.Value,
                 itemId => items.GetRowOrDefault(itemId)?.StackSize ?? 0))
@@ -136,19 +132,8 @@ public sealed class TradeRunner : IDisposable
             if (Plugin.ObjectTable.LocalPlayer == null || !Plugin.ClientState.IsLoggedIn)
             {
                 lastVerifiedPartner = null;
-                inventory = [];
                 if (stage != Stage.Idle || request != null) Halt("Stopped because the character logged out.");
                 return;
-            }
-            if (now >= refreshAt)
-            {
-                refreshAt = now + 1000;
-                try { inventory = native.ReadInventory(); }
-                catch when (stage == Stage.Idle && request == null)
-                {
-                    inventory = [];
-                    return; // Inventory can be transiently unavailable during login/loading.
-                }
             }
             if (request != null)
             {
@@ -365,7 +350,7 @@ public sealed class TradeRunner : IDisposable
     private void Prepare()
     {
         if (progress!.IsComplete) { Finish($"Finished: {progress.CompletedBatches} verified batch(es)."); return; }
-        inventory = native.ReadInventory();
+        var inventory = native.ReadInventory();
         batch = TradePlanner.Plan(progress.Remaining, inventory);
         if (batch.HasShortage) throw new InvalidOperationException(batch.Shortages[0].ToString());
         if (!batch.HasItems) throw new InvalidOperationException("No eligible items remain to trade.");
@@ -410,7 +395,6 @@ public sealed class TradeRunner : IDisposable
         // inventory deltas. Any cancelled/ambiguous run is stopped, never blindly retried.
         if (!IsReceiver && !progress!.TryCommit(batch!, TradeOutcome.Completed, before, after, out var error))
             throw new InvalidOperationException(error);
-        inventory = current;
         VerifiedInventory = current;
         VerifiedFreeSlots = freeSlots;
         var verified = VerifiedItems.ToDictionary(line => new ItemKey(line.ItemId, line.HighQuality), line => line.Quantity);

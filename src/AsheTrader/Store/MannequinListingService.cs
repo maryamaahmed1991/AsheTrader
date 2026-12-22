@@ -132,7 +132,7 @@ internal sealed partial class MannequinListingService : IDisposable
             if (journal.Paused || !Available) return;
             pending = Work(async () =>
             {
-                var tasks = await api.Send<InvoiceListing[]>(access, HttpMethod.Get, "v1/billing/listings", null, lifetime.Token);
+                var tasks = await api.Send<InvoiceListing[]>(access, HttpMethod.Get, "v1/billing/listings?poll=1", null, lifetime.Token);
                 return () =>
                 {
                     if (journal.Paused || !Available || plugin.Store.Publisher != access) return;

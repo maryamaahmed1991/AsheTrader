@@ -26,24 +26,34 @@ internal static unsafe class NativeSaddlebags
         get { var addon = (FFXIVClientStructs.FFXIV.Client.UI.AddonInventoryBuddy*)NativeRetainers.Ready("InventoryBuddy"); return addon == null ? null : addon->TabIndex; }
         set { var addon = (FFXIVClientStructs.FFXIV.Client.UI.AddonInventoryBuddy*)NativeRetainers.Ready("InventoryBuddy"); if (addon != null && value.HasValue) addon->SetTab(value.Value); }
     }
-    public static InventoryType[] Containers => Premium
-        ? [(InventoryType)4000, (InventoryType)4001, (InventoryType)4100, (InventoryType)4101]
-        : [(InventoryType)4000, (InventoryType)4001];
+    private static readonly InventoryType[] NormalPages = [(InventoryType)4000, (InventoryType)4001];
+    private static readonly InventoryType[] PremiumPages = [.. NormalPages, (InventoryType)4100, (InventoryType)4101];
+    private static readonly InventoryType[] CarriedPages = [InventoryType.Inventory1, InventoryType.Inventory2, InventoryType.Inventory3, InventoryType.Inventory4];
+    private static InventoryType[] Containers => Premium ? PremiumPages : NormalPages;
 
-    public static bool Loaded => InventoryManager.Instance() != null && Containers.All(type =>
+    public static bool Loaded => PagesLoaded(Premium);
+    internal static bool PagesLoaded(bool premium)
     {
-        var page = InventoryManager.Instance()->GetInventoryContainer(type);
-        return page != null && page->IsLoaded && page->Size == 35;
-    });
+        var manager = InventoryManager.Instance();
+        if (manager == null) return false;
+        foreach (var type in premium ? PremiumPages : NormalPages)
+        {
+            var page = manager->GetInventoryContainer(type);
+            if (page == null || !page->IsLoaded || page->Size != 35) return false;
+        }
+        return true;
+    }
 
-    public static ItemInventory Read(uint item, bool hq) => NativeRetainers.ReadContainers(Containers, item, hq);
+    public static ItemInventory Read(uint item, bool hq, Dictionary<ItemKey, ulong> scratch) =>
+        NativeRetainers.ReadContainers(Containers, item, hq, includeSlots: false, scratch: scratch);
 
     public static IReadOnlyList<CargoSlot> Slots(bool saddlebags)
     {
-        var result = new List<CargoSlot>();
         var manager = InventoryManager.Instance();
         if (manager == null) throw new InvalidOperationException("Inventory is unavailable.");
-        InventoryType[] types = saddlebags ? Containers : [InventoryType.Inventory1, InventoryType.Inventory2, InventoryType.Inventory3, InventoryType.Inventory4];
+        var types = saddlebags ? Containers : CarriedPages;
+        var result = new List<CargoSlot>(types.Length * 35);
+        var items = Plugin.DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>();
         foreach (var type in types)
         {
             var page = manager->GetInventoryContainer(type);
@@ -52,7 +62,7 @@ internal static unsafe class NativeSaddlebags
             {
                 var slot = page->GetInventorySlot(index);
                 if (slot == null) throw new InvalidDataException("Cargo slot is unavailable.");
-                var item = Plugin.DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(slot->ItemId);
+                var item = items.GetRowOrDefault(slot->ItemId);
                 var movable = item.HasValue && !item.Value.IsUntradable && slot->SpiritbondOrCollectability == 0
                     && slot->GlamourId == 0 && (slot->Flags & ~InventoryItem.ItemFlags.HighQuality) == 0;
                 result.Add(new((uint)type, index, slot->ItemId, slot->IsHighQuality(), checked((uint)slot->Quantity), item?.StackSize ?? 1, movable));
@@ -61,16 +71,7 @@ internal static unsafe class NativeSaddlebags
         return result;
     }
 
-    public static bool Pending
-    {
-        get
-        {
-            var manager = InventoryManager.Instance();
-            if (manager == null) return true;
-            foreach (ref var entry in manager->PendingOperations) if (!entry.IsEmpty) return true;
-            return false;
-        }
-    }
+    public static bool Pending => NativeRetainers.HasPendingInventoryOperations;
 
     public static void Move(CargoMove move)
     {

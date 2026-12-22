@@ -2,6 +2,15 @@ import {priceBook} from './billing.mjs';
 import {attachControls,deliveryControl,finishControlledDelivery} from './delivery-control.mjs';
 const requestGrant=`EXISTS(SELECT 1 FROM transfer_grants g LEFT JOIN grant_modes m ON m.reader_id=g.reader_id AND m.source_id=g.source_id
  WHERE g.reader_id=o.reader_id AND g.source_id=o.source_id AND COALESCE(m.can_request,1)=1)`;
+const stockKey=item=>`${item.itemId}:${item.highQuality}`;
+function offerStock(items,reservations) {
+ const totals=new Map();
+ for(const order of JSON.parse(reservations))for(const line of order) {
+  const key=stockKey(line);
+  totals.set(key,(totals.get(key)??0)+line.quantity);
+ }
+ return items.map(i=>({itemId:i.itemId,highQuality:i.highQuality,published:i.quantity,reserved:totals.get(stockKey(i))??0}));
+}
 // Explicit reader grants authorize bounded requests, never arbitrary control of the publisher.
 export async function orders(request,env,path,credential,h) {
  const {reply,fail,body,label}=h, db=env.DB, now=new Date().toISOString();
@@ -67,25 +76,21 @@ export async function orders(request,env,path,credential,h) {
     (SELECT json_group_array(json(r.items)) FROM transfer_orders r WHERE r.source_id=transfer_offers.source_id AND r.state IN ('queued','active')) AS reservations
     FROM transfer_offers WHERE source_id=?`).bind(credential.source_id).first();
    if(!row)return reply({revision:0,enabled:0,label:'',peerId:'00000000-0000-0000-0000-000000000000',items:'[]',stock:[]});
-   const {reservations,...offer}=row, reserved=JSON.parse(reservations).flat();
-   return reply({...offer,stock:JSON.parse(row.items).map(i=>({itemId:i.itemId,highQuality:i.highQuality,published:i.quantity,
-    reserved:reserved.filter(r=>r.itemId===i.itemId&&r.highQuality===i.highQuality).reduce((a,r)=>a+r.quantity,0)}))});
+   const {reservations,...offer}=row;
+   return reply({...offer,stock:offerStock(JSON.parse(row.items),reservations)});
   }
   if(request.method==='PUT') {
    const x=await body(request),items=lines(x.items,true),peer=uuid(x.peerId),name=label(x.label);
    if(!Number.isInteger(x.revision)||x.revision<0||typeof x.enabled!=='boolean')fail(400,'Invalid offer.');
    // Updating stock while a reservation exists could count its cargo twice; refresh only after it finishes.
-   const r=await db.prepare(`INSERT INTO transfer_offers(source_id,revision,enabled,label,peer_id,items,updated_at)
-    SELECT ?,1,?,?,?,?,? WHERE ?=0 AND NOT EXISTS(SELECT 1 FROM transfer_orders WHERE source_id=? AND state IN ('queued','active'))
-    ON CONFLICT(source_id) DO UPDATE SET revision=revision+1,enabled=excluded.enabled,label=excluded.label,peer_id=excluded.peer_id,items=excluded.items,updated_at=excluded.updated_at
-    WHERE transfer_offers.revision=? AND NOT EXISTS(SELECT 1 FROM transfer_orders WHERE source_id=? AND state IN ('queued','active'))`)
-    .bind(credential.source_id,x.enabled?1:0,name,peer,JSON.stringify(items),now,x.revision,credential.source_id,x.revision,credential.source_id).run();
-   // Existing offers use UPDATE separately because INSERT's initial-revision guard intentionally excludes them.
-   if(!r.meta.changes) {
-    const u=await db.prepare(`UPDATE transfer_offers SET revision=revision+1,enabled=?,label=?,peer_id=?,items=?,updated_at=? WHERE source_id=? AND revision=?
-     AND NOT EXISTS(SELECT 1 FROM transfer_orders WHERE source_id=? AND state IN ('queued','active'))`).bind(x.enabled?1:0,name,peer,JSON.stringify(items),now,credential.source_id,x.revision,credential.source_id).run();
-    if(!u.meta.changes)fail(409,'Offer changed or has reserved stock. Finish or cancel queued requests first.');
-   }
+   const values=[x.enabled?1:0,name,peer,JSON.stringify(items),now];
+   const statement=x.revision===0
+    ? db.prepare(`INSERT INTO transfer_offers(source_id,revision,enabled,label,peer_id,items,updated_at)
+      SELECT ?,1,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM transfer_orders WHERE source_id=? AND state IN ('queued','active'))
+      ON CONFLICT(source_id) DO NOTHING`).bind(credential.source_id,...values,credential.source_id)
+    : db.prepare(`UPDATE transfer_offers SET revision=revision+1,enabled=?,label=?,peer_id=?,items=?,updated_at=? WHERE source_id=? AND revision=?
+      AND NOT EXISTS(SELECT 1 FROM transfer_orders WHERE source_id=? AND state IN ('queued','active'))`).bind(...values,credential.source_id,x.revision,credential.source_id);
+   if(!(await statement.run()).meta.changes)fail(409,'Offer changed or has reserved stock. Finish or cancel queued requests first.');
    return reply({ok:true});
   }
  }
@@ -99,22 +104,41 @@ export async function orders(request,env,path,credential,h) {
  if((path==='/v1/transfers/offers'||path==='/v1/transfers/shop')&&request.method==='GET') {
   const shop=path==='/v1/transfers/shop';
   const prices=await priceBook(db);
+  // Keep stock, reservations, permissions and availability in one D1 snapshot.
+  // A correlated aggregate avoids multiplying offers by the number of queued orders.
+  const fields=`o.source_id,o.label,o.revision,o.items,o.updated_at,s.state AS supplier_state,s.seen_at,
+   (SELECT json_group_array(json(r.items)) FROM transfer_orders r WHERE r.source_id=o.source_id AND r.state IN ('queued','active')) AS reservations`;
+  const from=`FROM transfer_offers o LEFT JOIN supplier_status s ON s.source_id=o.source_id`;
   const rows=shop&&credential.role!=='reader'
-   ? await db.prepare("SELECT o.*,NULL AS allowed_items,0 AS can_request FROM transfer_offers o WHERE o.enabled=1 AND (?='owner' OR o.source_id=?)").bind(credential.role,credential.source_id).all()
-   : await db.prepare('SELECT o.*,i.items AS allowed_items,COALESCE(m.can_request,1) AS can_request FROM transfer_offers o JOIN transfer_grants g ON g.source_id=o.source_id AND g.reader_id=? LEFT JOIN grant_items i ON i.reader_id=g.reader_id AND i.source_id=g.source_id LEFT JOIN grant_modes m ON m.reader_id=g.reader_id AND m.source_id=g.source_id WHERE o.enabled=1 AND (?=1 OR COALESCE(m.can_request,1)=1)').bind(credential.id,shop?1:0).all();
+   ? await db.prepare(`SELECT ${fields},NULL AS allowed_items,0 AS can_request ${from} WHERE o.enabled=1 AND (?='owner' OR o.source_id=?)`).bind(credential.role,credential.source_id).all()
+   : await db.prepare(`SELECT ${fields},i.items AS allowed_items,COALESCE(m.can_request,1) AS can_request ${from}
+      JOIN transfer_grants g ON g.source_id=o.source_id AND g.reader_id=?
+      LEFT JOIN grant_items i ON i.reader_id=g.reader_id AND i.source_id=g.source_id
+      LEFT JOIN grant_modes m ON m.reader_id=g.reader_id AND m.source_id=g.source_id
+      WHERE o.enabled=1 AND (?=1 OR COALESCE(m.can_request,1)=1)`).bind(credential.id,shop?1:0).all();
   const result=[];
   for(const o of rows.results) {
-   if(o.allowed_items!=null) {const allowed=JSON.parse(o.allowed_items);o.items=JSON.stringify(JSON.parse(o.items).filter(i=>allowed.some(a=>a.itemId===i.itemId&&a.highQuality===i.highQuality)));}
-   const reservations=(await db.prepare("SELECT items FROM transfer_orders WHERE source_id=? AND state IN ('queued','active')").bind(o.source_id).all()).results.flatMap(r=>JSON.parse(r.items));
-   const status=await db.prepare('SELECT state,seen_at FROM supplier_status WHERE source_id=?').bind(o.source_id).first();
-   const delivery={state:!status?'unknown':Date.parse(now)-Date.parse(status.seen_at)>150000?'unreachable':status.state,seenAt:status?.seen_at??null};
-   const stock=JSON.parse(o.items).map(i=>({itemId:i.itemId,highQuality:i.highQuality,published:i.quantity,reserved:reservations.filter(r=>r.itemId===i.itemId&&r.highQuality===i.highQuality).reduce((a,r)=>a+r.quantity,0)}));
-   result.push({canRequest:!!o.can_request,sourceId:o.source_id,label:o.label,revision:o.revision,priceRevision:prices.revision,prices:prices.items.filter(p=>JSON.parse(o.items).some(i=>i.itemId===p.itemId&&i.highQuality===p.highQuality)),updatedAt:o.updated_at,delivery,stock,items:JSON.parse(o.items).map(i=>({...i,quantity:Math.max(0,i.quantity-stock.find(s=>s.itemId===i.itemId&&s.highQuality===i.highQuality).reserved)}))});
+   const allowed=o.allowed_items==null?null:new Set(JSON.parse(o.allowed_items).map(stockKey));
+   const items=JSON.parse(o.items).filter(i=>allowed===null||allowed.has(stockKey(i)));
+   const visible=new Set(items.map(stockKey));
+   const delivery={state:!o.supplier_state?'unknown':Date.parse(now)-Date.parse(o.seen_at)>150000?'unreachable':o.supplier_state,seenAt:o.seen_at??null};
+   const stock=offerStock(items,o.reservations);
+   result.push({canRequest:!!o.can_request,sourceId:o.source_id,label:o.label,revision:o.revision,priceRevision:prices.revision,
+    prices:prices.items.filter(p=>visible.has(stockKey(p))),updatedAt:o.updated_at,delivery,stock,
+    items:items.map((i,index)=>({...i,quantity:Math.max(0,i.quantity-stock[index].reserved)}))});
   }
   return reply(result);
  }
  if(path==='/v1/transfers/orders') {
   if(request.method==='GET') {
+   // Ten-second publisher polls need recent states for the timeline and open
+   // requests for dispatch. Detailed receipts and event histories are loaded
+   // by the activity view, and recovery always fetches a fresh control first.
+   if(credential.role==='publisher'&&new URL(request.url).searchParams.get('poll')==='1') {
+    const rows=await db.prepare(`SELECT id,source_id,reader_id,host_peer,guest_peer,recipient,items,state,created_at,guest_seen,NULL AS receipt
+     FROM transfer_orders WHERE source_id=? ORDER BY created_at DESC LIMIT 100`).bind(credential.source_id).all();
+    return reply(rows.results.map(view));
+   }
    const rows=credential.role==='publisher'?await db.prepare('SELECT * FROM transfer_orders WHERE source_id=? ORDER BY created_at DESC LIMIT 100').bind(credential.source_id).all()
     :await db.prepare('SELECT * FROM transfer_orders WHERE reader_id=? ORDER BY created_at DESC LIMIT 100').bind(credential.id).all();
    return reply(await attachControls(db,rows.results,view));

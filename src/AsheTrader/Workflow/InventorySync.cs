@@ -13,6 +13,8 @@ internal sealed record InventorySyncRequest(Guid Id, List<uint> ItemIds);
 public sealed partial class WorkflowService
 {
     private SettingsFileStore inventorySyncFile = null!;
+    private Task<string?>? inventoryWrite;
+    private PrivateInventoryCache? pendingInventorySave;
     private PeerRoster? savedRemoteRoster;
     private ItemSearchSource? savedRemoteInventory;
     private AllaganItemSearch? inventorySender;
@@ -24,7 +26,7 @@ public sealed partial class WorkflowService
     private int inventorySendOffset;
     private int inventorySendSequence;
     private long nextInventorySync;
-    private long nextInventorySend;
+    private long nextInventorySend, inventoryKeepalive;
     private long inventoryProgressAt;
     private uint[]? inventoryCatalog;
     public DateTimeOffset? RemoteInventorySyncedAt => savedRemoteInventory?.RetrievedAt;
@@ -49,13 +51,34 @@ public sealed partial class WorkflowService
     }
     private void SaveInventorySync()
     {
-        if (!inventorySyncFile.TrySave(JsonConvert.SerializeObject(new PrivateInventoryCache(savedRemoteRoster, savedRemoteInventory)), out var failure))
+        // Only detached snapshots cross threads. Coalesce roster changes while
+        // writing the previous snapshot, keeping the file's conflict checks serialized.
+        pendingInventorySave = new(savedRemoteRoster, savedRemoteInventory);
+        UpdateInventoryWrite();
+    }
+    private void UpdateInventoryWrite(bool flush = false)
+    {
+        if (inventoryWrite is { IsCompleted: false } && !flush) return;
+        if (inventoryWrite?.GetAwaiter().GetResult() is { } failure)
             InventorySyncStatus = "Inventory is available for this session, but could not be saved: " + failure;
+        inventoryWrite = null;
+        if (pendingInventorySave is not { } snapshot) return;
+        pendingInventorySave = null;
+        var file = inventorySyncFile;
+        inventoryWrite = Task.Run<string?>(() =>
+        {
+            try { return file.TrySave(JsonConvert.SerializeObject(snapshot), out var error) ? null : error; }
+            catch (Exception ex) { return ex.Message; }
+        });
+        if (flush) UpdateInventoryWrite(true);
     }
     private void ClearInventorySync()
     {
         savedRemoteInventory = null; inventoryReceiver = null; inventorySender = null;
-        inventorySyncFile.TrySave("null", out _);
+        pendingInventorySave = null;
+        UpdateInventoryWrite(true); // An earlier snapshot must never restore forgotten data.
+        if (!inventorySyncFile.TrySave("null", out var reason))
+            InventorySyncStatus = "Could not clear the previous offline inventory file: " + reason;
         CancelItemSearch(); remoteSearchSource = null; PublishItemSearch();
     }
     private uint[] InventoryCatalog() => inventoryCatalog ??= Plugin.DataManager.GetExcelSheet<Item>()
@@ -86,7 +109,7 @@ public sealed partial class WorkflowService
                 if (!current.HasValue) RemoteRoster = savedRemoteRoster;
             }
             if (!current.HasValue || RemoteRoster is not { ProtocolVersion: >= 2 }) return;
-            if (now >= nextInventorySync && inventoryReceiver == null)
+            if (now >= nextInventorySync && inventoryReceiver == null && peer.HasBackgroundCapacity)
             {
                 var ids = InventoryCatalog();
                 inventoryRequestId = Guid.NewGuid(); inventoryConnection = current;
@@ -97,17 +120,21 @@ public sealed partial class WorkflowService
             }
             // Read at most one IPC per frame; sending is paced independently of native game work.
             if (inventorySender is { Complete: false }) inventorySender.Step();
-            if (inventorySender is { } sender && now >= nextInventorySend)
+            if (inventorySender is { } sender && now >= nextInventorySend
+                && (sender.Complete || sender.Results.Count - inventorySendOffset >= SearchPageSize || now >= inventoryKeepalive)
+                && CanSendCachePage("inventory-sync-result", now))
             {
-                var page = sender.Results.Skip(inventorySendOffset).Take(SearchPageSize).ToList();
+                var page = sender.Results.Skip(inventorySendOffset).Take(Math.Min(SearchPageSize, MaxSearchLocations - inventorySendOffset)).ToList();
                 var end = inventorySendOffset + page.Count;
                 var capped = end >= MaxSearchLocations;
                 var done = capped || sender.Complete && end == sender.Results.Count;
                 var warnings = sender.Warnings.Take(62).Select(x => x.Length > 300 ? x[..300] : x).ToList();
-                if (capped) warnings.Add("Private inventory snapshot reached its result limit.");
+                var truncated = capped && (!sender.Complete || end < sender.Results.Count);
                 Send("inventory-sync-result", new ItemSearchPacket(inventorySendId, inventorySendSequence++, done,
-                    sender.Error, warnings, sender.RetrievedAt, sender.CheckedItems, sender.TotalItems, page));
-                inventorySendOffset = end; nextInventorySend = now + (page.Count > 0 ? 100 : 1000);
+                    truncated ? "Private inventory snapshot exceeded its result limit." : sender.Error,
+                    warnings, sender.RetrievedAt, sender.CheckedItems, sender.TotalItems, page));
+                inventorySendOffset = end; nextInventorySend = now + CachePageInterval(100);
+                inventoryKeepalive = now + 1000;
                 if (done) inventorySender = null;
             }
             if (inventoryReceiver != null && now - inventoryProgressAt > 30_000)
@@ -134,6 +161,7 @@ public sealed partial class WorkflowService
                     throw new InvalidDataException("Invalid inventory sync request.");
                 inventorySender = new(request.ItemIds, plugin.Config.Characters, registeredOwnersOnly: true);
                 inventorySendId = request.Id; inventorySendOffset = inventorySendSequence = 0; nextInventorySend = 0;
+                inventoryKeepalive = Environment.TickCount64 + 1000;
             }
             else
             {

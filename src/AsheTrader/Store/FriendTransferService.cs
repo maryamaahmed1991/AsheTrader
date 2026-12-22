@@ -57,9 +57,7 @@ internal sealed partial class FriendTransferService : IDisposable
     private StoreAccess? browsing;
     private StoreCacheReader? cache;
     private SavedTransferJob? publishing;
-    private int publishIndex;
     private long publishRevision;
-    private readonly List<StoreStockItem> publishItems=[];
     public FriendOffer[] Offers {get;private set;}=[];
     public FriendOrder[] IncomingOrders {get;private set;}=[];
     public FriendOrder[] RequestedOrders {get;private set;}=[];
@@ -146,15 +144,25 @@ internal sealed partial class FriendTransferService : IDisposable
         if(Busy)return;
         var previous=browsing;
         browsing=access??browsing??plugin.Store.Readers.FirstOrDefault();var selected=browsing;
+        var orderAccess = selected ?? plugin.Store.Publisher;
+        var owner = plugin.Store.Owner;
         if(previous!=selected){Offers=[];RequestedOrders=[];RequestedOrdersUrl="";OffersUpdatedAt=null;OffersError="";}
         Start(async()=>
         {
             try {
-            var offers=selected==null?Array.Empty<FriendOffer>():await api.Offers(selected,lifetime.Token);
-            var orders=selected!=null?await api.Orders(selected,lifetime.Token):plugin.Store.Publisher is {} p?await api.Orders(p,lifetime.Token):[];
-            var owner=plugin.Store.Owner;
-            var grants=owner!=null?await api.Grants(owner,lifetime.Token):[];
-            return ()=>{Offers=offers;OffersUpdatedAt=DateTimeOffset.UtcNow;OffersError="";if(selected?.Role=="reader"){RequestedOrders=orders;RequestedOrdersUrl=selected.Url;}else if(selected==null||selected.Role=="publisher") IncomingOrders=orders;Grants=grants;GrantsOwner=owner;Status="Shop refreshed. Quantities exclude existing reservations.";};
+                var offers = selected == null ? Task.FromResult<FriendOffer[]>([]) : api.Offers(selected, lifetime.Token);
+                var orders = orderAccess == null ? Task.FromResult<FriendOrder[]>([]) : api.Orders(orderAccess, lifetime.Token);
+                var grants = owner == null ? Task.FromResult<FriendGrant[]>([]) : api.Grants(owner, lifetime.Token);
+                await Task.WhenAll(offers, orders, grants).ConfigureAwait(false);
+                return () =>
+                {
+                    if (selected != browsing) return;
+                    Offers = offers.Result; OffersUpdatedAt = DateTimeOffset.UtcNow; OffersError = "";
+                    if (selected?.Role == "reader") { RequestedOrders = orders.Result; RequestedOrdersUrl = selected.Url; }
+                    else if (selected == null || selected.Role == "publisher") IncomingOrders = orders.Result;
+                    Grants = grants.Result; GrantsOwner = owner;
+                    Status = "Shop refreshed. Quantities exclude existing reservations.";
+                };
             } catch { return ()=> OffersError="Could not refresh this store. Showing the last loaded stock; retry before placing a request."; }
         });
     }
@@ -233,7 +241,7 @@ internal sealed partial class FriendTransferService : IDisposable
         var template=settings.Template;
         Start(async()=>
         {
-            var orders=await api.Orders(publisher,lifetime.Token);
+            var orders=await api.PollOrders(publisher,lifetime.Token);
             if(orders.Any(o=>o.State is "queued" or "active"))return ()=>
             {
                 automaticPublication=false;nextStockRefresh=Environment.TickCount64+60_000;
@@ -244,11 +252,8 @@ internal sealed partial class FriendTransferService : IDisposable
             {
                 if((!settings.AutoRefreshStock&&!manualCountRefresh)||plugin.Store.Publisher!=publisher||offer is not {Enabled:1}||offer.PeerId!=plugin.Config.Workflow.PeerId)
                 {automaticPublication=false;return;}
-                var local=plugin.Config.Characters.Select(c=>c.ContentId).ToHashSet();
-                if(template.ItemDefinitions.Any(d=>d.Sources.Count==0||d.Sources.Any(id=>!local.Contains(id))))
-                    throw new InvalidOperationException("A published provider is missing from this PC. Review and publish the provider selection.");
                 publishing=JsonConvert.DeserializeObject<SavedTransferJob>(JsonConvert.SerializeObject(template))!;
-                publishingAccess=publisher;publishRevision=offer.Revision;publishIndex=0;publishItems.Clear();BeginCache();
+                publishingAccess=publisher;publishRevision=offer.Revision;BeginCache();
                 StockRefreshStatus="Refreshing published stock from Allagan Tools…";
             };
         });
@@ -276,14 +281,21 @@ internal sealed partial class FriendTransferService : IDisposable
         if(copy.ItemDefinitions.Count()>50||copy.Meeting.AetheryteId==0||copy.Meeting.TerritoryId==0)throw new InvalidOperationException("Choose a meeting point and at most 50 items.");
         automaticPublication=false;publishingAccess=publisher;
         settings.Enabled=false;Save();
-        Start(async()=>{var existing=await api.Offer(publisher,lifetime.Token);return ()=>{publishing=copy;publishRevision=existing?.Revision??0;publishIndex=0;publishItems.Clear();BeginCache();};});
+        Start(async()=>{var existing=await api.Offer(publisher,lifetime.Token);return ()=>{publishing=copy;publishRevision=existing?.Revision??0;BeginCache();};});
     }
     private void BeginCache()
     {
-        var d=publishing!.ItemDefinitions.ElementAt(publishIndex);
-        var item=Plugin.DataManager.GetExcelSheet<Item>().GetRowOrDefault(d.ItemId);
-        if(item==null||item.Value.IsUntradable)throw new InvalidOperationException("Delivery profiles require tradable items.");
-        cache=new(plugin.Config.Characters.Where(c=>d.Sources.Contains(c.ContentId)),new Dictionary<uint,string>{{d.ItemId,item.Value.Name.ToString()}},new string('0',64));
+        var definitions = publishing!.ItemDefinitions.ToArray();
+        var scan = new SupplyStockScan(definitions);
+        var sheet = Plugin.DataManager.GetExcelSheet<Item>();
+        var names = new Dictionary<uint, string>();
+        foreach (var id in definitions.Select(d => d.ItemId).Distinct())
+        {
+            var item = sheet.GetRowOrDefault(id);
+            if (item == null || item.Value.IsUntradable) throw new InvalidOperationException("Delivery profiles require tradable items.");
+            names[id] = item.Value.Name.ToString();
+        }
+        cache = new(plugin.Config.Characters, names, scan);
     }
     public void Request(FriendOffer offer,ulong recipientId,StoreStockItem[] items,bool enableAutoRetainerAfterRequest=false)
     {
@@ -406,14 +418,7 @@ internal sealed partial class FriendTransferService : IDisposable
                     if(automaticPublication){automaticPublication=false;StockRefreshStatus=warning;ScheduleStockRefresh();}else Error=warning;
                     return;
                 }
-                var d=publishing!.ItemDefinitions.ElementAt(publishIndex);
-                var stock=reader.Results.SelectMany(r=>r.Items).Where(i=>i.HighQuality==d.HighQuality).ToArray();
-                var total=stock.Aggregate(0UL,(sum,i)=>checked(sum+i.Quantity));
-                // Subtract once across the selected providers. The service separately subtracts request reservations.
-                var surplus=SupplyStockPolicy.PublishableQuantity(total,d.SourceHoldQuantity);
-                if(surplus>0)publishItems.Add(new(d.ItemId,stock[0].Name,d.HighQuality,surplus));
-                if(++publishIndex<publishing.ItemDefinitions.Count()){BeginCache();return;}
-                var snapshot=publishing;publishing=null;var items=publishItems.ToArray();var access=publishingAccess!;
+                var snapshot=publishing!;publishing=null;var items=reader.PublishedSupply();var access=publishingAccess!;
                 if(automaticPublication)
                 {
                     if((!settings.AutoRefreshStock&&!manualCountRefresh)||plugin.Store.Publisher!=access)
@@ -463,10 +468,10 @@ internal sealed partial class FriendTransferService : IDisposable
                 {settings.Recovery.PendingClaimId=null;Save();}
                 if(plugin.Workflow.FriendDeliveryFinished)
                 {
+                    if(Environment.TickCount64<nextPoll)return;
                     var receipt=TradeHistoryProjection.Create(plugin.Workflow.Run!);var access=Access();
                     // The complete movement log stays on the supplier. Hosted receipts retain item totals and outcome.
                     receipt.Movements=[];receipt.Notes=receipt.Notes.TakeLast(10).ToList();
-                    if(Environment.TickCount64<nextPoll)return;
                     nextPoll=Environment.TickCount64+5000;
                     SetDeliveryWait("Publishing the final delivery receipt and settling its reservation…");
                     Start(async()=>{await api.Finish(access,active.Id,JsonConvert.SerializeObject(receipt),lifetime.Token);return ()=>{plugin.Workflow.ReleaseFriendDelivery();settings.Active=null;Save();DeliveryWaitReason="";Status="Friend delivery recorded in Past Trades.";nextStockRefresh=Environment.TickCount64+60_000;};},true);
@@ -480,11 +485,16 @@ internal sealed partial class FriendTransferService : IDisposable
             }
             if(plugin.Workflow.FriendDeliveryTransportReady)
                 DeliveryWaitReason="";
+            // Presence is only needed to make a queued request claimable. Once claimed,
+            // the live mailbox and cloud control handle progress, cancellation and the
+            // final receipt. A late heartbeat must not replace that newer control state.
+            if (active.State != "queued") return;
             if(Environment.TickCount64<nextPoll)return;nextPoll=Environment.TickCount64+5000;
-            if(active.State=="queued"&&!plugin.Workflow.CanStartFriendDelivery)return;
+            if(!plugin.Workflow.CanStartFriendDelivery)return;
             var guestAccess=Access();
             Start(async()=>{var latest=await api.Presence(guestAccess,active.Id,lifetime.Token);return ()=>
             {
+                if(settings.Active?.Id!=active.Id||settings.Active.State!="queued"||latest.Id!=active.Id||latest.State=="queued")return;
                 settings.Active=latest;Save();
                 if(latest.State=="completed"&&plugin.Workflow.FriendWorkerIdle)
                 {
@@ -514,7 +524,7 @@ internal sealed partial class FriendTransferService : IDisposable
             var generation=stopGeneration;var peerId=plugin.Config.Workflow.PeerId;
             Start(async()=>
             {
-                var orders=await api.Orders(publisher,lifetime.Token);
+                var orders=await api.PollOrders(publisher,lifetime.Token);
                 var interrupted=orders.FirstOrDefault(o=>o.HostPeer==peerId&&o.State=="active");
                 if(interrupted!=null)return ()=>
                 {
@@ -539,7 +549,7 @@ internal sealed partial class FriendTransferService : IDisposable
             },true);
         }
         if(!Busy&&settings.AutoRefreshStock&&settings.Template!=null&&settings.PendingTemplate==null&&
-           plugin.Store.Publisher!=null&&plugin.Workflow.CanStartFriendDelivery&&Environment.TickCount64>=nextStockRefresh)
+           Environment.TickCount64>=nextStockRefresh&&plugin.Store.Publisher!=null&&plugin.Workflow.CanStartFriendDelivery)
             RefreshPublishedStock();
     }
     private void UpdateSupplierStatus()

@@ -8,7 +8,7 @@ public sealed partial class WorkflowService
 
     public bool CanConfirmFriendDeliveryNotStarted(FriendOrder order) => journalHealthy
         && Settings.PeerId == order.HostPeer && Run?.FriendRequestId != order.Id
-        && !workerRecords.Values.Any(w => w.Command.JobId == order.Id);
+        && workerIndex.ForJob(order.Id).Count == 0;
 
     public void StopCloudDeliveryLocally(FriendOrder order)
     {

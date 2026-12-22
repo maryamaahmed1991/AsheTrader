@@ -4,6 +4,18 @@ Dalamud API 15 / .NET 10 plugin for two-account item transfers between game inst
 
 This is a development build with automated coverage for planning, journals, LAN transport and coordinator behavior. The new fuel queue still needs in-game validation of supplier travel, purchases and repeated deposits. The development agent has not performed live game actions.
 
+## Version 0.13.1.0 — Performance across transfers, shops and Ledger
+
+Update both clients for the faster paired workflow and private sync. Existing jobs and store settings carry over. This release requires no database migration.
+
+- Direct transfers can reuse the previous verified trade in either direction when the carried items and free slots are known. The next offer still gets a live preview and a receiving-space check. Missing evidence, recovery, packed cargo, relay capacity planning and tight bags keep the inspection path.
+- Multi-item planning reuses complete character and retainer reads for up to 30 seconds within a discovery pass. My Stock scans each selected provider once per refresh and still applies each item's own provider rules, quality, Hold and reservations.
+- Retainer windows advance on a ready roster. Fuel purchases can count the time spent waiting for an exact receipt toward the next input interval. Uncertain inventory or credits still trigger the existing safeguards.
+- Ledger replay validates the changed containers against their previous balances. Paired clients fetch the next observation after the previous save completes. Inventory, search and Ledger use separate limits on outstanding pages so one large download cannot take over the connection.
+- Activity, Ledger, Transfers and Stores reuse unchanged results. The shop batches availability and invoice queries and sends less data on background polls.
+
+For a timing check, run a multi-item transfer with room on the receiver and copy diagnostics after several windows. Compare `gapSinceSettlementMs` and `readyRoundTripMs` with a previous run on the same clients. `skippedRemoteInspects` shows when the verified inventory path ran. Game loading, network latency and the server's trade confirmation time still affect the result.
+
 ## Version 0.13.0.1 — Faster consecutive shop trades
 
 Providers finish the requested stock already in their bags before returning for more. Running out of one item leaves the other carried items in the visit. The receiver can make space independently. Personal Holds, item quality, and remaining order quantities still limit each offer.

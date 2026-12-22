@@ -4,24 +4,26 @@ namespace AsheTrader.Workflow;
 
 public sealed partial class WorkflowService
 {
-    // Only the supplier coordinates a store delivery. Its inventory stays in process,
-    // tied to one send command. It is never written into either journal or sent to the shop.
-    private (Guid Command, long At, IReadOnlyDictionary<ItemKey, ulong> Counts)? settledSupplier;
+    // Full bag contents stay in process. For a remote sender the existing verified
+    // receipt only proves counts for the exact item/quality lines just traded.
+    private (Guid Command, long At, IReadOnlyDictionary<ItemKey, ulong>? Counts)? localSettlement;
 
     private void TryUseSettledVisitInventory(PreparedVisit next, PendingCommand[] settled)
     {
-        var snapshot = settledSupplier;
-        settledSupplier = null;
+        var snapshot = localSettlement;
+        localSettlement = null;
         var run = Run!;
-        if (run.FriendRequestId is not { } order || order != run.Job.Definition.Id
+        var order = run.Job.Definition.Id;
+        var localSender = next.SenderPeerId == Settings.PeerId;
+        if (run.FriendRequestId.HasValue && (run.FriendRequestId != order || !localSender)
             || run.Paused || run.TradeRecovery != null || next.Recovering
-            || next.SenderPeerId != Settings.PeerId || settled.Length != 2
+            || settled.Length != 2
             || next.Sender.Stage != VisitPreparationStage.FinalInspect
             || next.Receiver.Stage != VisitPreparationStage.FinalInspect
-            || snapshot is not { } supplier) return;
+            || snapshot is not { } local) return;
 
         var now = Environment.TickCount64;
-        if (now - supplier.At is < 0 or > 5000) return;
+        if (now - local.At is < 0 or > 5000) return;
         bool Live(PendingCommand pending, WorkerCommandKind kind, Guid peer, ulong character, ulong partner) =>
             pending.PeerId == peer && pending.Command.Kind == kind && pending.Command.JobId == order
             && pending.Command.Operation.CharacterId == character && pending.Command.Partner?.ContentId == partner
@@ -32,27 +34,33 @@ public sealed partial class WorkflowService
 
         var send = Array.Find(settled, p => Live(p, WorkerCommandKind.SendBatch, next.SenderPeerId, next.SenderId, next.ReceiverId));
         var receive = Array.Find(settled, p => Live(p, WorkerCommandKind.ReceiveBatch, next.ReceiverPeerId, next.ReceiverId, next.SenderId));
-        if (send?.Command.Id != supplier.Command || receive?.Response?.SettledFreeBagSlots is not { } free
+        if (send == null || receive?.Response?.SettledFreeBagSlots is not { } free
+            || local.Command != (localSender ? send : receive).Command.Id
             || free is < TradePlanner.MaxItemSlots or > 140) return;
 
+        var counts = localSender ? local.Counts : send.Response!.TradeItems
+            .ToDictionary(i => new ItemKey(i.ItemId, i.HighQuality), i => (ulong)i.CurrentQuantity.GetValueOrDefault());
+        if (counts == null) return;
         // With five physical slots free, even a trade with no stack merges fits.
-        // At the bag boundary we need the exact per-item merge/overflow inspection.
+        // Relays also need exact merge room and saddlebag capacity to plan their next pickup.
         foreach (var line in next.Lines)
         {
             var item = run.VisitItems[line.ItemIndex];
             if (line.StackSize == 0 || item.PackedCargo.GetValueOrDefault(next.SenderId) != 0
                 || item.PackedCargo.GetValueOrDefault(next.ReceiverId) != 0
-                || !supplier.Counts.TryGetValue(new(item.Definition.ItemId, item.Definition.HighQuality), out var count)
+                || item.Journal!.Plan.Allocations.Any(a => a.Legs.Count == 2
+                    && (a.Legs[0].ReceiverId == next.SenderId || a.Legs[0].ReceiverId == next.ReceiverId))
+                || !counts.TryGetValue(new(item.Definition.ItemId, item.Definition.HighQuality), out var count)
                 || count is 0 or > uint.MaxValue) return;
         }
         foreach (var line in next.Lines)
         {
             var item = run.VisitItems[line.ItemIndex].Definition;
-            line.SenderBagQuantity = (uint)supplier.Counts[new(item.ItemId, item.HighQuality)];
+            line.SenderBagQuantity = (uint)counts[new(item.ItemId, item.HighQuality)];
             line.ReceiverFreeBagSlots = free;
             line.ReceiverBagCapacity = (uint)Math.Min(uint.MaxValue, (ulong)free * line.StackSize);
         }
         next.Sender.Stage = next.Receiver.Stage = VisitPreparationStage.Ready;
-        RecordDiagnostic($"Shop continuation using verified settlement inventory; items={next.Lines.Count}; freeSlots={free}; skippedRemoteInspects={next.Lines.Count}");
+        RecordDiagnostic($"Trade continuation using verified settlement inventory; items={next.Lines.Count}; freeSlots={free}; skippedRemoteInspects={next.Lines.Count}");
     }
 }

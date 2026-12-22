@@ -11,6 +11,15 @@ internal sealed partial class StorePanel
     private Guid selectedOrder;
     private string orderFilter = "";
     private int orderStateFilter;
+    private readonly SnapshotView<(FriendOrder[] Orders, string Search, int State), FriendOrder[]> orderResults = new(static key =>
+    {
+        var term = key.Search.Trim();
+        if (key.State == 0 && term.Length == 0) return key.Orders;
+        return key.Orders.Where(o => (key.State == 0 || key.State == 1 && o.State is "queued" or "active"
+                || key.State == 2 && o.State == "completed" || key.State == 3 && o.State == "cancelled")
+            && (term.Length == 0 || $"{o.Recipient.Name}@{o.Recipient.World} {o.Id}".Contains(term, StringComparison.OrdinalIgnoreCase)
+                || o.Items.Any(i => i.Name.Contains(term, StringComparison.OrdinalIgnoreCase)))).ToArray();
+    });
     private long nextOrderRefresh;
     private int orderDetailView;
     private int orderHistoryPage;
@@ -95,10 +104,7 @@ internal sealed partial class StorePanel
             if (ImGui.Combo("##OrderState", ref orderStateFilter, "All orders\0In progress\0Finished\0Cancelled\0")) orderPage = 0;
             TraderStyle.Tooltip("Filter delivery status"); ImGui.EndTable();
         }
-        var filtered = orderRows.Where(o => (orderStateFilter == 0 || orderStateFilter == 1 && o.State is "queued" or "active"
-                || orderStateFilter == 2 && o.State == "completed" || orderStateFilter == 3 && o.State == "cancelled")
-            && (string.IsNullOrWhiteSpace(orderFilter) || $"{o.Recipient.Name}@{o.Recipient.World} {o.Id}".Contains(orderFilter.Trim(), StringComparison.OrdinalIgnoreCase)
-                || o.Items.Any(i => i.Name.Contains(orderFilter.Trim(), StringComparison.OrdinalIgnoreCase)))).ToArray();
+        var filtered = orderResults.Get((orderRows, orderFilter, orderStateFilter));
         if (filtered.Length == 0)
         { TraderStyle.EmptyState("No matching orders", service.Busy || plugin.Billing.Busy ? "Loading deliveries…" : "Requests appear here after reserving stock. Try another filter or refresh."); return; }
         TraderStyle.Pagination("OrderPages", filtered.Length, 20, ref orderPage);
@@ -125,7 +131,7 @@ internal sealed partial class StorePanel
                         : presentation.State == ActivityState.Waiting ? TraderStyle.Muted : TraderStyle.Accent);
                 else
                 {
-                    var outcome = ReadOrderReceipt(order)?.Outcome;
+                    var outcome = ReadReceipt(order.Receipt)?.Outcome;
                     TraderStyle.Badge(FriendDeliveryPresentation.OrderLabel(order.State, outcome),
                         order.State == "cancelled" || order.State == "completed" && outcome == "Ended" ? TraderStyle.Muted
                             : order.State == "completed" ? TraderStyle.Success : TraderStyle.Accent);
@@ -159,16 +165,15 @@ internal sealed partial class StorePanel
         TraderStyle.NextAction("Help"); StoreHelp("OrdersHelp", "Following an order", "Stock is reserved when a request is accepted. Saved progress shows confirmed deliveries, including partial deliveries. History records recovery and stop acknowledgments. Only confirmed amounts in the final receipt can be invoiced; unverified movement is excluded.");
     }
 
-    private TradeReceipt? ReadOrderReceipt(FriendOrder order)
+    // Snapshot strings already have stable identities. Avoid hashing the full
+    // JSON body for every visible order, and release it when the response expires.
+    private sealed record ParsedReceipt(TradeReceipt? Value);
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<string, ParsedReceipt> receipts = new();
+    private TradeReceipt? ReadReceipt(string? json) => json == null ? null : receipts.GetValue(json, static body =>
     {
-        if (order.Receipt is not { } json) return null;
-        if (receiptCache.TryGetValue(json, out var receipt)) return receipt;
-        if (receiptCache.Count >= 100) receiptCache.Clear();
-        try { receipt = Newtonsoft.Json.JsonConvert.DeserializeObject<TradeReceipt>(json, new Newtonsoft.Json.JsonSerializerSettings() { MaxDepth = 32, TypeNameHandling = Newtonsoft.Json.TypeNameHandling.None }); }
-        catch (Newtonsoft.Json.JsonException) { receipt = null; }
-        receiptCache[json] = receipt;
-        return receipt;
-    }
+        try { return new(Newtonsoft.Json.JsonConvert.DeserializeObject<TradeReceipt>(body, new Newtonsoft.Json.JsonSerializerSettings() { MaxDepth = 32, TypeNameHandling = Newtonsoft.Json.TypeNameHandling.None })); }
+        catch (Newtonsoft.Json.JsonException) { return new(null); }
+    }).Value;
 
     private FriendDeliveryPresentation? CurrentOrderPresentation(FriendOrder order)
     {
@@ -200,11 +205,11 @@ internal sealed partial class StorePanel
         var billing = plugin.Billing;
         var issued = incomingHistory && billing.Current ? billing.Invoices.FirstOrDefault(i => i.RequestIds.Contains(order.Id)) : null;
         var owed = !incomingHistory ? plugin.OwedInvoices.Snapshot?.Items.FirstOrDefault(i => i.RequestIds.Contains(order.Id)) : null;
-        var listing = issued == null ? null : billing.Listings.Where(l => l.InvoiceId == issued.Id && l.State != "cancelled").OrderByDescending(l => l.CreatedAt).FirstOrDefault();
+        var listing = issued == null ? null : latestListings.Get(billing.Listings).GetValueOrDefault(issued.Id);
         var paid = issued?.Paid == true || owed?.Paid == true;
         var paymentReady = listing?.State == "created" || owed?.Payment?.State == "created";
         var invoiced = issued != null || owed != null;
-        var receipt = ReadOrderReceipt(order);
+        var receipt = ReadReceipt(order.Receipt);
         var ended = order.State == "completed" && receipt?.Outcome == "Ended";
         var stopping = order.State == "active" && order.Control?.StopRequestedAt != null;
         TraderStyle.Section($"{order.Recipient.Name}@{order.Recipient.World}",

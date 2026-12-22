@@ -33,7 +33,7 @@ internal sealed class RetainerTransferConfirmation
         this.deposit = deposit;
     }
 
-    public bool Observe(long now, IReadOnlyDictionary<ItemKey, ulong> bags, IReadOnlyDictionary<ItemKey, ulong> retainer)
+    public bool Observe(long now, Dictionary<ItemKey, ulong> bags, Dictionary<ItemKey, ulong> retainer)
     {
         ArgumentNullException.ThrowIfNull(bags);
         ArgumentNullException.ThrowIfNull(retainer);
@@ -58,6 +58,14 @@ internal sealed class RetainerTransferConfirmation
 
     public long ElapsedMilliseconds(long now) => Math.Max(0, now - startedAt);
 
+    internal static bool SameInventory(Dictionary<ItemKey, ulong>? previous, Dictionary<ItemKey, ulong> current)
+    {
+        if (previous == null || previous.Count != current.Count) return false;
+        foreach (var (item, count) in previous)
+            if (!current.TryGetValue(item, out var observed) || count != observed) return false;
+        return true;
+    }
+
     public void Suspend(long elapsed)
     {
         if (elapsed < 0) throw new ArgumentOutOfRangeException(nameof(elapsed));
@@ -67,21 +75,20 @@ internal sealed class RetainerTransferConfirmation
         matchingObservations = 0;
     }
 
-    private bool MatchesDelta(IReadOnlyDictionary<ItemKey, ulong> before, IReadOnlyDictionary<ItemKey, ulong> after, bool increase)
+    private bool MatchesDelta(Dictionary<ItemKey, ulong> before, Dictionary<ItemKey, ulong> after, bool increase)
     {
-        foreach (var key in before.Keys.Union(after.Keys).Append(item).Distinct())
-        {
-            var oldValue = before.GetValueOrDefault(key);
-            var newValue = after.GetValueOrDefault(key);
-            if (key != item)
-            {
-                if (oldValue != newValue) return false;
-            }
-            else if (increase
-                ? newValue < oldValue || newValue - oldValue != quantity
-                : oldValue < newValue || oldValue - newValue != quantity)
-                return false;
-        }
+        // Most observations are still waiting for the target stack to change.
+        // Check it first, then prove that no other stack changed or appeared.
+        var oldValue = before.GetValueOrDefault(item);
+        var newValue = after.GetValueOrDefault(item);
+        if (increase
+            ? newValue < oldValue || newValue - oldValue != quantity
+            : oldValue < newValue || oldValue - newValue != quantity)
+            return false;
+        foreach (var (key, value) in before)
+            if (key != item && after.GetValueOrDefault(key) != value) return false;
+        foreach (var (key, value) in after)
+            if (key != item && value != 0 && !before.ContainsKey(key)) return false;
         return true;
     }
 }

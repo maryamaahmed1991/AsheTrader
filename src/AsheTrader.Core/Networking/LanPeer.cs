@@ -25,6 +25,15 @@ public sealed class LanPeer : IDisposable
     /// <summary>True while hosting, connecting, or connected; false until explicitly started.</summary>
     public bool IsEnabled { get { lock (gate) return current != null; } }
     public bool IsConnected { get { lock (gate) return current?.Session is { Connected: true }; } }
+    // Background caches share the same channel with command, stop and heartbeat messages.
+    internal bool HasBackgroundCapacity
+    {
+        get
+        {
+            lock (gate) return current?.Session is { Connected: true } session
+                && session.Outgoing.Reader.Count < QueueCapacity / 4;
+        }
+    }
     /// <summary>
     /// A new identity for every installed socket session, including reconnects by the same
     /// remote peer. Consumers must observe this as well as IsConnected: disconnect and

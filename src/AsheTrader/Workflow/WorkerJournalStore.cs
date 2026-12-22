@@ -3,6 +3,37 @@ using Newtonsoft.Json;
 
 namespace AsheTrader.Workflow;
 
+/// <summary>Session indexes over the same durable records. A failed save never clears a trade blocker.</summary>
+internal sealed class WorkerRecordIndex
+{
+    private readonly Dictionary<Guid, List<WorkerRecord>> jobs = [];
+    private readonly Dictionary<Guid, Guid> unresolved = [];
+
+    public void Add(WorkerRecord record)
+    {
+        var job = record.Command.JobId;
+        if (!jobs.TryGetValue(job, out var records)) jobs.Add(job, records = []);
+        records.Add(record);
+        UpdateTrade(record);
+    }
+
+    public IReadOnlyList<WorkerRecord> ForJob(Guid job) => jobs.TryGetValue(job, out var records) ? records : [];
+
+    public void UpdateTrade(WorkerRecord record)
+    {
+        if (record.Command.Kind is not (WorkerCommandKind.ReceiveBatch or WorkerCommandKind.SendBatch)) return;
+        if (record.Response is { Ambiguous: false }) unresolved.Remove(record.Command.Id);
+        else unresolved[record.Command.Id] = record.Command.JobId;
+    }
+
+    public bool HasUnresolvedTrade(HashSet<Guid> cancelled, Guid? exceptJob = null)
+    {
+        foreach (var (command, job) in unresolved)
+            if (job != exceptJob && !cancelled.Contains(command)) return true;
+        return false;
+    }
+}
+
 /// <summary>Durable per-operation records. The legacy snapshot is a read-only baseline.</summary>
 internal sealed class WorkerJournalStore(string legacyPath)
 {

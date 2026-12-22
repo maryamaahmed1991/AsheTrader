@@ -1,5 +1,4 @@
 using System.Numerics;
-using AsheTrader.Core.Jobs;
 using AsheTrader.Workflow;
 using Dalamud.Bindings.ImGui;
 
@@ -38,12 +37,10 @@ public sealed partial class WorkflowPanel
             DrawSkipNotices(item.SkippedCharacters, item.ItemSkipReason);
             if (item.Journal != null)
             {
-                var ledger = new TransferJobLedger(item.Journal);
+                var ledger = progress.Get(item.Journal, Service.DeliveryJournalRevision);
                 foreach (var recipient in item.Journal.Plan.Definition.Recipients)
                 {
-                    var planned = item.Journal.Plan.Allocations.Where(allocation => allocation.RecipientCharacterId == recipient.CharacterId)
-                        .Aggregate(0UL, (sum, allocation) => checked(sum + allocation.Quantity));
-                    var delivered = ledger.DeliveredTo(recipient.CharacterId);
+                    var (planned, delivered) = ledger.ForRecipient(recipient.CharacterId);
                     ImGui.TextWrapped($"{CharacterName(recipient.CharacterId)} · {delivered:N0} / {planned:N0} delivered");
                     UiTone.Progress(planned == 0 ? 1 : (float)((double)delivered / planned), new Vector2(-1, TraderStyle.Px(8)));
                 }

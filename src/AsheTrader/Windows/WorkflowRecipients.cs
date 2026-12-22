@@ -3,7 +3,6 @@ using System.Numerics;
 using AsheTrader.Core.Jobs;
 using AsheTrader.Workflow;
 using Dalamud.Bindings.ImGui;
-using Lumina.Excel.Sheets;
 
 namespace AsheTrader.Windows;
 
@@ -14,6 +13,7 @@ public sealed partial class WorkflowPanel
     private string recipientEditorSearch = "";
     private string recipientItemSearch = "";
     private bool recipientItemHq;
+    private readonly TradeItemPicker recipientPicker = new();
 
     private void DrawRecipientSetup(SavedTransferJob job)
     {
@@ -60,9 +60,8 @@ public sealed partial class WorkflowPanel
     private void DrawRecipientChoices(SavedTransferJob job, bool compact)
     {
         ImGui.TextColored(TraderStyle.Muted, "Recipient");
-        var assigned = RecipientAssignments.Characters(job).ToArray();
-        var roster = Service.AllCharacters().ToArray();
-        var candidates = assigned.Concat(roster.Select(entry => entry.Character.ContentId)).Distinct().ToArray();
+        var assignments = job.ItemDefinitions.SelectMany(item => item.Recipients).CountBy(rule => rule.CharacterId).ToDictionary();
+        var candidates = assignments.Keys.Concat(FrameRoster.Select(entry => entry.Character.ContentId)).Distinct().ToArray();
         if (candidates.Length == 0)
         {
             UiTone.Wrapped(UiTone.Warning, "Connect both PCs and refresh characters to add recipients.");
@@ -81,8 +80,8 @@ public sealed partial class WorkflowPanel
             {
                 var name = CharacterName(characterId);
                 if (!name.Contains(recipientEditorSearch, StringComparison.OrdinalIgnoreCase)) continue;
-                var count = RecipientAssignments.ForCharacter(job, characterId).Count();
-                var entry = roster.FirstOrDefault(entry => entry.Character.ContentId == characterId);
+                var count = assignments.GetValueOrDefault(characterId);
+                var entry = charactersById.GetValueOrDefault(characterId);
                 var detail = count == 0 ? "No items assigned" : $"{count} item{(count == 1 ? "" : "s")}";
                 var width = ImGui.GetContentRegionAvail().X - TraderStyle.Px(28);
                 var selected = TraderStyle.NavButton($"recipient{characterId}", FitRecipientText(name, width),
@@ -222,18 +221,15 @@ public sealed partial class WorkflowPanel
         ImGui.SetNextItemWidth(-1);
         TraderStyle.SearchField("##recipientItemSearch", "Find an item (at least 2 letters)…", ref recipientItemSearch, 100);
         TraderStyle.Toggle("High quality", ref recipientItemHq);
-        itemCatalog ??= Plugin.DataManager.GetExcelSheet<Item>().Where(item => item.RowId > 19 && !item.IsUntradable && !item.Name.IsEmpty)
-            .Select(item => (item.RowId, item.Name.ToString())).ToList();
-        var existingItems = job.ItemDefinitions.Where(item => item.ItemId != 0 && item.HighQuality == recipientItemHq)
-            .Select(item => item.ItemId).ToHashSet();
-        var assignedItems = RecipientAssignments.ForCharacter(job, recipientEditorCharacter)
-            .Where(pair => pair.Item.HighQuality == recipientItemHq).Select(pair => pair.Item.ItemId).ToHashSet();
-        var results = itemCatalog.Where(candidate => !assignedItems.Contains(candidate.Id)
-            && (recipientItemSearch.Length >= 2
-                ? candidate.Name.Contains(recipientItemSearch, StringComparison.OrdinalIgnoreCase)
-                : existingItems.Contains(candidate.Id))
-            && (!recipientItemHq || Plugin.DataManager.GetExcelSheet<Item>().GetRowOrDefault(candidate.Id) is { CanBeHq: true }))
-            .Take(80).ToArray();
+        var assignedItems = job.ItemDefinitions.Where(item => item.HighQuality == recipientItemHq &&
+            item.Recipients.Any(rule => rule.CharacterId == recipientEditorCharacter)).Select(item => item.ItemId).ToHashSet();
+        // Fetch enough matches to remove every assigned item without hiding the 80th available option.
+        var candidates = recipientItemSearch.Length >= 2
+            ? recipientPicker.Search(recipientItemSearch, 80 + assignedItems.Count, recipientItemHq)
+            : job.ItemDefinitions.Where(item => item.ItemId > 19 && item.HighQuality == recipientItemHq)
+                .Select(item => item.ItemId).Distinct().Order()
+                .Select(TradeItemPicker.Lookup).Where(i => i.Tradable && (!recipientItemHq || i.CanBeHq));
+        var results = candidates.Where(candidate => !assignedItems.Contains(candidate.Id)).Take(80).ToArray();
         if (ImGui.BeginChild("RecipientItemMatches", new Vector2(0, TraderStyle.Px(170))))
         {
             if (results.Length == 0)

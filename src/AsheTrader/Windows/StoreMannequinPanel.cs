@@ -100,8 +100,6 @@ internal sealed partial class StorePanel
         ImGui.BeginDisabled(!service.CanRegister);
         TraderStyle.FieldLabel("Profile name");
         ImGui.SetNextItemWidth(-1); ImGui.InputTextWithHint("##MannequinLabel", "Profile name", ref mannequinLabel, 80);
-        paymentGear ??= Plugin.DataManager.GetExcelSheet<Item>().Where(i => i.RowId > 1 && NativeMannequin.SupportedPaymentItem(i) && !i.Name.IsEmpty).Select(i => (i.RowId, i.Name.ToString())).OrderBy(i => i.Item2).ToArray();
-        var selected = paymentGear.FirstOrDefault(i => i.Id == mannequinItem);
         TraderStyle.FieldLabel("Payment equipment");
         ImGui.Checkbox("Find matching items across all open slots", ref mannequinAutomatic);
         if (mannequinAutomatic)
@@ -111,9 +109,12 @@ internal sealed partial class StorePanel
         }
         else
         {
+        var selected = mannequinItem > 1 && Plugin.DataManager.GetExcelSheet<Item>().GetRowOrDefault(mannequinItem) is { } gear && NativeMannequin.SupportedPaymentItem(gear)
+            ? TradeItemPicker.Lookup(mannequinItem) : default;
         ImGui.SetNextItemWidth(-1);
         if (ImGui.BeginCombo("##PaymentItem", selected.Id == 0 ? "Choose equipment…" : selected.Name))
         {
+            paymentGear ??= Plugin.DataManager.GetExcelSheet<Item>().Where(i => i.RowId > 1 && NativeMannequin.SupportedPaymentItem(i) && !i.Name.IsEmpty).Select(i => (i.RowId, i.Name.ToString())).OrderBy(i => i.Item2).ToArray();
             TraderStyle.SearchField("##PaymentGearSearch", "Search equipment…", ref mannequinItemSearch);
             if (lastPaymentSearch != mannequinItemSearch)
             {
@@ -204,7 +205,7 @@ internal sealed partial class StorePanel
     private void DrawInvoiceListing(StoreInvoice invoice)
     {
         var billing = plugin.Billing;
-        var listing = billing.Listings.Where(l => l.InvoiceId == invoice.Id && l.State != "cancelled").OrderByDescending(l => l.CreatedAt).FirstOrDefault();
+        var listing = latestListings.Get(billing.Listings).GetValueOrDefault(invoice.Id);
         if (listing != null)
         {
             TraderStyle.Badge(ListingStateLabel(listing.State).ToUpperInvariant(), listing.State == "attention" ? TraderStyle.Danger : listing.State == "created" ? TraderStyle.Success : TraderStyle.Information);

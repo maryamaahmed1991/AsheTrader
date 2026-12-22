@@ -78,7 +78,7 @@ public sealed class UtilityQueue(UtilityRun run, IUtilityRuntime runtime, Action
                 if (runtime.QuestRunning) throw new InvalidOperationException("Questionable is already running. Stop its current task, then resume Utilities.");
                 // Save intent before dispatch. Reload/retry rechecks the server's completion flag.
                 run.Stage = UtilityStage.Quest; questStarted = now; idleSince = null;
-                SetStatus($"Unlocking saddlebags for {entry.Name}…"); persist();
+                run.Status = $"Unlocking saddlebags for {entry.Name}…"; persist();
                 if (!runtime.StartQuest()) throw new InvalidOperationException("Questionable could not start My Feisty Little Chocobo. Check its quest path and dependencies, then resume.");
                 break;
             case UtilityStage.Quest:
@@ -101,7 +101,7 @@ public sealed class UtilityQueue(UtilityRun run, IUtilityRuntime runtime, Action
     private void Next(string result)
     {
         run.Entries[run.Index].Result = result; run.Index++;
-        run.Stage = UtilityStage.Login; SetStatus(result); persist();
+        run.Stage = UtilityStage.Login; run.Status = result; persist();
     }
     private void SetStatus(string text)
     {
