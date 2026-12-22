@@ -11,7 +11,7 @@ internal sealed class HostedWorkflowSession : IDisposable
     private readonly SemaphoreSlim wake = new(0, 1);
     private readonly Func<long, PeerMessage[], CancellationToken, Task<FriendExchange>> exchange;
     private readonly IDisposable? resource;
-    private long lastSuccess, after, lastRoundTrip, maxRoundTrip, exchanges, failures;
+    private long lastSuccess, after, lastRoundTrip, maxRoundTrip, exchanges, failures, prioritySends;
     private int consecutiveFailures;
     private bool closed;
     private string recoveryFailure = "";
@@ -26,7 +26,7 @@ internal sealed class HostedWorkflowSession : IDisposable
         get
         {
             lock (gate)
-                return $"transport=HTTPS; pollFloorMs=250; idlePollMs=500; roundTripMs={lastRoundTrip}; maxRoundTripMs={maxRoundTrip}; exchanges={exchanges}; failures={failures}; consecutiveFailures={consecutiveFailures}; outgoing={outgoing.Count}; incoming={incoming.Count}";
+                return $"transport=HTTPS; activePollMs=250; idlePollMs=500; prioritySends={prioritySends}; roundTripMs={lastRoundTrip}; maxRoundTripMs={maxRoundTrip}; exchanges={exchanges}; failures={failures}; consecutiveFailures={consecutiveFailures}; outgoing={outgoing.Count}; incoming={incoming.Count}";
         }
     }
 
@@ -52,7 +52,8 @@ internal sealed class HostedWorkflowSession : IDisposable
             if (closed || expected.HasValue && expected != Connection) throw new InvalidOperationException("Friend connection changed.");
             if (outgoing.Count >= 128) throw new InvalidOperationException("Friend delivery connection is not keeping up.");
             outgoing.Enqueue(message);
-            if (wake.CurrentCount == 0) wake.Release();
+            // A heartbeat can ride the next scheduled poll. Work and replies should leave now.
+            if (Priority(message) && wake.CurrentCount == 0) wake.Release();
         }
     }
 
@@ -65,14 +66,25 @@ internal sealed class HostedWorkflowSession : IDisposable
         }
     }
 
-    // Start-to-start cadence: HTTP latency consumes the interval instead of adding another sleep.
-    // Two clients sharing an IP stay below the service's 600/minute transfer limit.
-    internal static int PollDelay(long elapsed, bool active) => (int)Math.Max(0, (active ? 250L : 500L) - elapsed);
+    private const int Interval = 250;
+    internal static bool Priority(PeerMessage message) => message.Kind is not ("heartbeat" or "device-ready");
+    internal static int PollDelay(long elapsed, bool active) => (int)Math.Max(0, (active ? Interval : 500L) - elapsed);
     internal static int RetryDelay(int failures) => 1000 << Math.Clamp(failures - 1, 0, 3);
+
+    // Let two urgent sends use upcoming polling slots. Keep one slot in reserve for a reply
+    // when polling without messages. A sustained burst still consumes one slot per 250 ms,
+    // leaving headroom for other transfer calls under the shared 600/minute IP limit.
+    internal sealed class ExchangeBudget
+    {
+        private long next;
+        public void Started(long now) => next = Math.Max(next, now) + Interval;
+        public int Delay(long now, bool priority) => (int)Math.Max(0, next - now - (priority ? 2 : 1) * Interval);
+    }
 
     private async Task Pump()
     {
         long activeUntil = 0;
+        var budget = new ExchangeBudget();
         try
         {
             while (!lifetime.IsCancellationRequested)
@@ -80,7 +92,14 @@ internal sealed class HostedWorkflowSession : IDisposable
                 var started = Environment.TickCount64;
                 PeerMessage[] sending;
                 long cursor;
-                lock (gate) { sending = outgoing.Take(24).ToArray(); cursor = after; }
+                lock (gate)
+                {
+                    wake.Wait(0);
+                    sending = outgoing.Take(24).ToArray();
+                    if (outgoing.Count > sending.Length) wake.Release();
+                    cursor = after;
+                    budget.Started(started);
+                }
                 var failed = false;
                 try
                 {
@@ -129,13 +148,14 @@ internal sealed class HostedWorkflowSession : IDisposable
                     await Task.Delay(RetryDelay(consecutiveFailures), lifetime.Token).ConfigureAwait(false);
                     continue; // Queued sends cannot bypass failure backoff.
                 }
-                await Task.Delay(PollDelay(Environment.TickCount64 - started, true), lifetime.Token).ConfigureAwait(false);
-                bool pending;
-                lock (gate) pending = outgoing.Count > 0;
-                if (!pending && Environment.TickCount64 >= activeUntil)
-                    await wake.WaitAsync(PollDelay(Environment.TickCount64 - started, false), lifetime.Token).ConfigureAwait(false);
-                // Coalesce wakeups; queued messages are read atomically on the next iteration.
-                wake.Wait(0);
+                var now = Environment.TickCount64;
+                var poll = Math.Max(PollDelay(now - started, now < activeUntil), budget.Delay(now, false));
+                // Also catch work queued while the previous HTTP request was in flight.
+                if (await wake.WaitAsync(poll, lifetime.Token).ConfigureAwait(false))
+                {
+                    await Task.Delay(budget.Delay(Environment.TickCount64, true), lifetime.Token).ConfigureAwait(false);
+                    lock (gate) prioritySends++;
+                }
             }
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }

@@ -502,7 +502,10 @@ public sealed partial class WorkflowService : IDisposable
             }
             if (lines.Count > TradePlanner.MaxItemSlots) throw new InvalidOperationException("An agreed trade can contain at most five distinct item/quality lines.");
             var target = FindPartner(command.Partner ?? throw new InvalidDataException("Trade partner missing."));
-            var startingCounts = ReadBatchItemCounts(command);
+            var startingCounts = friendOrder != null && command.Kind == WorkerCommandKind.ReceiveBatch
+                ? BatchItemCounts(command, plugin.Trader.SnapshotReceivingBags(lines))
+                : ReadBatchItemCounts(command);
+            if (command.Kind == WorkerCommandKind.SendBatch) CheckShopSend(command, startingCounts);
             activeWorker.TradeBaselines = lines.Select(line => new TradeItemObservation
             {
                 ItemId = line.ItemId, HighQuality = line.HighQuality,
@@ -511,7 +514,7 @@ public sealed partial class WorkflowService : IDisposable
             activeWorker.BeforeQuantity = lines.Count == 1 ? activeWorker.TradeBaselines[0].BeforeQuantity : null;
             SaveWorkers(activeWorker!);
             if (command.Kind == WorkerCommandKind.ReceiveBatch) plugin.Trader.ReceiveBatch(lines, target);
-            else plugin.Trader.SendBatch(lines, target);
+            else plugin.Trader.SendBatch(lines, target, startingCounts);
             activeWorker.TradeStarted = true;
             SaveWorkers(activeWorker!);
         }

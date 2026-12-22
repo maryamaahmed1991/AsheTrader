@@ -6,7 +6,10 @@ import worker,{digest,token} from '../src/worker.mjs';
 
 // Real SQLite executes the production SQL, including JSON overlap and revision predicates.
 function d1(db) {
-  function prepare(sql){let args=[];return {bind(...values){args=values;return this;},async first(){return db.prepare(sql).get(...args)||null;},async all(){return {results:db.prepare(sql).all(...args)};},async run(){return {meta:{changes:db.prepare(sql).run(...args).changes}};}};}
+  function prepare(sql){let args=[];return {bind(...values){args=values;return this;},async first(){return db.prepare(sql).get(...args)||null;},async all(){return {results:db.prepare(sql).all(...args)};},async run(){
+    const statement=db.prepare(sql);
+    return statement.columns().length ? {results:statement.all(...args),meta:{changes:0}} : {meta:{changes:statement.run(...args).changes}};
+  }};}
   return {prepare,async batch(statements){db.exec('BEGIN');try{const result=[];for(const s of statements)result.push(await s.run());db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}}};
 }
 async function fixture(){
@@ -894,6 +897,47 @@ async function controlledFixture() {
  const stop={runId,jobId,peerId:f.guest,commands:[crypto.randomUUID()]};
  return {...f,path,runId,jobId,receipt,progress,stop};
 }
+
+test('fast peer can receive and acknowledge a whole exchange before the sender sees its HTTP response',async()=>{
+ const f=await controlledFixture(),original=f.env.DB.batch;
+ const send=(key,messages=[],after=0)=>f.call(f.path+'/exchange',key,'POST',{after,messages});
+ const commands=['command','query','heartbeat'].map(kind=>({id:crypto.randomUUID(),kind,payload:'{}'}));
+ let received;
+ f.env.DB.batch=async statements=>{
+  const result=await original(statements);
+  f.env.DB.batch=original;
+  received=(await send(f.r.token)).body.messages;
+  await send(f.r.token,[],received.at(-1).sequence);
+  return result;
+ };
+ assert.equal((await send(f.p.token,commands)).status,200);
+ assert.deepEqual(received.map(x=>x.message.id),commands.map(c=>c.id));
+ assert.equal(f.db.prepare('SELECT count(*) n FROM transfer_messages').get().n,0);
+});
+
+test('full mailbox accepts duplicate IDs and rejects new messages until the recipient catches up',async()=>{
+ const f=await controlledFixture(),send=messages=>f.call(f.path+'/exchange',f.p.token,'POST',{after:0,messages});
+ const command=()=>({id:crypto.randomUUID(),kind:'command',payload:'{}'});
+ const commands=Array.from({length:128},command);
+ for(let i=0;i<128;i+=32)assert.equal((await send(commands.slice(i,i+32))).status,200);
+ assert.equal((await send(commands.slice(-2))).status,200);
+ const pending=command();
+ assert.equal((await send([pending])).status,429);
+ const receive=after=>f.call(f.path+'/exchange',f.r.token,'POST',{after,messages:[]});
+ const first=(await receive(0)).body.messages;
+ assert.deepEqual(first.map(x=>x.message.id),commands.slice(0,32).map(x=>x.id));
+ assert.equal((await receive(first.at(-1).sequence)).body.messages.length,32);
+ assert.equal((await send([pending])).status,200);
+});
+
+test('permission revoked between mailbox preflight and commit cannot send or acknowledge',async()=>{
+ const f=await controlledFixture(),original=f.env.DB.batch;
+ const send=(key,kind,after=0)=>f.call(f.path+'/exchange',key,'POST',{after,messages:[{id:crypto.randomUUID(),kind,payload:'{}'}]});
+ assert.equal((await send(f.p.token,'command')).status,200);
+ f.env.DB.batch=async statements=>{f.db.exec('DELETE FROM transfer_grants');return original(statements);};
+ assert.equal((await send(f.r.token,'response',100)).status,403);
+ assert.deepEqual(f.db.prepare('SELECT sender FROM transfer_messages').all().map(x=>x.sender),['host']);
+});
 
 test('durable stop survives offline supplier and only real per-side acknowledgments allow partial settlement',async()=>{
  const f=await controlledFixture();

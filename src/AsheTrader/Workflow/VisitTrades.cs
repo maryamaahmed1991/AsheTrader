@@ -35,11 +35,11 @@ public sealed partial class WorkflowService
     {
         var run = Run!;
         if (run.Pending.Count != 0 || run.VisitBatch != null) throw new InvalidDataException("The visit has unresolved work.");
-        // Every capacity observation includes the same physical empty slots. Reserve each
-        // slot once across the whole offer, allowing independent matching-stack headroom.
+        // Each capacity observation includes the same physical empty slots.
         var freeSlots = visit.Lines.Where(line => line.ReceiverFreeBagSlots.HasValue)
             .Select(line => line.ReceiverFreeBagSlots!.Value).DefaultIfEmpty(0U).Min();
         var knownSlots = visit.Lines.All(line => line.ReceiverFreeBagSlots.HasValue);
+        var fullWindowFits = knownSlots && freeSlots >= TradePlanner.MaxItemSlots;
         var requests = new List<TradeLine>();
         foreach (var line in visit.Lines)
         {
@@ -48,7 +48,12 @@ public sealed partial class WorkflowService
             var ledger = new TransferJobLedger(item.Journal!);
             var cap = line.ReceiverBagCapacity;
             uint merge = 0;
-            if (knownSlots)
+            // Five empty slots cover any native five-slot preview. Let all
+            // eligible keys compete for them rather than reserving the entire
+            // bag for the first large request before we even see its preview.
+            if (fullWindowFits)
+                cap = (uint)Math.Min(cap, (ulong)line.StackSize * TradePlanner.MaxItemSlots);
+            else if (knownSlots)
             {
                 var emptyCapacity = (ulong)line.ReceiverFreeBagSlots!.Value * line.StackSize;
                 merge = emptyCapacity >= cap ? 0 : cap - (uint)emptyCapacity;
@@ -61,7 +66,7 @@ public sealed partial class WorkflowService
             quantity = SourceHoldBatchQuantity(item.Journal!.Plan, line.LegIndex, visit.SenderId,
                 line.SenderBagQuantity, quantity, item.Snapshots, item.Withdrawn, item.Deposited,
                 item.PackedCargo.GetValueOrDefault(visit.SenderId));
-            if (knownSlots)
+            if (knownSlots && !fullWindowFits)
             {
                 var needSlots = quantity > merge ? ((ulong)quantity - merge + line.StackSize - 1) / line.StackSize : 0;
                 freeSlots -= checked((uint)needSlots);
@@ -111,12 +116,16 @@ public sealed partial class WorkflowService
                         || preview.TradeItems.Select(line => new ItemKey(line.ItemId, line.HighQuality)).Distinct().Count() != preview.TradeItems.Count)
                         throw new InvalidDataException("Mixed trade preview has missing, zero or duplicate item quantities.");
                     var prepared = new List<(int Index, TransferJobJournal Journal, VisitBatchLine Line)>();
+                    ulong requiredSlots = 0;
                     foreach (var offered in preview.TradeItems)
                     {
                         var requested = batch.Requested.SingleOrDefault(line => line.ItemId == offered.ItemId && line.HighQuality == offered.HighQuality);
                         if (requested == null || offered.Quantity > requested.Quantity) throw new InvalidDataException("Mixed preview exceeds the agreed item budget.");
                         var work = visit.Lines.Single(line => run.VisitItems[line.ItemIndex].Definition.ItemId == offered.ItemId
                             && run.VisitItems[line.ItemIndex].Definition.HighQuality == offered.HighQuality);
+                        requiredSlots += 1UL + (offered.Quantity - 1) / work.StackSize;
+                        if (requiredSlots > TradePlanner.MaxItemSlots)
+                            throw new InvalidDataException("The mixed preview exceeds five physical trade slots.");
                         var journal = Clone(run.VisitItems[work.ItemIndex].Journal!);
                         var operation = new TransferJobLedger(journal).PrepareBatch(work.AllocationId, work.LegIndex, offered.Quantity);
                         prepared.Add((work.ItemIndex, journal, new() { ItemIndex = work.ItemIndex, AllocationId = work.AllocationId,
@@ -200,38 +209,52 @@ public sealed partial class WorkflowService
             run.ConsecutiveEmptyTrades = 0;
         }
         run.LastVisitSenderId = visit.SenderId; run.LastVisitReceiverId = visit.ReceiverId;
+        var settled = run.Pending.ToArray();
         run.Pending.Clear(); run.TradeOperationId = null; run.VisitBatch = null; run.Visit = null;
         run.MeetingPinned = false;
         RefreshVisitResults(); FocusVisitItem(batch.Lines[0].ItemIndex);
         run.Step = CoordinatorStep.SelectLeg;
         run.Status = unchanged ? "No items moved. Preparing this character visit again…" : $"Verified mixed trade: {batch.Lines.Count} item type(s). Continuing this visit…";
-        if (!unchanged) TryContinuePreparedVisit(visit, batch.Lines);
+        if (!unchanged) TryContinuePreparedVisit(visit, batch.Lines, settled);
         SaveRun();
     }
 
-    private void TryContinuePreparedVisit(PreparedVisit previous, List<VisitBatchLine> committed)
+    private void TryContinuePreparedVisit(PreparedVisit previous, List<VisitBatchLine> committed, PendingCommand[] settled)
     {
-        // A trade can occupy at most five new receiver slots. Below this conservative
-        // headroom use normal preparation so packing/deposit/relay routing can run.
-        if (previous.Lines.Any(line => line.ReceiverFreeBagSlots is null or < 10)) return;
         var next = SelectCharacterVisit();
         if (next == null || next.SenderId != previous.SenderId || next.ReceiverId != previous.ReceiverId
             || next.SenderPeerId != previous.SenderPeerId || next.ReceiverPeerId != previous.ReceiverPeerId
             || next.Meeting.WorldId != previous.Meeting.WorldId) return;
+        // The route can still owe more than the provider brought. Defer empty
+        // lines while the pair trades its carried stock, even across deposits.
+        var carried = new List<VisitWorkLine>();
+        var packed = new List<VisitWorkLine>();
         foreach (var line in next.Lines)
         {
+            var state = Run!.VisitItems[line.ItemIndex];
+            var cargo = state.PackedCargo.GetValueOrDefault(next.SenderId);
+            if (cargo > 0) packed.Add(line);
             var before = previous.Lines.SingleOrDefault(old => old.ItemIndex == line.ItemIndex);
-            if (before == null) return;
-            var sent = committed.Where(batch => batch.ItemIndex == line.ItemIndex).Aggregate(0UL, (sum, batch) => sum + batch.Quantity);
-            if (before.SenderBagQuantity <= sent) return;
+            if (before == null) continue;
+            line.StackSize = before.StackSize;
+            var sent = committed.SingleOrDefault(batch => batch.ItemIndex == line.ItemIndex)?.Quantity ?? 0;
+            if (before.SenderBagQuantity <= sent) continue;
+            var remaining = before.SenderBagQuantity - sent;
+            if (SourceHoldBatchQuantity(state.Journal!.Plan, line.LegIndex, next.SenderId, remaining, remaining,
+                    state.Snapshots, state.Withdrawn, state.Deposited, cargo, planningOnly: true) > 0)
+                carried.Add(line);
         }
-        // Re-read current quantities and shared capacity once on both PCs. No cached
-        // stock is used to authorize an offer, and the trade runner rechecks the partner.
+        if (carried.Count == 0 && packed.Count == 0) return;
+        next.Lines = carried.Count > 0 ? carried : packed;
         next.Sender.Stage = next.Receiver.Stage = VisitPreparationStage.FinalInspect;
+        // A packed-only load needs a real saddlebag read and unpack. Other
+        // continuations use fresh settlement observations or fall back to inspection.
+        if (carried.Count > 0) TryUseSettledVisitInventory(next, settled);
+        else next.DrainingSaddlebags = true;
         Run!.Visit = next;
         Run.MeetingPinned = true;
         Run.Step = CoordinatorStep.PrepareParticipants;
-        RecordDiagnostic($"Continuing ready trade pair with one live inspection pass; sender={next.SenderId}; receiver={next.ReceiverId}; items={next.Lines.Count}");
+        RecordDiagnostic($"Continuing ready trade pair; sender={next.SenderId}; receiver={next.ReceiverId}; carried={carried.Count}; packed={packed.Count}; senderStage={next.Sender.Stage}; receiverStage={next.Receiver.Stage}");
     }
 
     private void ResumeVisitWorkflow()

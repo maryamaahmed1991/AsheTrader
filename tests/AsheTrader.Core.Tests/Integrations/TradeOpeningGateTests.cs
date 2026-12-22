@@ -5,6 +5,34 @@ namespace AsheTrader.Core.Tests.Integrations;
 public sealed class TradeOpeningGateTests
 {
     [Fact]
+    public void VerifiedPairCanObserveReadinessWhileWaitingForReceiver()
+    {
+        var gate = new TradeOpeningGate();
+        gate.Observe(1, false, true);
+        for (var t = 100; t <= 600; t += 50) gate.SampleBetweenBatches(t, true);
+        gate.BeginOpening(615, true);
+        Assert.False(gate.Acknowledged);
+        Assert.Equal(TradeOpeningDecision.Request, gate.Observe(630, true, false));
+        gate.RecordRequest(630);
+        Assert.Equal(TradeOpeningDecision.Wait, gate.Observe(1000, true, false));
+    }
+
+    [Theory]
+    [InlineData(false, 610, true)]
+    [InlineData(true, 900, true)]
+    [InlineData(true, 610, false)]
+    public void PartnerChangeStaleSampleOrLostReadinessRequiresFreshDelay(bool samePair, long now, bool ready)
+    {
+        var gate = new TradeOpeningGate();
+        for (var t = 100; t < 600; t += 50) gate.SampleBetweenBatches(t, true);
+        gate.SampleBetweenBatches(600, ready);
+        gate.BeginOpening(now, samePair);
+        Assert.Equal(TradeOpeningDecision.Wait, gate.Observe(now, true, false));
+        Assert.Equal(TradeOpeningDecision.Wait, gate.Observe(now + 499, true, false));
+        Assert.Equal(TradeOpeningDecision.Request, gate.Observe(now + 500, true, false));
+    }
+
+    [Fact]
     public void TargetAndGameMustRemainReadyAcrossUpdatesBeforeRequest()
     {
         var gate = new TradeOpeningGate();

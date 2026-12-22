@@ -31,6 +31,7 @@ public sealed partial class WorkflowService
         run.VisitItems[run.ActiveItemIndex] = new()
         {
             ItemIndex = run.ActiveItemIndex, Definition = run.ActiveDefinition, Journal = run.Journal,
+            StackSizeHint = run.Journal == null ? 0 : PlanningItemStackSize(),
             Snapshots = run.Snapshots, Withdrawn = run.Withdrawn, Deposited = run.Deposited,
             AutomaticRelays = run.AutomaticRelays, RelayCapacity = run.RelayCapacity,
             CollectionRoute = run.CollectionRoute, SkippedCharacters = run.SkippedCharacters,

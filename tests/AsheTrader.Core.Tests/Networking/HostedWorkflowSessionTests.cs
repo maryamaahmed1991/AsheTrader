@@ -16,6 +16,40 @@ public sealed class HostedWorkflowSessionTests
         Assert.Equal(expected, HostedWorkflowSession.PollDelay(elapsed, active));
 
     [Theory]
+    [InlineData("command", true)]
+    [InlineData("response", true)]
+    [InlineData("trade-tally-result", true)]
+    [InlineData("pause", true)]
+    [InlineData("heartbeat", false)]
+    [InlineData("device-ready", false)]
+    public void GameplayAndControlMessagesWakeTheMailbox(string kind, bool priority) =>
+        Assert.Equal(priority, HostedWorkflowSession.Priority(Message() with { Kind = kind }));
+
+    [Fact]
+    public void BurstsCanSendImmediatelyWithoutRaisingSustainedRequestRate()
+    {
+        var budget = new HostedWorkflowSession.ExchangeBudget();
+        budget.Started(1000);
+        // Work arrives during a 40 ms poll, then again during the subsequent send.
+        Assert.Equal(0, budget.Delay(1040, true));
+        budget.Started(1040);
+        Assert.Equal(0, budget.Delay(1080, true));
+        budget.Started(1080);
+        Assert.Equal(130, budget.Delay(1120, true));
+        Assert.Equal(380, budget.Delay(1120, false));
+        // Even constantly queued messages from both clients leave headroom below 600/minute.
+        long now = 1120;
+        var count = 3;
+        while ((now += budget.Delay(now, true)) < 61000)
+        {
+            budget.Started(now);
+            count++;
+        }
+        Assert.Equal(242, count);
+        Assert.Equal(0, budget.Delay(62000, false));
+    }
+
+    [Theory]
     [InlineData(1, 1000)]
     [InlineData(2, 2000)]
     [InlineData(3, 4000)]
@@ -44,6 +78,7 @@ public sealed class HostedWorkflowSessionTests
         first.Reply.SetResult(new([]));
         var second = await calls.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
         Assert.Equal(a, Assert.Single(second.Messages));
+        Assert.Contains("prioritySends=1;", session.Diagnostics);
         var b = Message();
         session.Send(b, session.Connection);
         var incoming = Message();

@@ -49,6 +49,124 @@ public sealed class VisitCoordinatorTests
     }
 
     [Fact]
+    public void AllCarriedOrderLinesLeaveBeforeTheFirstRetainerRefill()
+    {
+        // Eighty stacks of Coke, then sixty of Sap fill this load. Both have
+        // further stock in retainers, so neither allocation ends on this trip.
+        var provider = Sim(1, PeerA, slots: 140);
+        var recipient = Sim(2, PeerB, slots: 140);
+        Stock(provider, Coke, bags: 80 * 999, stored: 50 * 999, stack: 999);
+        Stock(provider, Sap, bags: 60 * 999, stored: 10 * 999, stack: 999);
+        Stock(recipient, Coke, stack: 999);
+        Stock(recipient, Sap, stack: 999);
+        var service = new WorkflowService(PeerA, PeerB, provider, recipient);
+        service.StartJob(Saved(Item(Coke, [1], (2, 130 * 999)), Item(Sap, [1], (2, 70 * 999))));
+        service.RunToTerminal();
+
+        Finished(service);
+        var firstLoad = service.Trace.TakeWhile(c => c.Operation != GameOperationKind.Withdraw).ToArray();
+        Assert.Equal(28, firstLoad.Count(c => c.Kind == WorkerCommandKind.SendBatch));
+        Assert.Equal(new uint[] { 3 * 999, 2 * 999 }, service.MixedTrades[0].Items.Select(item => item.Quantity));
+        Assert.All(service.MixedTrades.Take(28), trade => Assert.Equal(5 * 999, trade.Items.Sum(item => (long)item.Quantity)));
+        Assert.Single(firstLoad, c => c.CharacterId == provider.Id && c.Operation == GameOperationKind.TravelMeeting);
+        Assert.Equal(80 * 999, service.MixedTrades.Take(28).SelectMany(t => t.Items).Where(l => l.ItemId == Coke).Sum(l => (long)l.Quantity));
+        Assert.Equal(60 * 999, service.MixedTrades.Take(28).SelectMany(t => t.Items).Where(l => l.ItemId == Sap).Sum(l => (long)l.Quantity));
+        Assert.Equal(130 * 999UL, Delivered(service, Coke, 2));
+        Assert.Equal(70 * 999UL, Delivered(service, Sap, 2));
+    }
+
+    [Fact]
+    public void FiveFreeRecipientSlotsStillAllowAMixedWindow()
+    {
+        var provider = Sim(1, PeerA, slots: 10);
+        var recipient = Sim(2, PeerB, slots: 5);
+        Stock(provider, Coke, bags: 5 * 99);
+        Stock(provider, Sap, bags: 5 * 99);
+        var service = new WorkflowService(PeerA, PeerB, provider, recipient);
+        service.StartJob(Saved(Item(Coke, [1], (2, 5 * 99)), Item(Sap, [1], (2, 5 * 99))));
+        service.RunToTerminal();
+
+        Finished(service);
+        Assert.Equal(2, service.MixedTrades.Count);
+        Assert.All(service.MixedTrades, trade =>
+        {
+            Assert.Equal(new uint[] { Coke, Sap }, trade.Items.Select(item => item.ItemId));
+            Assert.Equal(5 * 99, trade.Items.Sum(item => (long)item.Quantity));
+        });
+        Assert.Single(service.Trace, c => c.CharacterId == provider.Id && c.Operation == GameOperationKind.Login);
+        Assert.Single(service.Trace, c => c.CharacterId == provider.Id && c.Operation == GameOperationKind.TravelMeeting);
+        Assert.Equal(5 * 99UL, recipient.Inventory(Coke).Total);
+        Assert.Equal(5 * 99UL, recipient.Inventory(Sap).Total);
+    }
+
+    [Fact]
+    public void FullReceiverMergesAnotherOrderLineBeforeDepositing()
+    {
+        var provider = Sim(1, PeerA);
+        var recipient = Sim(2, PeerB, slots: 2);
+        Stock(provider, Coke, bags: 99);
+        Stock(provider, Sap, bags: 50);
+        Stock(recipient, Coke, bags: 99);
+        Stock(recipient, Sap, bags: 49);
+        var service = new WorkflowService(PeerA, PeerB, provider, recipient);
+        service.StartJob(Saved(Item(Coke, [1], (2, 99)), Item(Sap, [1], (2, 50))));
+        service.RunToTerminal();
+
+        // The only delivered stock is merged into an existing personal stack.
+        // Depositing its 50 units cannot clear a slot. Keep the other 49 safe.
+        Assert.True(service.Run!.Paused);
+        var offered = Assert.Single(Assert.Single(service.MixedTrades).Items);
+        Assert.Equal(Sap, offered.ItemId);
+        Assert.Equal(50U, offered.Quantity);
+        Assert.Equal(49U, recipient.Inventory(Sap).Bags);
+        Assert.Equal(50U, recipient.Inventory(Sap).RetainerTotal);
+        Assert.Equal(99U, provider.Inventory(Coke).Bags);
+    }
+
+    [Fact]
+    public void RetainerPickupBalancesLargeLinesAndMakesRoomForASmallThirdItem()
+    {
+        var provider = Sim(1, PeerA, storedFuel: 1, slots: 11, stack: 999);
+        var recipient = Sim(2, PeerB, slots: 21, stack: 999);
+        Stock(provider, Coke, stored: 10 * 999, stack: 999);
+        Stock(provider, Sap, stored: 10 * 999, stack: 999);
+        Stock(recipient, Coke, stack: 999);
+        Stock(recipient, Sap, stack: 999);
+        var service = new WorkflowService(PeerA, PeerB, provider, recipient);
+        service.StartJob(Saved(Item(Coke, [1], (2, 10 * 999)), Item(Sap, [1], (2, 10 * 999)), Item(Fuel, [1], (2, 1))));
+        service.RunToTerminal();
+
+        Finished(service);
+        var firstLoad = service.Trace.TakeWhile(c => c.Kind != WorkerCommandKind.SendBatch)
+            .Where(c => c.Operation == GameOperationKind.Withdraw).Select(c => c.Quantity);
+        Assert.Equal(new uint[] { 5 * 999, 5 * 999, 1 }, firstLoad);
+        Assert.Equal(2, service.Trace.Count(c => c.CharacterId == provider.Id && c.Operation == GameOperationKind.TravelMeeting));
+        Assert.Equal(5, service.MixedTrades.Count);
+        Assert.Equal(3, service.MixedTrades[0].Items.Count);
+    }
+
+    [Fact]
+    public void SmallReceiverDepositsWithoutSendingTheProviderBackToStorage()
+    {
+        var provider = Sim(1, PeerA, slots: 10);
+        var recipient = Sim(2, PeerB, slots: 3);
+        Stock(provider, Coke, bags: 5 * 99, stored: 5 * 99);
+        Stock(provider, Sap, bags: 5 * 99);
+        var service = new WorkflowService(PeerA, PeerB, provider, recipient);
+        service.StartJob(Saved(Item(Coke, [1], (2, 10 * 99)), Item(Sap, [1], (2, 4 * 99))));
+        service.RunToTerminal();
+
+        Finished(service);
+        var firstLoad = service.Trace.TakeWhile(c => c.Operation != GameOperationKind.Withdraw).ToArray();
+        Assert.Contains(firstLoad, c => c.CharacterId == recipient.Id && c.Operation == GameOperationKind.Deposit);
+        Assert.Single(firstLoad, c => c.CharacterId == provider.Id && c.Operation == GameOperationKind.TravelMeeting);
+        Assert.Equal(9 * 99, firstLoad.Where(c => c.Kind == WorkerCommandKind.SendBatch).Sum(c => (long)c.Quantity));
+        Assert.Equal(10 * 99UL, Delivered(service, Coke, 2));
+        Assert.Equal(4 * 99UL, Delivered(service, Sap, 2));
+        Assert.Equal(99U, provider.Inventory(Sap).Bags);
+    }
+
+    [Fact]
     public void EachProviderCollectsAllAssignedItemsBeforeLeavingAndSendsOneMixedTrade()
     {
         var first = Sim(1, PeerA, storedFuel: 20);

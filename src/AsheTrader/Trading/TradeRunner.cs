@@ -13,7 +13,8 @@ namespace AsheTrader.Trading;
 public sealed class TradeRunner : IDisposable
 {
     private enum Stage { Idle, Prepare, AwaitOpen, Fill, AwaitQuantity, AwaitSlot, SenderReady, ReceiverIdle, ReceiverOffer, Confirm, Completion, Settlement }
-    private sealed record RunRequest(bool Receive, TradePartner Partner, IReadOnlyList<TradeLine> Lines, bool SingleBatch);
+    private sealed record RunRequest(bool Receive, TradePartner Partner, IReadOnlyList<TradeLine> Lines, bool SingleBatch,
+        IReadOnlyDictionary<ItemKey, uint>? SenderBaseline);
     private readonly NativeTradeAdapter native = new();
     private readonly TradeOpeningGate openingGate = new();
     private readonly TradePacing pacing = new();
@@ -24,10 +25,18 @@ public sealed class TradeRunner : IDisposable
     private volatile bool disposed;
     private volatile Stage stage;
     private TradePartner? partner;
+    private TradePartner? lastVerifiedPartner;
+    private long settledAt, nextSample;
+    private uint settledWorld, settledTerritory;
+    private long? previousSettlement;
+    private bool StillAtMeeting(long now) => now - settledAt is >= 0 and <= 5000
+        && Plugin.PlayerState.ContentId == localContentId && Plugin.ClientState.TerritoryType == settledTerritory
+        && Plugin.ObjectTable.LocalPlayer?.CurrentWorld.RowId == settledWorld;
     private TradeProgressTracker? progress;
     private TradeBatch? batch;
     private IReadOnlyList<InventoryStack> inventory = [];
     private Dictionary<ItemKey, ulong> before = [];
+    private IReadOnlyDictionary<ItemKey, uint>? senderBaseline;
     private IReadOnlyList<OfferedItem> incoming = [];
     private ulong localContentId;
     private ushort addonId;
@@ -45,6 +54,8 @@ public sealed class TradeRunner : IDisposable
     public bool Succeeded { get; private set; }
     public uint VerifiedQuantity { get; private set; }
     public IReadOnlyList<TradeLine> VerifiedItems { get; private set; } = [];
+    internal uint? VerifiedFreeSlots { get; private set; }
+    internal IReadOnlyList<InventoryStack> VerifiedInventory { get; private set; } = [];
     public bool ReceiverReady => stage == Stage.ReceiverIdle && IsReceiver;
     /// <summary>Read on the framework thread before tallying an interrupted trade.</summary>
     public bool IsInventoryTallyReady => !IsRunning && native.IsInventoryTallyReady;
@@ -60,16 +71,28 @@ public sealed class TradeRunner : IDisposable
     public IReadOnlyList<InventoryStack> ReadInventory() => inventory;
     public IReadOnlyList<InventoryStack> SnapshotInventoryNow() => inventory = native.ReadInventory();
 
+    internal IReadOnlyList<InventoryStack> SnapshotReceivingBags(IReadOnlyList<TradeLine> lines)
+    {
+        inventory = native.ReadInventory(out var free);
+        var items = Plugin.DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>();
+        if (free == null || !TradePlanner.CanFitIncoming(lines, inventory, free.Value,
+                itemId => items.GetRowOrDefault(itemId)?.StackSize ?? 0))
+            throw new InvalidOperationException("The agreed delivery no longer fits the receiving bags. Recheck capacity before trading.");
+        return inventory;
+    }
+
     public void StartSending(IEnumerable<TradeLine> lines, IPlayerCharacter target) => Queue(false, lines, target);
     public void ArmReceiver(IPlayerCharacter partner) => Queue(true, [], partner);
     public void SendBatch(TradeLine line, IPlayerCharacter target) => Queue(false, [line], target, true);
     public void ReceiveBatch(TradeLine line, IPlayerCharacter target) => Queue(true, [line], target, true);
     public TradeBatch PreviewBatch(TradeLine line) => TradePlanner.Plan([line], native.ReadInventory());
-    public void SendBatch(IEnumerable<TradeLine> lines, IPlayerCharacter target) => Queue(false, lines, target, true);
+    public void SendBatch(IEnumerable<TradeLine> lines, IPlayerCharacter target, IReadOnlyDictionary<ItemKey, uint>? baseline = null)
+        => Queue(false, lines, target, true, baseline);
     public void ReceiveBatch(IEnumerable<TradeLine> lines, IPlayerCharacter target) => Queue(true, lines, target, true);
-    public TradeBatch PreviewBatch(IEnumerable<TradeLine> lines) => TradePlanner.Plan(lines, native.ReadInventory());
+    public TradeBatch PreviewBatch(IEnumerable<TradeLine> lines) => TradePlanner.PlanMixed(lines, native.ReadInventory());
 
-    private void Queue(bool receive, IEnumerable<TradeLine> lines, IPlayerCharacter target, bool oneBatch = false)
+    private void Queue(bool receive, IEnumerable<TradeLine> lines, IPlayerCharacter target, bool oneBatch = false,
+        IReadOnlyDictionary<ItemKey, uint>? baseline = null)
     {
         ArgumentNullException.ThrowIfNull(target);
         var copied = lines.Select(line => new TradeLine { ItemId = line.ItemId, HighQuality = line.HighQuality, Quantity = line.Quantity }).ToArray();
@@ -77,10 +100,12 @@ public sealed class TradeRunner : IDisposable
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             if (IsRunning) throw new InvalidOperationException("Stop the current run first.");
-            requested = new(receive, new(target.EntityId, target.Name.TextValue, target.HomeWorld.RowId), copied, oneBatch);
+            requested = new(receive, new(target.EntityId, target.Name.TextValue, target.HomeWorld.RowId), copied, oneBatch, baseline);
             Succeeded = false;
             VerifiedQuantity = 0;
             VerifiedItems = [];
+            VerifiedInventory = [];
+            VerifiedFreeSlots = null;
             startPending = true;
             Status = receive ? "Arming receiver…" : "Preparing transfer…";
         }
@@ -110,6 +135,7 @@ public sealed class TradeRunner : IDisposable
             var now = Environment.TickCount64;
             if (Plugin.ObjectTable.LocalPlayer == null || !Plugin.ClientState.IsLoggedIn)
             {
+                lastVerifiedPartner = null;
                 inventory = [];
                 if (stage != Stage.Idle || request != null) Halt("Stopped because the character logged out.");
                 return;
@@ -129,7 +155,20 @@ public sealed class TradeRunner : IDisposable
                 Begin(request);
                 startPending = false;
             }
-            if (stage == Stage.Idle) return;
+            if (stage == Stage.Idle)
+            {
+                if (lastVerifiedPartner != null && now >= nextSample)
+                {
+                    if (!StillAtMeeting(now))
+                        lastVerifiedPartner = null;
+                    else
+                    {
+                        nextSample = now + 50;
+                        openingGate.SampleBetweenBatches(now, native.ReadOpening(lastVerifiedPartner).Ready);
+                    }
+                }
+                return;
+            }
             if (now >= nextDiagnosticAt) CaptureDiagnosticSnapshot("periodic wait");
             if (Plugin.PlayerState.ContentId != localContentId || partner == null || native.Resolve(partner) == null)
                 throw new InvalidOperationException("Character or selected trade partner changed.");
@@ -173,7 +212,8 @@ public sealed class TradeRunner : IDisposable
                                 throw new InvalidOperationException("Inventory changed before the trade opened. The opening request was not repeated.");
                             openingGate.RecordRequest(now);
                             pacing.RecordRequest(Environment.TickCount64);
-                            Trace($"request dispatch attempt={openingGate.Requests}; partner={partner.EntityId}; {opening.Describe()}");
+                            var gap = previousSettlement.HasValue ? (now - previousSettlement.Value).ToString() : "n/a";
+                            Trace($"request dispatch attempt={openingGate.Requests}; partner={partner.EntityId}; gapSinceSettlementMs={gap}; {opening.Describe()}");
                             native.RequestTrade(partner);
                             LatchOpeningAcknowledgement(native.ReadOpening(partner));
                             Status = $"Requesting trade with {partner.Name}… (attempt {openingGate.Requests}/{TradeOpeningGate.MaximumRequests})";
@@ -301,13 +341,18 @@ public sealed class TradeRunner : IDisposable
             throw new InvalidOperationException("Select the other account's character.");
         partner = request.Partner;
         if (native.Resolve(partner) == null) throw new InvalidOperationException("Select a nearby player character.");
+        if (request.Receive || !request.SingleBatch || partner != lastVerifiedPartner || localContentId != Plugin.PlayerState.ContentId)
+        {
+            lastVerifiedPartner = null;
+            openingGate.Reset();
+        }
         localContentId = Plugin.PlayerState.ContentId;
         IsReceiver = request.Receive;
         singleBatch = request.SingleBatch;
+        senderBaseline = request.SenderBaseline;
         expectedIncoming = IsReceiver ? request.Lines : [];
         progress = IsReceiver ? null : new TradeProgressTracker(request.Lines);
         receivedBatches = 0;
-        openingGate.Reset();
         pacing.BeginBatch();
         nextDiagnosticAt = 0;
         addonId = 0;
@@ -327,12 +372,18 @@ public sealed class TradeRunner : IDisposable
         if (singleBatch && batch.TotalQuantity != progress.Remaining.Aggregate(0UL, (sum, line) => sum + line.Quantity))
             throw new InvalidOperationException("The agreed batch no longer fits into five trade slots; it must be replanned.");
         before = NativeTradeAdapter.Totals(inventory);
+        if (senderBaseline != null && senderBaseline.Any(item => before.GetValueOrDefault(item.Key) != item.Value))
+            throw new InvalidOperationException("Carried quantities changed after the sender check. No trade was opened.");
         addonId = 0;
         slotIndex = 0;
         finalConfirmationSent = false;
         if (native.HasModal || native.HasTradeUi)
             throw new InvalidOperationException("An unexpected window prevents the next trade.");
-        openingGate.Reset();
+        var now = Environment.TickCount64;
+        var continuing = lastVerifiedPartner != null && lastVerifiedPartner == partner && StillAtMeeting(now);
+        openingGate.BeginOpening(now, continuing);
+        previousSettlement = continuing ? settledAt : null;
+        lastVerifiedPartner = null;
         pacing.BeginBatch();
         native.SelectPartner(partner!);
         Trace($"partner selected for a later request; partner={partner!.EntityId}; plannedQuantity={batch.TotalQuantity}; slots={batch.Entries.Count}");
@@ -341,7 +392,7 @@ public sealed class TradeRunner : IDisposable
 
     private void Settle()
     {
-        var current = native.ReadInventory();
+        var current = native.ReadInventory(out var freeSlots);
         var after = NativeTradeAdapter.Totals(current);
         var expected = IsReceiver
             ? incoming.GroupBy(item => item.Key).ToDictionary(group => group.Key, group => group.Aggregate(0UL, (sum, item) => sum + item.Quantity))
@@ -360,6 +411,8 @@ public sealed class TradeRunner : IDisposable
         if (!IsReceiver && !progress!.TryCommit(batch!, TradeOutcome.Completed, before, after, out var error))
             throw new InvalidOperationException(error);
         inventory = current;
+        VerifiedInventory = current;
+        VerifiedFreeSlots = freeSlots;
         var verified = VerifiedItems.ToDictionary(line => new ItemKey(line.ItemId, line.HighQuality), line => line.Quantity);
         var committed = IsReceiver
             ? incoming.GroupBy(item => item.Key).ToDictionary(group => group.Key, group => checked((uint)group.Aggregate(0UL, (sum, item) => sum + item.Quantity)))
@@ -375,6 +428,13 @@ public sealed class TradeRunner : IDisposable
         if (singleBatch)
         {
             if (IsReceiver) receivedBatches++;
+            else
+            {
+                lastVerifiedPartner = partner;
+                nextSample = settledAt = Environment.TickCount64;
+                settledWorld = Plugin.ObjectTable.LocalPlayer?.CurrentWorld.RowId ?? 0;
+                settledTerritory = Plugin.ClientState.TerritoryType;
+            }
             Succeeded = true;
             Finish($"Verified one agreed batch ({VerifiedQuantity:N0} items).");
             return;
@@ -442,6 +502,7 @@ public sealed class TradeRunner : IDisposable
     }
     private void Halt(string reason)
     {
+        lastVerifiedPartner = null;
         Succeeded = false;
         if (stage != Stage.Idle || startPending)
         {

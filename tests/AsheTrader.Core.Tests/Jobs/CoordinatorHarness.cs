@@ -36,6 +36,8 @@ public sealed partial class WorkflowService
     public Dictionary<Guid, int> AutoRetainerPauseRequests { get; } = [];
     public string? AutoRetainerPauseFailure { get; set; }
     public void StartScheduledForTest(SavedTransferJob job, Guid occurrence) => Start(job, false, occurrence, "Weekly supplies");
+    public void StartShopForTest(SavedTransferJob job) => Start(job, false, job.Definition.Id, "Friend request", job.Definition.Id);
+    public bool OmitSettlementSlots { get; set; }
     public void RetryPendingForTest() { resendAt = 0; Tick(); }
     private readonly object? activeWorker = null;
     private string error = string.Empty;
@@ -328,16 +330,18 @@ public sealed partial class WorkflowService
             throw new InvalidOperationException("Mixed commands require unique exact-item keys and positive quantities.");
         if (command.Kind == WorkerCommandKind.PreviewBatch)
         {
-            var preview = new List<TradeItemObservation>();
-            uint slots = 5;
+            var inventory = new List<InventoryStack>();
             foreach (var line in lines)
             {
                 var stock = character.Inventory(line.ItemId, line.HighQuality);
-                var amount = Math.Min(line.Quantity, Math.Min(stock.Bags, checked(slots * stock.StackSize)));
-                if (amount == 0) continue;
-                slots -= (amount + stock.StackSize - 1) / stock.StackSize;
-                preview.Add(new() { ItemId = line.ItemId, HighQuality = line.HighQuality, Quantity = amount });
+                if (stock.StackSize == 0) throw new InvalidDataException("Simulated inventory has no stack size.");
+                for (var left = stock.Bags; left > 0; left -= Math.Min(stock.StackSize, left))
+                    inventory.Add(new(0, inventory.Count, line.ItemId, line.HighQuality,
+                        Math.Min(stock.StackSize, left), stock.StackSize, true));
             }
+            var preview = TradePlanner.PlanMixed(lines, inventory).Entries.GroupBy(entry => entry.Key)
+                .Select(group => new TradeItemObservation { ItemId = group.Key.ItemId, HighQuality = group.Key.HighQuality,
+                    Quantity = checked((uint)group.Sum(entry => (long)entry.Quantity)) }).ToList();
             Deliver(owner, new() { CommandId = command.Id, Success = preview.Count != 0, TradeItems = preview, Quantity = Total(preview) });
             return;
         }
@@ -351,6 +355,7 @@ public sealed partial class WorkflowService
             return;
         }
         var arm = armedReceiver ?? throw new InvalidOperationException("Mixed sender started without an armed receiver.");
+        CheckShopSend(command, TradeCounts(command, character));
         var receiver = characters[arm.Operation.CharacterId];
         if (RejectNextSenderBeforeStart)
         {
@@ -399,7 +404,17 @@ public sealed partial class WorkflowService
         var items = ObserveTradeItems(command, character);
         foreach (var item in items)
             item.BeforeQuantity = tradeBeforeItems[command.Id].Single(before => before.ItemId == item.ItemId && before.HighQuality == item.HighQuality).BeforeQuantity;
-        return new() { CommandId = command.Id, Success = true, Quantity = Total(items), TradeItems = items };
+        var result = new WorkerResponse { CommandId = command.Id, Success = true, Quantity = Total(items), TradeItems = items };
+        if (Run?.FriendRequestId == command.JobId)
+        {
+            if (command.Kind == WorkerCommandKind.ReceiveBatch && !OmitSettlementSlots)
+                result.SettledFreeBagSlots = character.FreeBagSlots;
+            if (command.Kind == WorkerCommandKind.SendBatch)
+                settledSupplier = (command.Id, Environment.TickCount64, Run.Job.ItemDefinitions.ToDictionary(
+                    item => new ItemKey(item.ItemId, item.HighQuality),
+                    item => (ulong)character.Inventory(item.ItemId, item.HighQuality).Bags));
+        }
+        return result;
     }
 
     private static Dictionary<ItemKey, uint> TradeCounts(WorkerCommand command, SimulatedCharacter character) =>

@@ -46,7 +46,9 @@ public sealed partial class WorkflowService
             throw new ArgumentException("Each job item needs its own stable ID. Remove and re-add the duplicate item line.", nameof(job));
         if (!discoveryOnly && (job.Meeting.TerritoryId == 0 || job.Meeting.AetheryteId == 0))
             throw new InvalidOperationException("Capture an outdoor meeting point and choose its main aetheryte before starting.");
-        Run = new() { Job = saved, VisitMode = !discoveryOnly && (definitions.Length > 1 || AllCharacters().Any(c => c.Character.UseSaddlebags && CanUseCargo(c.Character.ContentId))), DiscoveryOnly = discoveryOnly, DiscoveryOrder = DiscoveryCharacters(saved.Definition), Step = CoordinatorStep.DiscoverCache,
+        Run = new() { Job = saved, VisitMode = !discoveryOnly && (friendRequest.HasValue || definitions.Length > 1
+            || AllCharacters().Any(c => c.Character.UseSaddlebags && CanUseCargo(c.Character.ContentId))),
+            DiscoveryOnly = discoveryOnly, DiscoveryOrder = DiscoveryCharacters(saved.Definition), Step = CoordinatorStep.DiscoverCache,
             Status = "Reading Allagan Tools inventories from both PCs…" };
         error = "";
         Run.StartedAt = DateTimeOffset.UtcNow;
@@ -292,7 +294,8 @@ public sealed partial class WorkflowService
     private void Issue(Guid peerId, WorkerCommand command, bool marksTrade = false, int? inventoryItemIndex = null)
     {
         var awaitingOtherResult = Run!.Pending.Any(pending => pending.Response == null);
-        Run!.Pending.Add(new() { PeerId = peerId, Command = command, InventoryItemIndex = inventoryItemIndex });
+        Run!.Pending.Add(new() { PeerId = peerId, Command = command, InventoryItemIndex = inventoryItemIndex,
+            LiveIssuedAt = Environment.TickCount64 });
         if (marksTrade) new TransferJobLedger(Run.Journal!).MarkIssued(Run.TradeOperationId!.Value);
         SaveRun();
         Dispatch(peerId, command);
@@ -320,7 +323,12 @@ public sealed partial class WorkflowService
     {
         var pending = Run?.Pending.Concat(Run.CompletionCommands).FirstOrDefault(x => x.Command.Id == response.CommandId && x.PeerId == sourcePeer);
         if (pending == null || Run!.EndedByUser) return;
-        if (response.Ready) pending.Ready = true;
+        if (response.Ready)
+        {
+            if (!pending.Ready && pending.Command.Kind == WorkerCommandKind.ReceiveBatch && pending.LiveIssuedAt is { } issued)
+                RecordDiagnostic($"Receiver armed; command={response.CommandId}; readyRoundTripMs={Environment.TickCount64 - issued}");
+            pending.Ready = true;
+        }
         else
         {
             RememberAppliedStorageQuantity(pending);

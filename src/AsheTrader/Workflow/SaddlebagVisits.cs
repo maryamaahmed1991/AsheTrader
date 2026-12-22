@@ -98,7 +98,7 @@ public sealed partial class WorkflowService
                 return true;
             }
             lane.StorageItemIndex = null;
-            lane.Stage = VisitPreparationStage.Inspect;
+            lane.Stage = sender && visit.DrainingSaddlebags ? VisitPreparationStage.FinalInspect : VisitPreparationStage.Inspect;
             if (lane.CargoPurpose == CargoPurpose.Receiving) TryInspectPacking(visit, lane);
             return true;
         }

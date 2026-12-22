@@ -12,14 +12,35 @@ internal sealed class TradeOpeningGate
     internal const float RequestDistance = 2.5f;
     private long? readySince;
     private long? lastRequestAt;
+    private long? warmSince;
+    private long? lastSample;
     public int Requests { get; private set; }
     public bool Acknowledged { get; private set; }
 
     public void Reset()
     {
         readySince = lastRequestAt = null;
+        warmSince = lastSample = null;
         Requests = 0;
         Acknowledged = false;
+    }
+
+    // Read-only samples while awaiting the peer's next ready reply. This path
+    // cannot request a trade or carry an acknowledgement into a new batch.
+    public void SampleBetweenBatches(long now, bool ready)
+    {
+        if (!ready || lastSample is not { } previous || now - previous is < 0 or > 125)
+            warmSince = null;
+        if (ready) warmSince ??= now;
+        lastSample = now;
+    }
+
+    public void BeginOpening(long now, bool samePair)
+    {
+        var since = samePair && lastSample is { } latest && now - latest is >= 0 and <= 125
+            ? warmSince : null;
+        Reset();
+        readySince = since;
     }
 
     public TradeOpeningDecision Observe(long now, bool ready, bool acknowledged)

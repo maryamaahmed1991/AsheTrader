@@ -7,6 +7,7 @@ namespace AsheTrader.Workflow;
 public sealed class VisitItemState
 {
     public int ItemIndex { get; set; }
+    public uint StackSizeHint { get; set; }
     public TransferJobDefinition Definition { get; set; } = new();
     public TransferJobJournal? Journal { get; set; }
     public Dictionary<ulong, JobCharacterSnapshot> Snapshots { get; set; } = [];
@@ -54,6 +55,7 @@ public sealed class VisitWorkLine
     public uint? ReceiverFreeBagSlots { get; set; }
     public uint SenderSaddlebagCapacity { get; set; }
     public uint ReceiverSaddlebagCapacity { get; set; }
+    public uint? PickupReserveSlots { get; set; }
 }
 
 /// <summary>One pinned pair and destination, prepared on both PCs before an agreed mixed-item trade.</summary>
@@ -68,6 +70,7 @@ public sealed class PreparedVisit
     public List<VisitWorkLine> Lines { get; set; } = [];
     public VisitParticipantPreparation Sender { get; set; } = new();
     public VisitParticipantPreparation Receiver { get; set; } = new();
+    public bool DrainingSaddlebags { get; set; }
     public bool Recovering { get; set; }
     public bool ReplanRequested { get; set; }
 }

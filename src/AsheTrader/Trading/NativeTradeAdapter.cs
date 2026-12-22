@@ -42,8 +42,13 @@ internal sealed unsafe class NativeTradeAdapter
     private static readonly InventoryType[] Bags =
         [InventoryType.Inventory1, InventoryType.Inventory2, InventoryType.Inventory3, InventoryType.Inventory4];
 
-    public IReadOnlyList<InventoryStack> ReadInventory()
+    public IReadOnlyList<InventoryStack> ReadInventory() => ReadInventory(out _);
+
+    public IReadOnlyList<InventoryStack> ReadInventory(out uint? freeSlots)
     {
+        freeSlots = null;
+        uint empty = 0;
+        var complete = true;
         var result = new List<InventoryStack>();
         var manager = InventoryManager.Instance();
         if (manager == null || Plugin.ObjectTable.LocalPlayer == null) return result;
@@ -53,10 +58,13 @@ internal sealed unsafe class NativeTradeAdapter
             var container = manager->GetInventoryContainer(bag);
             if (container == null || !container->IsLoaded || container->Size is < 0 or > 1000)
                 throw new InvalidOperationException("Carried inventory is not fully loaded.");
+            if (container->Size == 0) complete = false;
             for (var slotIndex = 0; slotIndex < container->Size; slotIndex++)
             {
                 var slot = container->GetInventorySlot(slotIndex);
-                if (slot == null || slot->ItemId == 0 || slot->Quantity <= 0) continue;
+                if (slot == null) { complete = false; continue; }
+                if (slot->ItemId == 0) { empty++; continue; }
+                if (slot->Quantity <= 0) { complete = false; continue; }
                 var row = sheet.GetRowOrDefault(slot->ItemId);
                 var tradable = row.HasValue && !row.Value.IsUntradable &&
                                slot->SpiritbondOrCollectability == 0 && slot->GlamourId == 0 &&
@@ -66,6 +74,7 @@ internal sealed unsafe class NativeTradeAdapter
                     row?.StackSize ?? 1, tradable));
             }
         }
+        if (complete) freeSlots = empty;
         return result.AsReadOnly();
     }
 

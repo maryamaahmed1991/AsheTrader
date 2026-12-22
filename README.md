@@ -4,6 +4,14 @@ Dalamud API 15 / .NET 10 plugin for two-account item transfers between game inst
 
 This is a development build with automated coverage for planning, journals, LAN transport and coordinator behavior. The new fuel queue still needs in-game validation of supplier travel, purchases and repeated deposits. The development agent has not performed live game actions.
 
+## Version 0.13.0.1 — Faster consecutive shop trades
+
+Providers finish the requested stock already in their bags before returning for more. Running out of one item leaves the other carried items in the visit. The receiver can make space independently. Personal Holds, item quality, and remaining order quantities still limit each offer.
+
+For consecutive shop trades, both clients can use the last verified settlement to skip repeated item checks across the network. The supplier keeps its inventory locally. The receiver reports its free slot count and rechecks the actual offer against live bag space before arming. Low space, older clients and uncertain results fall back to inspection. The game readiness check can overlap the wait for the same partner. Both sides still verify every trade before crediting it.
+
+Update both clients for the shorter gap. Diagnostics include `skippedRemoteInspects`, `readyRoundTripMs` and `gapSinceSettlementMs` for consecutive trades. The matching Worker update speeds up order messaging and needs no database migration.
+
 ## Version 0.13.0.0 — Watched-item values and saved delivery progress
 
 Ledger list editing now includes a gil/unit value for each matching item. A fourth **Watched items** summary values the selected list's net item gains or losses in the selected day/month and account scope. Prices are local to each list, separate from store prices, actual gil and treasure holdings. NQ and HQ share the item's value; blank means unpriced. This is an estimate using current saved prices, not realized profit.

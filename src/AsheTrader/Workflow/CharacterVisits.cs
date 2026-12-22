@@ -76,17 +76,17 @@ public sealed partial class WorkflowService
         if (visit.Sender.Stage == VisitPreparationStage.Ready && visit.Receiver.Stage == VisitPreparationStage.Ready)
         {
             if (run.Pending.Count != 0) throw new InvalidDataException("A ready visit still has an outstanding operation.");
-            // The receiver may have inspected first while the sender was still collecting
-            // later item types. Recheck shared-slot demand with every final stack size known.
-            if (NeedsVisitReceivingSlots(visit) && TryPrepareVisitDeposit(visit, visit.Receiver, false)) SaveRun();
-            else
+            if (visit.Lines.Any(line => line.SenderBagQuantity > 0 && line.ReceiverBagCapacity > 0))
             {
-                if (!visit.Lines.Any(line => line.SenderBagQuantity > 0 && line.ReceiverBagCapacity > 0))
-                    throw new InvalidOperationException("None of this character's assigned items fit the recipient's current inventory. Free space, then resume; no empty trade was issued.");
                 RecordDiagnostic($"Character visit ready; visit={visit.Id}; sender={visit.SenderId}; receiver={visit.ReceiverId}; items={visit.Lines.Count}; world={visit.Meeting.WorldId}");
                 BeginPreparedVisitTrade(visit);
-                return true;
             }
+            else
+            {
+                PrepareVisitOverflow(visit);
+                SaveRun();
+            }
+            return true;
         }
         foreach (var sender in new[] { true, false })
         {
@@ -293,6 +293,7 @@ public sealed partial class WorkflowService
             line.SenderFreeBagSlots = result.FreeBagSlots;
             line.SenderSaddlebagCapacity = result.SaddlebagCapacity;
             line.StackSize = result.StackSize;
+            state.StackSizeHint = result.StackSize;
         }
         else
         {
@@ -327,7 +328,8 @@ public sealed partial class WorkflowService
                 && ArrangeCargo(lane, state, characterId, result, true, result.BagQuantity, CargoPurpose.Pickup)) return;
             // Drain the carried load before refilling it. Topping up after every
             // five-slot trade adds another saddlebag cycle to every batch.
-            if (packed > 0 && result.BagQuantity == 0 && result.BagCapacity > 0 && (line.LegIndex > 0 || (ulong)result.BagQuantity + packed >= line.MaximumQuantity || lane.ExhaustedPickups.Contains(line.ItemIndex))
+            if (packed > 0 && result.BagCapacity > 0 && (visit.DrainingSaddlebags || result.BagQuantity == 0
+                    && (line.LegIndex > 0 || packed >= line.MaximumQuantity || lane.ExhaustedPickups.Contains(line.ItemIndex)))
                 && !lane.AttemptedPacking.Contains(line.ItemIndex)
                 && ArrangeCargo(lane, state, characterId, result, false, packed, CargoPurpose.Sending)) return;
         }
@@ -340,9 +342,9 @@ public sealed partial class WorkflowService
             var pickupCapacity = result.BagCapacity;
             if (result.FreeBagSlots is { } free && lane.LineIndex + 1 < visit.Lines.Count)
             {
-                var laterItems = (uint)(visit.Lines.Count - lane.LineIndex - 1);
-                var reserve = Math.Min(free, laterItems);
-                if (result.BagQuantity == 0 && reserve == free && free > 0) reserve--;
+                // Preserve the same reservation through re-inspections after
+                // packing. Shrinking it on each pass starves later pickups.
+                var reserve = line.PickupReserveSlots ??= ReserveLaterPickupSlots(visit, lane.LineIndex, free);
                 var reservedCapacity = (ulong)reserve * result.StackSize;
                 pickupCapacity = result.BagCapacity > reservedCapacity ? (uint)(result.BagCapacity - reservedCapacity) : 0;
             }
@@ -358,8 +360,39 @@ public sealed partial class WorkflowService
             lane.Stage = VisitPreparationStage.Withdraw;
             return;
         }
-        if (!sender && result.BagCapacity == 0 && TryPrepareVisitDeposit(visit, lane, sender)) return;
         AdvanceVisitLine(visit, lane, sender);
+    }
+
+    private uint ReserveLaterPickupSlots(PreparedVisit visit, int current, uint free)
+    {
+        if (free < 2) return 0;
+        // Cached counts only size a pickup. Each withdrawal, hold and trade
+        // remains bounded by its own allocation and fresh inventory evidence.
+        var demand = new List<uint>();
+        for (var i = current + 1; i < visit.Lines.Count; i++)
+        {
+            var line = visit.Lines[i];
+            if (line.LegIndex != 0) continue;
+            var item = Run!.VisitItems[line.ItemIndex];
+            if (item.StackSizeHint == 0 || !item.Snapshots.TryGetValue(visit.SenderId, out var snapshot))
+            {
+                demand.Add(1); // Pre-upgrade visits lack an item-size hint.
+                continue;
+            }
+            var consumed = new TransferJobLedger(item.Journal!).SourceConsumed(visit.SenderId);
+            var brought = checked(snapshot.BagQuantity + item.Withdrawn.GetValueOrDefault(visit.SenderId));
+            var remaining = brought - Math.Min(brought, consumed);
+            if (remaining >= line.MaximumQuantity) continue;
+            var missing = line.MaximumQuantity - remaining;
+            demand.Add((uint)Math.Min(free, 1 + (missing - 1) / item.StackSizeHint));
+        }
+        // Satisfy small lines first, then share room between the large ones.
+        // An empty bag slot is never counted once per requested item.
+        demand.Sort();
+        var slots = free;
+        for (var i = 0; i < demand.Count; i++)
+            slots -= Math.Min(demand[i], slots / (uint)(demand.Count - i + 1));
+        return free - slots;
     }
 
     private void AdvanceVisitLine(PreparedVisit visit, VisitParticipantPreparation lane, bool sender)
@@ -372,38 +405,30 @@ public sealed partial class WorkflowService
             if (!final && TryPrepareVisitDeposit(visit, lane, sender)) return;
             throw new InvalidOperationException("The selected provider has no carried planned items and no room to collect them. Free bag space, then resume.");
         }
+        lane.LineIndex = 0;
         if (!sender && visit.Lines.All(line => line.ReceiverBagCapacity == 0))
         {
-            var holdsRelayCargo = Run!.VisitItems.Values.Any(state => state.Journal != null
-                && new TransferJobLedger(state.Journal).RelayCargo(visit.ReceiverId) > 0);
-            if (holdsRelayCargo)
-            {
-                MarkVisitRelayForDelivery(visit.ReceiverId);
-                visit.ReplanRequested = true;
-                return;
-            }
-            throw new InvalidOperationException("The recipient has no room for the assigned items and no received job items available to deposit. Free inventory space, then resume.");
+            PrepareVisitOverflow(visit);
+            return;
         }
-        if (!sender && NeedsVisitReceivingSlots(visit) && TryPrepareVisitDeposit(visit, lane, sender)) return;
-        lane.LineIndex = 0;
         lane.Stage = final ? VisitPreparationStage.Ready : VisitPreparationStage.Travel;
     }
 
-    private static bool NeedsVisitReceivingSlots(PreparedVisit visit)
+    private void PrepareVisitOverflow(PreparedVisit visit)
     {
-        var free = visit.Lines.Select(line => line.ReceiverFreeBagSlots).Where(value => value.HasValue)
-            .Select(value => value!.Value).DefaultIfEmpty(uint.MaxValue).Min();
-        if (free == uint.MaxValue) return false; // Older observations cannot prove physical shared-slot requirements.
-        ulong slots = 0;
-        foreach (var line in visit.Lines.Take(5))
+        // A full bag can still accept a matching partial stack. Only make room
+        // after all carried order lines have been checked, and only on this lane.
+        var lane = visit.Receiver;
+        lane.LineIndex = 0;
+        if (TryInspectPacking(visit, lane) || TryPrepareVisitDeposit(visit, lane, false)) return;
+        if (Run!.VisitItems.Values.Any(state => state.Journal != null
+            && new TransferJobLedger(state.Journal).RelayCargo(visit.ReceiverId) > 0))
         {
-            if (line.StackSize == 0) continue;
-            var desired = Math.Min(line.MaximumQuantity, line.StackSize);
-            var emptyCapacity = (ulong)free * line.StackSize;
-            var merge = line.ReceiverBagCapacity > emptyCapacity ? line.ReceiverBagCapacity - emptyCapacity : 0;
-            if (desired > merge) slots++;
+            MarkVisitRelayForDelivery(visit.ReceiverId);
+            visit.ReplanRequested = true;
+            return;
         }
-        return slots > free;
+        throw new InvalidOperationException("The recipient has no room for the assigned items and no received job items available to deposit. Free inventory space, then resume.");
     }
 
     /// <summary>Absolute capacity hints derived from this prepared visit, safe to repeat after commit replay.</summary>

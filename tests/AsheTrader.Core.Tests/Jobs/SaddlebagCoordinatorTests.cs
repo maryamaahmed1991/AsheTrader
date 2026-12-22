@@ -139,6 +139,26 @@ public sealed class SaddlebagCoordinatorTests
         Assert.Equal(CoordinatorStep.Finished, service.Run.Step);
     }
     [Fact]
+    public void PackedLoadIsUnloadedAtTheMeetingBeforeMoreRetainerPickups()
+    {
+        var source = Character(1, PeerA, 15 * 99, bags: 5, saddles: 5);
+        var target = Character(2, PeerB, bags: 20);
+        var service = new WorkflowService(PeerA, PeerB, source, target);
+        service.StartJob(Job([1], 2, 15 * 99));
+        Complete(service);
+
+        var sends = service.Trace.Select((command, i) => (command, i))
+            .Where(pair => pair.command.Kind == WorkerCommandKind.SendBatch).ToArray();
+        Assert.Equal(3, sends.Length);
+        var unpack = service.Trace.Skip(sends[0].i + 1).Take(sends[1].i - sends[0].i - 1)
+            .Where(c => c.CharacterId == source.Id).ToArray();
+        Assert.Contains(unpack, c => c.Operation == GameOperationKind.ArrangeSaddlebags);
+        Assert.DoesNotContain(unpack, c => c.Operation is GameOperationKind.Withdraw or GameOperationKind.Login or GameOperationKind.TravelMeeting);
+        Assert.Equal(15 * 99U, target.Bags);
+        Assert.Equal(0U, source.Saddle);
+    }
+
+    [Fact]
     public void ProviderPacksExtraLoadsBeforeFirstMeetingAndUnpacksToFinish()
     {
         var source = Character(1, PeerA, 297); var target = Character(2, PeerB, bags: 10);

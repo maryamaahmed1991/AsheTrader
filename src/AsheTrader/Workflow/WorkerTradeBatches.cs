@@ -27,7 +27,7 @@ public sealed partial class WorkflowService
         if (!MultiItemTradeEvidence.IsVector(record.Command)) return response;
         // The runner's successful snapshot is the one it just verified against the exact
         // outgoing/incoming offer. Do not replace it with a later, unrelated inventory read.
-        var current = succeeded ? BatchItemCounts(record.Command, plugin.Trader.ReadInventory()) : null;
+        var current = succeeded ? BatchItemCounts(record.Command, plugin.Trader.VerifiedInventory) : null;
         var verified = plugin.Trader.VerifiedItems.ToDictionary(line => new ItemKey(line.ItemId, line.HighQuality), line => line.Quantity);
         foreach (var line in MultiItemTradeEvidence.Lines(record.Command))
         {
@@ -46,6 +46,12 @@ public sealed partial class WorkflowService
         }
         if (succeeded && MultiItemTradeEvidence.Classify(record.Command, response) != TradeTallyOutcome.Transferred)
             throw new InvalidOperationException("The verified trade omitted an agreed item or quality. Preserve its journal for automatic tally recovery.");
+        if (succeeded && friendOrder?.Id == record.Command.JobId && plugin.Trader.VerifiedFreeSlots is { } free)
+        {
+            if (record.Command.Kind == WorkerCommandKind.ReceiveBatch) response.SettledFreeBagSlots = free;
+            else if (record.Command.Kind == WorkerCommandKind.SendBatch && Settings.PeerId == friendOrder.HostPeer)
+                settledSupplier = (record.Command.Id, Environment.TickCount64, TradePlanner.Count(plugin.Trader.VerifiedInventory));
+        }
         return response;
     }
 

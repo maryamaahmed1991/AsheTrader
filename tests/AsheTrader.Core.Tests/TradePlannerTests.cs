@@ -5,6 +5,45 @@ namespace AsheTrader.Core.Tests;
 public sealed class TradePlannerTests
 {
     [Fact]
+    public void MixedPreviewSharesFivePhysicalSlotsAndReplaysExactlyWithFragmentedBags()
+    {
+        InventoryStack[] inventory =
+        [
+            Stack(0, 100, 17), Stack(1, 100, 99), Stack(2, 100, 52), Stack(3, 100, 99),
+            Stack(4, 100, 99), Stack(5, 100, 99, true), Stack(6, 100, 99, true, false),
+            Stack(7, 100, 63, true), Stack(8, 100, 99, true),
+        ];
+        var preview = TradePlanner.PlanMixed([Line(100, 366), Line(100, 261, true)], inventory);
+
+        Assert.False(preview.HasShortage);
+        Assert.Equal(new[] { 0, 1, 2, 5, 7 }, preview.Entries.Select(entry => entry.Slot));
+        Assert.All(preview.Entries, entry => Assert.Equal(inventory[entry.Slot].Quantity, entry.Quantity));
+        var agreed = preview.Entries.GroupBy(entry => entry.Key).Select(group =>
+            Line(group.Key.ItemId, checked((uint)group.Sum(entry => (long)entry.Quantity)), group.Key.HighQuality));
+        Assert.Equal(preview.Entries, TradePlanner.Plan(agreed, inventory).Entries);
+    }
+
+    [Fact]
+    public void MixedPreviewFillsUnusedSlotsWithoutOversendingShortLines()
+    {
+        var inventory = Enumerable.Range(0, 8).Select(slot => Stack(slot, slot == 6 ? 200U : 100U, 99));
+        var preview = TradePlanner.PlanMixed([Line(100, 600), Line(200, 8)], inventory);
+        Assert.Equal(new[] { 0, 1, 2, 3, 6 }, preview.Entries.Select(entry => entry.Slot));
+        Assert.Equal(new uint[] { 99, 99, 99, 99, 8 }, preview.Entries.Select(entry => entry.Quantity));
+        Assert.False(preview.HasShortage);
+    }
+
+    [Fact]
+    public void MixedPreviewStillChecksShortagesOutsideTheFirstFiveSlots()
+    {
+        var inventory = Enumerable.Range(0, 6).Select(slot => Stack(slot, (uint)slot + 100, 99));
+        var order = Enumerable.Range(0, 6).Select(i => Line((uint)i + 100, i == 5 ? 150U : 99U));
+        var preview = TradePlanner.PlanMixed(order, inventory);
+        Assert.Equal(new[] { 0, 1, 2, 3, 4 }, preview.Entries.Select(entry => entry.Slot));
+        Assert.Equal(51UL, Assert.Single(preview.Shortages).Missing);
+    }
+
+    [Fact]
     public void FiveSlotLimitDoesNotImplyInventoryShortage()
     {
         var list = new[] { Line(100, 650) };

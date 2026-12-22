@@ -58,6 +58,10 @@ public sealed class WorkerCommand
 
 public sealed class WorkerResponse
 {
+    // Optional on a verified shop receipt. An older client omits it and gets the
+    // normal live inspection pass. Never send the rest of the recipient's bags.
+    [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+    public uint? SettledFreeBagSlots { get; set; }
     public List<TradeItemObservation> TradeItems { get; set; } = [];
     public Guid CommandId { get; set; }
     public bool Success { get; set; }
@@ -90,6 +94,9 @@ public sealed class WorkerRecord
 
 public sealed class PendingCommand
 {
+    // Monotonic time belongs to this live dispatch only, never a restored journal.
+    [Newtonsoft.Json.JsonIgnore, System.Text.Json.Serialization.JsonIgnore]
+    public long? LiveIssuedAt { get; set; }
     public bool InventoryAdjustmentApplied { get; set; }
     public uint? AppliedStorageQuantity { get; set; }
     public bool StorageRecoveryRequested { get; set; }
